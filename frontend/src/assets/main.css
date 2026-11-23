@@ -394,7 +394,8 @@ html.dark .app-topbar { background: var(--bg); }
   background: rgba(8, 17, 47, 0.38);
 }
 .app-dialog {
-  width: auto;
+  width: fit-content;
+  margin: auto;
   max-width: none;
   max-height: none;
   padding: 0;
@@ -1657,7 +1658,7 @@ html.dark .platform-check-icon { color: var(--primary-dark); }
 .session-support-tabs { display: grid; grid-template-columns: 1fr 1fr; gap: 4px; padding: 5px; }
 .session-support-tabs button { min-height: 44px; border-radius: 10px; color: var(--text-muted); font-size: 0.8rem; font-weight: 700; }
 .session-support-tabs button.active { background: var(--primary-tint); color: var(--primary-dark); }
-.session-countdown-panel { width: min(100%, 32rem); border: 1px solid rgb(255 255 255 / 0.12); border-radius: 18px; background: #111827; padding: 40px; text-align: center; color: #fff; }
+.session-countdown-panel { width: min(32rem, calc(100vw - 32px)); border: 1px solid rgb(255 255 255 / 0.12); border-radius: 18px; background: #111827; padding: 40px; text-align: center; color: #fff; }
 .session-countdown-eyebrow { color: #A5B4FC; font-size: 0.78rem; font-weight: 700; letter-spacing: 0.22em; text-transform: uppercase; }
 .session-countdown-panel h2 { margin-top: 12px; font-size: 1.5rem; font-weight: 700; }
 .session-countdown-value { margin-top: 28px; font-size: clamp(4.5rem, 16vw, 6rem); font-weight: 800; font-variant-numeric: tabular-nums; line-height: 1; }

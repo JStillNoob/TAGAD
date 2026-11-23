@@ -43,6 +43,8 @@ def _report_data(report):
         'subject_name': report.session.subject.subject_name,
         'classroom': report.session.subject.classroom.room_code,
         'session_date': report.session.session_date,
+        'started_at': report.session.started_at,
+        'ended_at': report.session.ended_at,
         'report_name': labels.get(report.report_type, report.report_type.title()),
         'report_type': report.report_type,
         'format': report.report_type.upper(),
@@ -64,7 +66,7 @@ def _reports_for_user(user):
     return (
         Report.objects.filter(session__in=sessions_for_user(user))
         .select_related(
-            'generated_by', 'session', 'session__subject', 'session__subject__classroom', 'session__lesson',
+            'generated_by', 'session', 'session__subject__academic_term', 'session__subject__classroom', 'session__lesson',
         )
     )
 

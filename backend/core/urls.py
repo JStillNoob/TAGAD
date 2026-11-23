@@ -1,6 +1,14 @@
 from django.urls import path
 
+from .timetable_views import (
+    AcademicTermCloseView, AcademicTermCopyView, AcademicTermExtendView,
+    CancelScheduledDateView, MyScheduleView, PublishScheduleView, ScheduledDatesView,
+    SchedulePilotView, ScheduledWeekView, SlotDetailView, TermScheduleView,
+)
+
 from .views import (
+    AcademicTermDetailView,
+    AcademicTermListView,
     CameraDetailView,
     CameraRestoreView,
     CameraListCreateView,
@@ -64,12 +72,15 @@ from .password_reset_views import (
 )
 from .search_views import GlobalSearchView
 from .engagement_views import (
+    ScheduleStationSignalView,
     CameraWorkerHeartbeatView,
     EngagementIngestionView,
     EngagementSimulatorView,
+    PipelineCameraPreviewView,
     PipelineSessionContextView,
     PipelineWorkDiscoveryView,
     SessionCameraHealthView,
+    SessionCameraPreviewView,
 )
 
 
@@ -97,6 +108,19 @@ urlpatterns = [
     path('classrooms/', ClassroomListCreateView.as_view(), name='classroom-list'),
     path('classrooms/<int:pk>/', ClassroomDetailView.as_view(), name='classroom-detail'),
     path('classrooms/<int:pk>/restore/', ClassroomRestoreView.as_view(), name='classroom-restore'),
+    path('academic-terms/', AcademicTermListView.as_view(), name='academic-term-list'),
+    path('academic-terms/<int:pk>/', AcademicTermDetailView.as_view(), name='academic-term-detail'),
+    path('academic-terms/<int:pk>/close/', AcademicTermCloseView.as_view(), name='academic-term-close'),
+    path('academic-terms/<int:pk>/copy/', AcademicTermCopyView.as_view(), name='academic-term-copy'),
+    path('academic-terms/<int:pk>/extend/', AcademicTermExtendView.as_view(), name='academic-term-extend'),
+    path('academic-terms/<int:pk>/schedule/', TermScheduleView.as_view(), name='term-schedule'),
+    path('academic-terms/<int:pk>/schedule/week/', ScheduledWeekView.as_view(), name='term-schedule-week'),
+    path('academic-terms/<int:pk>/schedule/publish/', PublishScheduleView.as_view(), name='term-schedule-publish'),
+    path('academic-terms/<int:pk>/schedule/slots/<int:slot_pk>/', SlotDetailView.as_view(), name='term-schedule-slot'),
+    path('academic-terms/<int:pk>/schedule/classes/<int:subject_pk>/dates/', ScheduledDatesView.as_view(), name='term-schedule-dates'),
+    path('academic-terms/<int:pk>/schedule/dates/<int:date_pk>/cancel/', CancelScheduledDateView.as_view(), name='term-schedule-cancel'),
+    path('my-schedule/', MyScheduleView.as_view(), name='my-schedule'),
+    path('schedule-pilot/', SchedulePilotView.as_view(), name='schedule-pilot'),
     path('subjects/', SubjectListCreateView.as_view(), name='subject-list'),
     path('subjects/<int:pk>/', SubjectDetailView.as_view(), name='subject-detail'),
     path('subjects/<int:pk>/restore/', SubjectRestoreView.as_view(), name='subject-restore'),
@@ -146,6 +170,8 @@ urlpatterns = [
     path('sessions/<int:pk>/lifecycle/', SessionLifecycleView.as_view(), name='session-lifecycle'),
     path('pipeline/engagement/', EngagementIngestionView.as_view(), name='engagement-ingestion'),
     path('pipeline/work/', PipelineWorkDiscoveryView.as_view(), name='pipeline-work'),
+    path('pipeline/sessions/<int:pk>/cameras/<int:camera_pk>/preview/', PipelineCameraPreviewView.as_view(), name='pipeline-camera-preview'),
+    path('pipeline/station/signal/', ScheduleStationSignalView.as_view(), name='pipeline-station-signal'),
     path(
         'pipeline/cameras/heartbeat/',
         CameraWorkerHeartbeatView.as_view(),
@@ -162,6 +188,7 @@ urlpatterns = [
         name='session-camera-health',
     ),
     path('sessions/<int:pk>/simulate-engagement/', EngagementSimulatorView.as_view(), name='engagement-simulator'),
+    path('sessions/<int:pk>/cameras/<int:camera_pk>/preview/', SessionCameraPreviewView.as_view(), name='session-camera-preview'),
     path('analytics/sessions/', AnalyticsSessionListView.as_view(), name='analytics-session-list'),
     path('analytics/sessions/<int:pk>/', SessionAnalyticsView.as_view(), name='session-analytics'),
     path(

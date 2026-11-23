@@ -5,6 +5,40 @@ recovery. Commands assume PowerShell from the repository root.
 
 ## Start and stop
 
+### Scheduled teaching pilot
+
+Use one dedicated processing laptop for the pilot organization. IT connects it
+to the room’s camera network, maps each IP address and camera position, and sets
+`TAGAD_SCHEDULED_STATION=1` in the local `backend/.env`. Restart with
+`scripts/tagad.ps1` so Django, the camera controller, and the recorder use the
+same setting. Keep `TAGAD_RECORD_SESSIONS` at the approved recording setting.
+
+The organization admin publishes their timetable and verifies the assigned
+teachers, rooms, and cameras. With existing classes closed, use **Classes →
+Schedule → Enable Scheduled Starts**. This changes how the whole pilot
+organization starts sessions. Leave the pilot disabled until IT and the teaching
+staff are ready. Other organizations retain the manual workflow and can use
+their own legacy pipeline connection.
+
+Teachers use **Live Session → Today’s Classes**. Prepare opens ten minutes ahead
+when the room and station are free. An overrun keeps the room occupied. After
+the previous class ends, the station waits for the camera controller and, if
+enabled, the recorder to report that their connections have closed. If the
+station is unavailable, check the launcher and Ethernet connection before
+retrying. End-of-slot reminders leave the decision to save or finish with the
+teacher.
+
+The org admin can use **Close Term** once any pending preparations are resolved.
+Active meetings can still finish, and generated reports and saved lessons remain
+available. **Extend Term** updates the calendar for an open term. Edit and publish
+weekly slots to add meetings on the extra dates. **Copy to New Term** creates a
+draft from the selected classes and weekly slots.
+
+Before rolling out, test two back-to-back classes using the real cameras. Save a
+lesson on a known slide, verify that capture stops, and confirm the next class
+opens only after cleanup. Then resume the saved lesson at its next scheduled
+slot and check its separate session and, if enabled, recording.
+
 Confirm PostgreSQL is running:
 
 ```powershell

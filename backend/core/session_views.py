@@ -23,7 +23,7 @@ from .session_access import (
     presentations_for_update,
     presentations_for_user,
     sessions_for_user,
-    subjects_for_user,
+    session_subjects_for_user,
 )
 from .session_serializers import (
     ClassroomSessionSerializer,
@@ -267,7 +267,7 @@ class CameraAvailabilityView(APIView):
         serializer = CameraAvailabilitySerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
         camera_ids = serializer.validated_data['camera_ids']
-        allowed_classrooms = subjects_for_user(request.user).values('classroom_id')
+        allowed_classrooms = session_subjects_for_user(request.user).values('classroom_id')
         cameras = list(Camera.objects.filter(
             pk__in=camera_ids,
             classroom_id__in=allowed_classrooms,
@@ -288,6 +288,8 @@ def _session_subject_data(subject):
         'id': subject.pk,
         'code': subject.subject_code,
         'name': subject.subject_name,
+        'section': subject.section,
+        'academic_term_name': subject.academic_term.name if subject.academic_term_id else None,
         'classroom': {
             'id': subject.classroom_id,
             'room_code': subject.classroom.room_code,
@@ -313,7 +315,7 @@ class SessionSubjectListView(APIView):
     permission_classes = [IsOrganizationUser]
 
     def get(self, request):
-        subjects = subjects_for_user(request.user).filter(
+        subjects = session_subjects_for_user(request.user).filter(
             archived_at__isnull=True,
             classroom__archived_at__isnull=True,
             classroom__organization__archived_at__isnull=True,
@@ -326,6 +328,7 @@ class SessionSubjectListView(APIView):
             subjects = subjects.filter(
                 Q(subject_code__icontains=search)
                 | Q(subject_name__icontains=search)
+                | Q(section__icontains=search)
                 | Q(classroom__room_code__icontains=search)
                 | Q(classroom__building__icontains=search)
             )
@@ -411,7 +414,7 @@ class SessionPrepareView(APIView):
     permission_classes = [IsOrganizationUser]
 
     def post(self, request):
-        expire_prepared_sessions(user=request.user)
+        expire_prepared_sessions(organization_id=request.user.organization_id)
         serializer = SessionCreateSerializer(
             data=request.data,
             context={'request': request, 'prepared': True},
@@ -440,7 +443,7 @@ class SessionStartView(OwnedSessionMixin, APIView):
         expire_prepared_sessions(user=request.user)
         data = LessonRevisionSerializer(data=request.data)
         data.is_valid(raise_exception=True)
-        with locked_meeting(pk, user=request.user) as session:
+        with locked_meeting(pk, user=request.user, lock_schedule=True) as session:
             was_started = bool(session.started_at)
             start_meeting(session, revision=data.validated_data.get('expected_revision'))
             if not was_started:

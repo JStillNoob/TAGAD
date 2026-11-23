@@ -42,6 +42,7 @@ class InferenceDiagnosticsTests(unittest.TestCase):
 
         self.assertEqual(first.predictions[0]['label'], 'Engaged')
         self.assertEqual(second.predictions[0]['label'], 'Bored')
+        self.assertEqual(first.preview_boxes, [((0, 0, 10, 10), 'confirmed')])
         self.assertEqual(diagnostics['raw_state_counts']['engaged'], 1)
         self.assertEqual(diagnostics['raw_state_counts']['bored'], 1)
         self.assertEqual(diagnostics['attention_counts']['not_ready'], 1)
@@ -54,6 +55,17 @@ class InferenceDiagnosticsTests(unittest.TestCase):
         reset = self.pipeline.diagnostics_snapshot()
         self.assertEqual(sum(reset['raw_state_counts'].values()), 0)
         self.assertIsNone(reset['state_confidence']['average'])
+
+    def test_preview_shows_new_and_unclassified_tracks_without_individual_labels(self):
+        self.pipeline._extract_features = lambda _crop: None
+        frame = np.zeros((20, 20, 3), dtype=np.uint8)
+        first = self.pipeline.process_frame(frame, 0.0)
+        self.assertEqual(first.preview_boxes, [((0, 0, 10, 10), 'detecting')])
+        self.assertEqual(first.predictions, [])
+        self.pipeline.tracker.track.mark_valid_face()
+        second = self.pipeline.process_frame(frame, 1.0)
+        self.assertEqual(second.preview_boxes, [((0, 0, 10, 10), 'unclassified')])
+        self.assertIsNone(second.predictions[0]['label'])
 
     def test_attention_confidence_is_the_model_decision_margin(self):
         model = SimpleNamespace(

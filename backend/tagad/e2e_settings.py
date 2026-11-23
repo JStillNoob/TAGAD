@@ -26,4 +26,6 @@ EMAIL_BACKEND = 'django.core.mail.backends.locmem.EmailBackend'
 FRONTEND_URL = 'http://127.0.0.1:4173'
 ENABLE_PIPELINE_SIMULATOR = True
 PIPELINE_API_KEY = 'e2e-pipeline-key'
+SCHEDULED_STATION_ENABLED = True
+TAGAD_RECORD_SESSIONS = False
 

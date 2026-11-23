@@ -93,13 +93,18 @@ class RecordingController:
             self.job.join()
             self.job = None
 
+    def refresh_work(self):
+        response = self.client.work()
+        self.reconcile(response.get('sessions', []))
+        if 'station_generation' in response:
+            self.client.station_signal('recorder', response['station_generation'], idle=self.job is None)
+
     def wait_for_sessions(self, stop_file=None):
         print('Recorder in standby, waiting for a started session.', flush=True)
         try:
             while stop_file is None or not stop_file.exists():
                 try:
-                    response = self.client.work()
-                    self.reconcile(response.get('sessions', []))
+                    self.refresh_work()
                 except (BackendRequestError, TimeoutError):
                     self.shutdown('backend_unavailable')
                     print('Recorder waiting for backend connection.', flush=True)
@@ -128,7 +133,8 @@ def main():
         import av
         av.logging.set_level(None)
         controller = RecordingController(
-            BackendClient(options.backend_url, api_key, timeout=3, retries=0),
+            BackendClient(options.backend_url, api_key, timeout=3, retries=0,
+                          scheduled_station=os.environ.get('TAGAD_SCHEDULED_STATION') == '1'),
             load_configuration(options.config), args, av,
         )
         controller.wait_for_sessions(options.stop_file)

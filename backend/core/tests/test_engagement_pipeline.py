@@ -6,6 +6,7 @@ from unittest.mock import patch
 from asgiref.sync import sync_to_async
 from channels.routing import URLRouter
 from channels.testing import WebsocketCommunicator
+from django.core.cache import cache
 from django.test import TestCase, TransactionTestCase, override_settings
 from django.urls import reverse
 from django.utils import timezone
@@ -487,6 +488,73 @@ class CameraOrchestrationApiTests(TestCase):
             self.client.get(reverse('session-camera-health', args=[self.session.pk])).status_code,
             404,
         )
+
+    @override_settings(CACHES={'default': {
+        'BACKEND': 'django.core.cache.backends.locmem.LocMemCache',
+        'LOCATION': 'camera-preview-test',
+    }})
+    def test_camera_preview_is_owner_only_and_expires_without_a_viewer(self):
+        args = [self.session.pk, self.front.pk]
+        view = reverse('session-camera-preview', args=args)
+        upload = reverse('pipeline-camera-preview', args=args)
+        key = f'camera-preview:{self.session.pk}:{self.front.pk}'
+        self.addCleanup(cache.delete, key)
+        self.assertEqual(self.client.get(view).status_code, 403)
+        self.assertEqual(self.client.post(upload).status_code, 403)
+        self.assertEqual(self.heartbeat(source_type='live').status_code, 201)
+        self.assertEqual(self.heartbeat(source_type='live', state='online').status_code, 200)
+        admin = User.objects.create_user(
+            username='same-org-admin', organization=self.teacher.organization, role=User.Role.ORG_ADMIN,
+        )
+        self.client.force_login(admin)
+        self.assertEqual(self.client.get(view).status_code, 404)
+        self.assertIsNone(cache.get(key))
+
+        self.client.force_login(self.teacher)
+        missing = reverse('session-camera-preview', args=[self.session.pk, self.front.pk + 1000])
+        self.assertEqual(self.client.get(missing).status_code, 404)
+        self.session.started_at = None
+        self.session.prepared_at = timezone.now()
+        self.session.save(update_fields=['started_at', 'prepared_at'])
+        waiting = self.client.get(view)
+        self.assertEqual(waiting.status_code, 204)
+        self.assertIn('no-store', waiting['Cache-Control'])
+        work = self.client.get(self.work_url, **self.headers).json()['sessions'][0]
+        lease = work['cameras'][0]['preview_lease']
+        self.assertTrue(lease)
+        self.assertIsNone(work['cameras'][1]['preview_lease'])
+        frame = {'jpeg': '/9j//9k=', 'boxes': [
+            {'left': 10, 'top': 20, 'right': 100, 'bottom': 200, 'state': 'unclassified'},
+        ]}
+        self.addCleanup(cache.delete, f'{key}:{lease}')
+
+        def send(**changes):
+            return self.client.post(
+                upload, {'lease': lease, **frame, **changes}, content_type='application/json', **self.headers,
+            )
+
+        self.assertEqual(send(jpeg='invalid').status_code, 400)
+        self.assertEqual(send(boxes=[{**frame['boxes'][0], 'right': 0}]).status_code, 400)
+        self.assertEqual(send(lease=str(uuid4())).status_code, 204)
+        self.assertEqual(self.client.get(view).status_code, 204)
+        self.assertEqual(send().status_code, 204)
+        response = self.client.get(view)
+        self.assertEqual(response.json(), frame)
+        self.assertIn('no-store', response['Cache-Control'])
+        self.session.started_at = timezone.now()
+        self.session.save(update_fields=['started_at'])
+        self.assertEqual(self.client.get(view).json(), frame)
+
+        self.assertEqual(self.heartbeat(source_type='live', state='reconnecting').status_code, 200)
+        self.assertIsNone(cache.get(f'{key}:{lease}'))
+        self.assertEqual(self.client.get(view).status_code, 204)
+        self.assertEqual(send().status_code, 204)
+        cache.delete(key)
+        work = self.client.get(self.work_url, **self.headers).json()['sessions'][0]
+        self.assertIsNone(work['cameras'][0]['preview_lease'])
+        self.session.ended_at = timezone.now()
+        self.session.save(update_fields=['ended_at'])
+        self.assertEqual(self.client.get(view).status_code, 404)
 
 
 class EngagementWebsocketPermissionTests(TransactionTestCase):

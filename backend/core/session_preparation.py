@@ -1,29 +1,29 @@
-from datetime import timedelta
-
+from django.db.models import Q
 from django.utils import timezone
 from django.http import Http404
 
 from .models import ClassroomSession
 from .session_lifecycle import cancel_preparation, locked_meeting
+from .scheduled_sessions import PREPARATION_TIMEOUT, preparation_deadline
 
 
-PREPARATION_TIMEOUT = timedelta(minutes=30)
-
-
-def expire_prepared_sessions(*, user=None):
+def expire_prepared_sessions(*, user=None, organization_id=None):
+    now = timezone.now()
     sessions = ClassroomSession.objects.filter(
         started_at__isnull=True,
         ended_at__isnull=True,
-        prepared_at__lt=timezone.now() - PREPARATION_TIMEOUT,
+    ).filter(
+        Q(prepared_at__lte=now - PREPARATION_TIMEOUT) | Q(scheduled_ends_at__lte=now),
     )
     if user is not None:
         sessions = sessions.filter(user=user)
-    cutoff = timezone.now() - PREPARATION_TIMEOUT
+    if organization_id is not None:
+        sessions = sessions.filter(subject__classroom__organization_id=organization_id)
     deleted = 0
     for session_id in sessions.values_list('pk', flat=True):
         try:
             with locked_meeting(session_id) as session:
-                if session.started_at is None and session.ended_at is None and session.prepared_at < cutoff:
+                if session.started_at is None and session.ended_at is None and preparation_deadline(session) <= now:
                     deleted += cancel_preparation(session)
         except Http404:
             continue

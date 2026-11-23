@@ -7,6 +7,7 @@ import PaginationControls from '../components/PaginationControls.vue'
 import { analyticsCsvUrl, fetchAnalyticsSessions, fetchSessionAnalytics } from '../analytics'
 import { currentTheme } from '../theme'
 import { lessonState, meetingOutcome } from '../sessionLabels'
+import SessionTiming from '../components/SessionTiming.vue'
 
 Chart.register(...registerables)
 
@@ -192,8 +193,8 @@ onBeforeUnmount(destroyChart)
         </div>
         <div v-if="analytics" class="analytics-session-meta mt-2 flex flex-wrap items-center gap-2 text-xs text-gray-400 sm:ml-20">
           <span>
-            {{ analytics.session.classroom }} · {{ analytics.session.teacher_name }} ·
-            {{ formatTime(analytics.session.started_at) }}–{{ formatTime(analytics.session.ended_at) }}
+            {{ analytics.session.classroom }} · {{ analytics.session.teacher_name }}
+            <template v-if="!analytics.session.schedule"> · {{ formatTime(analytics.session.started_at) }}–{{ formatTime(analytics.session.ended_at) }}</template>
           </span>
           <span class="rounded-full px-2 py-1 font-semibold" :class="dataSourceClass(analytics.data_source.type)">
             {{ analytics.data_source.label }}
@@ -204,6 +205,7 @@ onBeforeUnmount(destroyChart)
             <RouterLink class="font-semibold text-brand underline" :to="{ path: '/session', query: { lesson: analytics.session.lesson_id } }">Lesson history</RouterLink>
           </template>
         </div>
+        <SessionTiming v-if="analytics" class="sm:ml-20" :session="analytics.session" />
       </div>
       <a
         v-if="selectedSessionId"

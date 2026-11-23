@@ -42,10 +42,10 @@ export function fetchLesson(lessonId) {
   return apiRequest(`/api/auth/lessons/${lessonId}/`)
 }
 
-export function prepareLessonContinuation(lessonId, { requestId, revision, fromSession, cameras }) {
+export function prepareLessonContinuation(lessonId, { requestId, revision, fromSession, cameras, occurrence }) {
   return apiRequest(`/api/auth/lessons/${lessonId}/continue/`, {
     method: 'POST',
-    body: JSON.stringify({ request_id: requestId, expected_revision: revision, from_session: fromSession, cameras }),
+    body: JSON.stringify({ request_id: requestId, expected_revision: revision, from_session: fromSession, cameras, occurrence }),
   })
 }
 
@@ -121,10 +121,10 @@ export function startClassroomSession({ subject, presentation, cameras }) {
   })
 }
 
-export function prepareClassroomSession({ subject, presentation, cameras }) {
+export function prepareClassroomSession({ subject, presentation, cameras, occurrence }) {
   return apiRequest('/api/auth/sessions/prepare/', {
     method: 'POST',
-    body: JSON.stringify({ subject, presentation, cameras }),
+    body: JSON.stringify({ subject, presentation, cameras, occurrence }),
   })
 }
 

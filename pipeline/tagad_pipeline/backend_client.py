@@ -59,11 +59,12 @@ def build_payload(
 
 
 class BackendClient:
-    def __init__(self, base_url, api_key, *, timeout=10, retries=2):
+    def __init__(self, base_url, api_key, *, timeout=10, retries=2, scheduled_station=False):
         self.base_url = base_url.rstrip('/')
         self.api_key = api_key
         self.timeout = timeout
         self.retries = retries
+        self.scheduled_station = scheduled_station
 
     def session_context(self, session_id):
         return self._request(
@@ -72,7 +73,14 @@ class BackendClient:
 
     def work(self):
         return self._request(
-            'GET', '/api/auth/pipeline/work/', timeout=min(self.timeout, 3), retries=0,
+            'GET', '/api/auth/pipeline/work/' + ('?station=1' if self.scheduled_station else ''),
+            timeout=min(self.timeout, 3), retries=0,
+        )
+
+    def station_signal(self, component, generation, *, idle):
+        return self._request(
+            'POST', '/api/auth/pipeline/station/signal/', {'component': component, 'generation': generation, 'idle': idle},
+            timeout=min(self.timeout, 3), retries=0,
         )
 
     def heartbeat(self, payload):
@@ -83,6 +91,12 @@ class BackendClient:
 
     def submit(self, payload):
         return self._request('POST', '/api/auth/pipeline/engagement/', payload)
+
+    def send_preview(self, session_id, camera_id, payload):
+        return self._request(
+            'POST', f'/api/auth/pipeline/sessions/{session_id}/cameras/{camera_id}/preview/',
+            payload, timeout=min(self.timeout, 1), retries=0,
+        )
 
     def _request(self, method, path, payload=None, *, timeout=None, retries=None):
         timeout = self.timeout if timeout is None else timeout
@@ -102,6 +116,8 @@ class BackendClient:
         for attempt in range(retries + 1):
             try:
                 with urlopen(request, timeout=timeout) as response:
+                    if response.status == 204:
+                        return None
                     return json.loads(response.read().decode('utf-8'))
             except HTTPError as error:
                 detail = error.read().decode('utf-8', errors='replace')

@@ -2,6 +2,8 @@
 import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { currentUser } from '../auth'
+import { apiRequest } from '../api'
+import { formatCalendarDate, formatScheduleTime } from '../calendarDates'
 import {
   availableCameraIds,
   cameraReadinessClass,
@@ -27,7 +29,9 @@ import AppLayout from '../layouts/AppLayout.vue'
 import AppConfirmDialog from '../components/AppConfirmDialog.vue'
 import AppDialog from '../components/AppDialog.vue'
 import PaginationControls from '../components/PaginationControls.vue'
+import SessionCameraPreview from '../components/SessionCameraPreview.vue'
 import SessionEndDialog from '../components/SessionEndDialog.vue'
+import SessionTiming from '../components/SessionTiming.vue'
 import { useConfirmation } from '../useConfirmation'
 import {
   archiveClassroomSession,
@@ -96,6 +100,16 @@ const historyHeading = ref(null)
 const sessionLifecycle = ref('active')
 const supportPanel = ref(route.query.lesson ? 'history' : 'presentations')
 const selectedSubjectId = ref('')
+const todayClasses = ref([])
+const selectedOccurrenceId = ref(null)
+const scheduleEnabled = ref(false)
+const scheduleError = ref('')
+const scheduleNow = ref(Date.now())
+const selectedOccurrence = computed(() => todayClasses.value.find(row => row.id === selectedOccurrenceId.value))
+let scheduleTimer = null
+let scheduleClock = null
+let scheduleOffset = 0
+let scheduleRequest = false
 const selectedPresentationId = ref('')
 const selectedCameraIds = ref([])
 const uploadTitle = ref('')
@@ -155,6 +169,8 @@ const selectedPresentation = computed(() => options.value.presentations.find(
 ))
 const availableCameras = computed(() => selectedSubject.value?.cameras || [])
 const monitoredSession = computed(() => activeSession.value || preparedSession.value)
+const previewCamera = ref(null)
+watch(() => monitoredSession.value?.id, () => { previewCamera.value = null }, { flush: 'sync' })
 const slides = computed(() => monitoredSession.value?.presentation?.slides || [])
 const currentSlide = computed(() => slides.value[currentSlideIndex.value] || null)
 const activeCameras = computed(() => mergeCameraHealth(
@@ -177,6 +193,16 @@ const simulatorAvailable = computed(() => (
 const selectedCamerasAvailable = computed(() => selectedCameraIds.value.every(
   cameraId => cameraAvailability.value[cameraId] === 'available',
 ))
+const scheduledPrepareAllowed = computed(() => !scheduleEnabled.value || Boolean(
+  selectedOccurrence.value && !selectedOccurrence.value.cancelled && !selectedOccurrence.value.blocker
+  && selectedCameraIds.value.length && selectedOccurrence.value.subject.id === Number(selectedSubjectId.value),
+))
+const scheduledStartAllowed = computed(() => !preparedSession.value?.occurrence || (
+  Date.parse(preparedSession.value.scheduled_starts_at) <= scheduleNow.value
+  && scheduleNow.value < Date.parse(preparedSession.value.scheduled_ends_at)
+))
+const slotEnded = computed(() => activeSession.value?.scheduled_ends_at
+  && scheduleNow.value >= Date.parse(activeSession.value.scheduled_ends_at))
 const canPrepare = computed(() => (
   selectedSubject.value
   && selectedPresentation.value?.processing_status === 'ready'
@@ -185,10 +211,13 @@ const canPrepare = computed(() => (
   && !actionBusy.value
   && !pendingAction.value
   && selectedCamerasAvailable.value
+  && scheduledPrepareAllowed.value
 ))
 const canStartPrepared = computed(() => (
   preparedSession.value
   && preparedCamerasReady.value
+  && !preparedSession.value.station_issue
+  && scheduledStartAllowed.value
   && !actionBusy.value
   && countdownSeconds.value === null
   && !pendingAction.value
@@ -214,6 +243,61 @@ function messageFrom(errorObject) {
     if (Array.isArray(value) && value.length) return value[0]
   }
   return errorObject.message
+}
+
+function scheduledClassStatus(row) {
+  if (row.cancelled) return 'Cancelled'
+  if (row.meeting_status === 'live') return 'Live'
+  if (row.meeting_status === 'preparing') return 'Preparing'
+  if (row.blocker?.code === 'slot_ended') return row.meeting_status ? 'Class ended' : 'Not recorded in TAGAD'
+  if (row.blocker?.code === 'too_early') return 'Upcoming'
+  if (!scheduleEnabled.value) return 'Published'
+  return row.blocker ? 'Waiting' : 'Ready to prepare'
+}
+
+async function refreshSchedule() {
+  if (scheduleRequest) return
+  scheduleRequest = true
+  try {
+    const [pilot, rows] = await Promise.all([
+      apiRequest('/api/auth/schedule-pilot/'),
+      currentUser.value?.role === 'teacher' ? apiRequest('/api/auth/my-schedule/') : [],
+    ])
+    scheduleEnabled.value = pilot.enabled
+    scheduleOffset = (Date.parse(pilot.server_now) || Date.now()) - Date.now()
+    scheduleNow.value = Date.now() + scheduleOffset
+    todayClasses.value = rows
+    scheduleError.value = ''
+  } catch {
+    scheduleError.value = 'Today’s classes could not be refreshed. Retry to check your timetable.'
+  } finally {
+    scheduleRequest = false
+  }
+}
+
+async function chooseScheduledClass(row) {
+  if (activeSession.value || preparedSession.value || actionBusy.value || pendingAction.value || row.cancelled) return
+  actionBusy.value = true
+  error.value = ''
+  try {
+    if (['live', 'preparing'].includes(row.meeting_status)) {
+      await applyMeetingState(await fetchClassroomSession(row.meeting_id))
+      return
+    }
+    const data = await fetchSessionSubjectPage({ selected: row.subject.id })
+    const subject = data.results.find(item => item.id === row.subject.id)
+    if (!subject) throw new Error('This class is unavailable. Ask your organization admin to review its assignment.')
+    if (selectedLesson.value?.subject !== subject.id) clearSavedSelection(true)
+    options.value.subjects = [subject, ...options.value.subjects.filter(item => item.id !== subject.id)]
+    selectedOccurrenceId.value = row.id
+    selectedSubjectId.value = subject.id
+    await nextTick()
+    setupHeading.value?.focus()
+  } catch (requestError) {
+    error.value = messageFrom(requestError)
+  } finally {
+    actionBusy.value = false
+  }
 }
 
 async function loadLessons(page = lessonPage.value) {
@@ -269,7 +353,7 @@ async function applyMeetingState(session) {
   }
 }
 
-async function chooseSavedLesson(lesson) {
+async function chooseSavedLesson(lesson, occurrence = null) {
   if (actionBusy.value || pendingAction.value) return
   actionBusy.value = true
   error.value = ''
@@ -282,6 +366,12 @@ async function chooseSavedLesson(lesson) {
       return
     }
     if (!fresh.can_continue) throw new Error(fresh.blocking_reason || 'This lesson cannot be continued.')
+    if (scheduleEnabled.value) {
+      const slots = todayClasses.value.filter(row => row.subject.id === fresh.subject && !row.cancelled && row.blocker?.code !== 'slot_ended')
+      const slot = occurrence || slots.find(row => row.id === selectedOccurrenceId.value) || slots.find(row => !row.blocker) || slots[0]
+      if (!slot || slot.subject.id !== fresh.subject) throw new Error('Choose an upcoming date for this class before continuing the saved lesson.')
+      selectedOccurrenceId.value = slot.id
+    }
     const [previous, subjectData] = await Promise.all([
       fetchClassroomSession(fresh.latest_session),
       fetchSessionSubjectPage({ selected: fresh.subject }),
@@ -309,8 +399,8 @@ async function chooseSavedLesson(lesson) {
   }
 }
 
-function clearSavedSelection() {
-  if (actionBusy.value || pendingAction.value) return
+function clearSavedSelection(force = false) {
+  if (!force && (actionBusy.value || pendingAction.value)) return
   selectedLesson.value = null
   continuationRequestId.value = null
   notice.value = ''
@@ -882,6 +972,7 @@ async function prepareSession() {
         prepare: () => prepareLessonContinuation(lesson.id, {
           requestId: continuationRequestId.value, revision: lesson.revision,
           fromSession: lesson.latest_session, cameras: selectedCameraIds.value,
+          occurrence: scheduleEnabled.value ? selectedOccurrenceId.value : undefined,
         }),
         fetchLesson, fetchSession: fetchClassroomSession,
       })
@@ -889,6 +980,7 @@ async function prepareSession() {
       prepared = await prepareClassroomSession({
         subject: Number(selectedSubjectId.value), presentation: Number(selectedPresentationId.value),
         cameras: selectedCameraIds.value,
+        ...(scheduleEnabled.value ? { occurrence: selectedOccurrenceId.value } : {}),
       })
     }
     await applyMeetingState(prepared)
@@ -903,6 +995,7 @@ async function prepareSession() {
     error.value = messageFrom(requestError)
   } finally {
     actionBusy.value = false
+    if (scheduleEnabled.value) refreshSchedule()
   }
 }
 
@@ -912,7 +1005,7 @@ function beginPreparedSession() {
 }
 
 async function startPreparedSession() {
-  if (!preparedSession.value || !preparedCamerasReady.value || actionBusy.value || pendingAction.value) return
+  if (!preparedSession.value || !preparedCamerasReady.value || preparedSession.value.station_issue || !scheduledStartAllowed.value || actionBusy.value || pendingAction.value) return
   actionBusy.value = true
   error.value = ''
   const sessionId = preparedSession.value.id
@@ -1006,7 +1099,7 @@ async function changeSlide(nextIndex) {
 }
 
 function handlePresentationKey(event) {
-  if (endDialogOpen.value || pendingAction.value) return
+  if (endDialogOpen.value || pendingAction.value || previewCamera.value) return
   const direction = presentationDirectionForKey(event, Boolean(monitoredSession.value))
   if (!direction) return
   event.preventDefault()
@@ -1015,6 +1108,7 @@ function handlePresentationKey(event) {
 
 function syncFullscreenState() {
   isFullscreen.value = document.fullscreenElement === presentationStage.value
+  if (isFullscreen.value) previewCamera.value = null
 }
 
 async function toggleFullscreen() {
@@ -1108,12 +1202,17 @@ onMounted(() => {
   document.addEventListener('keydown', handlePresentationKey)
   document.addEventListener('fullscreenchange', syncFullscreenState)
   loadPage()
+  refreshSchedule()
+  scheduleTimer = setInterval(refreshSchedule, 5000)
+  scheduleClock = setInterval(() => { scheduleNow.value = Date.now() + scheduleOffset }, 1000)
 })
 onUnmounted(() => {
   document.removeEventListener('keydown', handlePresentationKey)
   document.removeEventListener('fullscreenchange', syncFullscreenState)
   clearTimeout(subjectSearchTimer)
   clearInterval(timer)
+  clearInterval(scheduleTimer)
+  clearInterval(scheduleClock)
   cancelSessionCountdown()
   disconnectEngagement()
   stopCameraHealth()
@@ -1151,6 +1250,29 @@ onUnmounted(() => {
       </div>
       <img src="/illustrations/teacher-hero.png" width="1536" height="1024" alt="" aria-hidden="true" class="teacher-session-hero-art">
     </section>
+    <section v-if="currentUser?.role === 'teacher'" class="page-card mb-6 p-6" role="region" aria-labelledby="todays-classes-title">
+      <div class="flex flex-wrap items-center justify-between gap-3">
+        <div><h2 id="todays-classes-title" class="font-semibold text-navy">Today’s Classes</h2><p class="mt-1 text-sm text-gray-500">Choose a class to load its room and session details.</p></div>
+        <button class="btn-secondary" type="button" @click="refreshSchedule">Refresh Classes</button>
+      </div>
+      <p v-if="scheduleError" class="mt-3 text-sm text-red-700" role="alert">{{ scheduleError }}</p>
+      <p v-else-if="!todayClasses.length" class="mt-3 text-sm text-gray-500">No published classes are scheduled for today.</p>
+      <div v-else class="mt-4 grid gap-4 md:grid-cols-2">
+        <article v-for="row in todayClasses" :key="row.id" class="rounded-xl border border-gray-200 p-4">
+          <div class="flex flex-wrap items-start justify-between gap-2"><h3 class="font-semibold text-navy">{{ row.subject.code }} · {{ row.subject.section }}</h3><span class="rounded-full bg-indigo-50 px-2 py-1 text-xs font-semibold text-indigo-700">{{ scheduledClassStatus(row) }}</span></div>
+          <p class="mt-1 text-sm">{{ row.subject.name }} · Room {{ row.subject.room }}</p>
+          <p class="mt-1 text-sm text-gray-500"><time :datetime="row.date">{{ formatCalendarDate(row.date, { weekday: true }) }}</time> · {{ formatScheduleTime(row.starts_at) }}–{{ formatScheduleTime(row.ends_at) }}</p>
+          <p v-if="row.blocker && !['preparing', 'live'].includes(row.meeting_status)" class="mt-2 text-sm text-gray-500">{{ row.blocker.detail }}</p>
+          <div v-if="!row.cancelled && row.blocker?.code !== 'slot_ended'" class="mt-3 flex flex-wrap gap-2">
+            <button class="btn-secondary" type="button" :disabled="actionBusy || Boolean(pendingAction)" @click="chooseScheduledClass(row)">{{ row.meeting_status === 'live' ? 'Return to Session' : row.meeting_status === 'preparing' ? 'Open Preparation' : 'View Class' }}</button>
+            <template v-if="scheduleEnabled && !['preparing', 'live'].includes(row.meeting_status)">
+              <button v-for="lesson in lessons.filter(item => item.subject === row.subject.id && item.can_continue)" :key="lesson.id" class="btn-secondary" type="button" :disabled="actionBusy || Boolean(pendingAction)" @click="chooseSavedLesson(lesson, row)">Continue Lesson · Slide {{ lesson.last_slide_number }}</button>
+            </template>
+          </div>
+          <RouterLink v-if="row.meeting_status === 'ended'" class="mt-3 inline-block text-sm text-brand underline" :to="{ path: '/analytics', query: { session: row.meeting_id } }">View Session</RouterLink>
+        </article>
+      </div>
+    </section>
     <section class="page-card mb-6 p-6" role="region" aria-labelledby="saved-lessons-title">
       <div class="flex flex-wrap items-center justify-between gap-3">
         <div>
@@ -1185,27 +1307,33 @@ onUnmounted(() => {
             <span v-if="isTeacher" class="teacher-panel-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="5" y="4" width="14" height="18" rx="2" /><path d="M9 4.5V3h6v1.5M9 10h6m-6 4h6m-6 4h4" /></svg></span>
             <h2 id="session-details-title" ref="setupHeading" tabindex="-1" class="font-semibold text-navy">Session Details</h2>
           </div>
+          <div v-if="selectedOccurrence" class="mb-4 rounded-xl border border-gray-200 p-4">
+            <p class="font-semibold">{{ selectedOccurrence.subject.code }} · {{ selectedOccurrence.subject.section }} · Room {{ selectedOccurrence.subject.room }}</p>
+            <p class="text-sm text-gray-500"><time :datetime="selectedOccurrence.date">{{ formatCalendarDate(selectedOccurrence.date, { weekday: true }) }}</time> · {{ formatScheduleTime(selectedOccurrence.starts_at) }}–{{ formatScheduleTime(selectedOccurrence.ends_at) }}</p>
+            <p v-if="selectedOccurrence.blocker" class="mt-2 text-sm" role="status">{{ selectedOccurrence.blocker.detail }}</p>
+          </div>
+          <p v-else-if="scheduleEnabled" class="mb-4 text-sm text-gray-500">{{ currentUser?.role === 'teacher' ? 'Choose a class from Today’s Classes before preparing.' : 'Scheduled sessions are prepared by the assigned teacher.' }}</p>
           <div v-if="selectedLesson" class="mb-5 rounded-xl border border-gray-200 p-4">
             <p class="font-semibold">Continue {{ selectedLesson.presentation_title }}</p>
             <p class="mt-1 text-sm text-gray-500">Teaching will resume on slide {{ selectedLesson.last_slide_number }} of {{ selectedLesson.total_slides }}. Review the camera selection below.</p>
-            <button type="button" class="btn-secondary mt-3" :disabled="actionBusy || Boolean(pendingAction)" @click="clearSavedSelection">Choose a different lesson</button>
+            <button type="button" class="btn-secondary mt-3" :disabled="actionBusy || Boolean(pendingAction)" @click="clearSavedSelection()">Choose a different lesson</button>
           </div>
           <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
             <div role="region" aria-labelledby="session-subject-title">
               <label class="block text-sm font-medium text-gray-600">
                 <span id="session-subject-title">Subject and classroom</span>
-                <span class="teacher-session-subject-search">
+                <span v-if="!scheduleEnabled" class="teacher-session-subject-search">
                   <svg v-if="isTeacher" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><circle cx="11" cy="11" r="7" /><path d="m16 16 4 4" /></svg>
                   <input v-model="subjectSearch" type="search" :disabled="Boolean(selectedLesson) || actionBusy || Boolean(pendingAction)" placeholder="Search subjects…" class="mt-1.5 w-full rounded-xl border border-gray-200 bg-white px-4 py-2.5 text-navy">
                 </span>
-                <select v-model="selectedSubjectId" :disabled="Boolean(selectedLesson) || actionBusy || Boolean(pendingAction)" class="mt-2 w-full rounded-xl border border-gray-200 bg-white px-4 py-3 text-navy">
+                <select v-model="selectedSubjectId" :disabled="scheduleEnabled || Boolean(selectedLesson) || actionBusy || Boolean(pendingAction)" class="mt-2 w-full rounded-xl border border-gray-200 bg-white px-4 py-3 text-navy">
                   <option value="">Select a subject</option>
                   <option v-for="subject in options.subjects" :key="subject.id" :value="subject.id">
-                    {{ subject.code }} — {{ subject.name }} ({{ subject.classroom.room_code }})
+                    {{ [subject.code, subject.name, subject.section, subject.academic_term_name, subject.classroom.room_code].filter(Boolean).join(' · ') }}
                   </option>
                 </select>
               </label>
-              <PaginationControls v-if="subjectCount > subjectPageSize" class="mt-3 rounded-xl border border-gray-100" :page="subjectPage" :count="subjectCount" :page-size="subjectPageSize" :disabled="subjectPageLoading || actionBusy" @change="changeSubjectPage" />
+              <PaginationControls v-if="!scheduleEnabled && subjectCount > subjectPageSize" class="mt-3 rounded-xl border border-gray-100" :page="subjectPage" :count="subjectCount" :page-size="subjectPageSize" :disabled="subjectPageLoading || actionBusy" @change="changeSubjectPage" />
             </div>
             <label class="block text-sm font-medium text-gray-600">
               Presentation
@@ -1236,7 +1364,7 @@ onUnmounted(() => {
               <span v-else class="rounded-full bg-amber-50 px-2.5 py-1 text-xs font-semibold text-amber-700">No active cameras</span>
             </div>
             <template v-if="availableCameras.length">
-              <label class="session-camera-free-option mt-4">
+              <label v-if="!scheduleEnabled" class="session-camera-free-option mt-4">
                 <input type="checkbox" :checked="selectedCameraIds.length === 0" @change="toggleCameraFreeMode">
                 <span>
                   <strong>Prepare and start without cameras for now</strong>
@@ -1400,7 +1528,8 @@ onUnmounted(() => {
                 <p class="text-sm font-medium text-navy">{{ session.subject_code }}</p>
                 <span class="text-xs font-semibold" :class="session.is_archived ? 'text-gray-500' : session.status === 'completed' ? 'text-emerald-600' : 'text-brand'">{{ session.is_archived ? 'Archived · ' : '' }}{{ meetingOutcome(session) }}</span>
               </div>
-              <p class="text-xs text-gray-400 mt-1">{{ formatDate(session.started_at) }}</p>
+              <p v-if="!session.schedule" class="text-xs text-gray-400 mt-1">{{ formatDate(session.started_at) }}</p>
+              <SessionTiming :session="session" />
               <p class="mt-1 text-xs text-gray-500">Class #{{ session.id }}<template v-if="session.lesson"> · Lesson {{ lessonState(session) }}</template></p>
               <p v-if="session.continued_from" class="mt-1 text-xs text-gray-500">Continued from class #{{ session.continued_from }}</p>
               <div class="mt-3 flex flex-wrap gap-3 text-xs font-semibold">
@@ -1425,6 +1554,8 @@ onUnmounted(() => {
           <p class="text-xs text-gray-400">{{ monitoredSession.subject_code }} · {{ monitoredSession.classroom }}</p>
           <h2 class="font-semibold text-navy">{{ monitoredSession.presentation_title }}</h2>
           <p v-if="preparedSession" class="mt-1 text-xs text-amber-700">Review mode · session timing and analytics have not started</p>
+          <p v-if="preparedSession?.occurrence && !scheduledStartAllowed" class="mt-1 text-xs text-gray-500">{{ scheduleNow >= Date.parse(preparedSession.scheduled_ends_at) ? 'The scheduled class time has ended.' : 'Start Session opens at the scheduled start time.' }}</p>
+          <p v-if="preparedSession?.station_issue" class="mt-1 text-xs text-gray-500">{{ preparedSession.station_issue }}</p>
         </div>
         <div class="flex items-center gap-4" :class="{ 'session-ready-actions': canStartPrepared }">
           <span class="font-mono text-lg font-semibold text-navy">{{ elapsedDisplay }}</span>
@@ -1438,6 +1569,10 @@ onUnmounted(() => {
             End Class
           </button>
         </div>
+      </div>
+      <div v-if="slotEnded" class="page-card flex flex-wrap items-center justify-between gap-3 p-4" role="status">
+        <p>The scheduled class time has ended. Save your place or finish the lesson when you’re ready.</p>
+        <button class="btn-secondary" type="button" :disabled="actionBusy || Boolean(pendingAction)" @click="openEndDialog()">Review End Class Options</button>
       </div>
 
       <div class="grid grid-cols-1 xl:grid-cols-4 gap-5">
@@ -1485,6 +1620,10 @@ onUnmounted(() => {
                 <p class="mt-2 text-xs text-gray-500">{{ cameraStateMessage(camera, Boolean(preparedSession)) }}</p>
                 <p class="mt-1 text-[11px] text-gray-400">{{ formatHeartbeat(camera.last_heartbeat) }}</p>
                 <p v-if="camera.state === 'online'" class="mt-2 text-xs text-gray-500">{{ camera.confirmed_students }} confirmed · {{ camera.unclassified_students }} unclassified · {{ camera.analysis_rate }} fps</p>
+                <button v-if="camera.source_type === 'live'" type="button" class="btn-secondary mt-3 text-xs"
+                  :aria-label="`Preview ${camera.name}`"
+                  :disabled="camera.state !== 'online' || actionBusy || countdownSeconds !== null"
+                  @click="previewCamera = camera">Preview</button>
               </div>
             </div>
             <div v-else class="mt-4 rounded-lg border border-violet-200 bg-violet-50 p-3"><p class="text-xs font-semibold text-violet-700">No cameras linked</p><p class="mt-1 text-xs leading-5 text-violet-600">{{ options.simulator_enabled ? 'This session can continue with simulated engagement data.' : 'You can start and present slides, but camera analytics will not be recorded.' }}</p></div>
@@ -1525,6 +1664,9 @@ onUnmounted(() => {
         </aside>
       </div>
     </div>
+
+    <SessionCameraPreview v-if="previewCamera && monitoredSession" :session-id="monitoredSession.id"
+      :camera="previewCamera" @close="previewCamera = null" />
 
     <SessionEndDialog
       :open="endDialogOpen"

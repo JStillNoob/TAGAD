@@ -1,3 +1,4 @@
+import base64
 import threading
 import time
 import unittest
@@ -6,9 +7,12 @@ from tempfile import TemporaryDirectory
 from types import SimpleNamespace
 from unittest.mock import patch
 
+import cv2
+import numpy as np
+
 from tagad_pipeline.configuration import CameraSource, ControllerConfiguration
 from tagad_pipeline.backend_client import BackendRequestError
-from tagad_pipeline.controller import CameraController, CameraWorker, StopFileSignal, open_capture
+from tagad_pipeline.controller import CameraController, CameraWorker, StopFileSignal, open_capture, preview_payload
 
 
 ZERO_COUNTS = {
@@ -190,6 +194,7 @@ class FakePipeline:
             yolo_candidates=1,
             valid_faces=1,
             confirmed_students=1,
+            preview_boxes=[((2, 2, 6, 6), 'confirmed')],
         )
 
     def diagnostics_snapshot(self):
@@ -224,6 +229,60 @@ class StopOnOfflineClient(FakeBackendClient):
         return payload
 
 class WorkerRecoveryTests(unittest.TestCase):
+    def test_preview_resize_preserves_box_alignment_and_source_frame(self):
+        frame = np.zeros((400, 800, 3), dtype=np.uint8)
+        frame[100:200, 200:400] = 255
+        payload = preview_payload(frame, [
+            ((200, 100, 400, 200), 'confirmed'),
+            ((-100, -100, -1, -1), 'detecting'),
+        ], 'demo-lease')
+        pixels = cv2.imdecode(np.frombuffer(base64.b64decode(payload['jpeg']), dtype=np.uint8), cv2.IMREAD_COLOR)
+        self.assertEqual(pixels.shape, (320, 640, 3))
+        self.assertEqual(payload['boxes'], [
+            {'left': 250, 'top': 250, 'right': 500, 'bottom': 500, 'state': 'confirmed'},
+        ])
+        self.assertGreater(int(pixels[100, 200].min()), 240)
+        self.assertEqual(int(frame[0, 0].max()), 0)
+
+    def test_preview_delivery_does_not_block_analytics(self):
+        preview_started = threading.Event()
+        analytics_submitted = threading.Event()
+        preview_finished = threading.Event()
+        deliveries = []
+        capture = FrameCapture()
+        capture.frames = [np.zeros((10, 10, 3), dtype=np.uint8)]
+        client = FakeBackendClient()
+        client.heartbeat = client.heartbeats.append
+
+        def send_preview(session_id, camera_id, payload):
+            deliveries.append((session_id, camera_id, payload))
+            preview_started.set()
+            analytics_submitted.wait(2)
+            preview_finished.set()
+
+        def submit(payload):
+            if preview_started.wait(2):
+                client.submissions.append(payload)
+            worker.stop()
+            analytics_submitted.set()
+
+        client.send_preview = send_preview
+        client.submit = submit
+        worker = CameraWorker(
+            work={'session_id': 4, 'camera_id': 1, 'position': 'front', 'slide_event_id': 2,
+                  'official_analytics': True, 'preview_lease': 'demo-lease'},
+            source=CameraSource('front', 'unused-live-url', 'live', True, False),
+            client=client, models=object(), inference_lock=threading.Lock(),
+            configuration=ControllerConfiguration(cameras=()), pipeline_factory=FakePipeline,
+            capture_factory=lambda _source: capture,
+        )
+        worker.run()
+        self.assertTrue(preview_finished.wait(2))
+        self.assertEqual(len(client.submissions), 1)
+        self.assertEqual(len(deliveries), 1)
+        self.assertEqual(deliveries[0][:2], (4, 1))
+        self.assertEqual(deliveries[0][2]['boxes'][0]['left'], 200)
+
     def test_online_waits_for_the_first_processed_frame(self):
         client = FakeBackendClient()
         pipeline = FakePipeline(object())

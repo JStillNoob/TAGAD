@@ -46,6 +46,7 @@ class Command(BaseCommand):
         )
         Subject.objects.update_or_create(
             subject_code='DEMO-IT101',
+            academic_term=None,
             defaults={
                 'subject_name': 'Introduction to Computing',
                 'classroom': classroom,

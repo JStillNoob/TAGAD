@@ -1,9 +1,14 @@
+from contextlib import contextmanager
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
+
 from django.contrib.auth import get_user_model
 from django.contrib.auth.password_validation import validate_password
 from django.core.exceptions import ValidationError as DjangoValidationError
+from django.db import IntegrityError, transaction
+from django.utils import timezone
 from rest_framework import serializers
 
-from .models import Camera, Classroom, Organization, Subject, SystemLog
+from .models import AcademicTerm, Camera, Classroom, Organization, Subject, SystemLog
 from .validation import normalize_business_code, normalize_contact_number
 
 
@@ -571,6 +576,61 @@ class ClassroomSerializer(serializers.ModelSerializer):
         return attrs
 
 
+@contextmanager
+def scheduling_write(errors):
+    try:
+        with transaction.atomic():
+            yield
+    except IntegrityError as error:
+        for constraint, fields in errors.items():
+            if constraint in str(error):
+                raise serializers.ValidationError(fields) from error
+        raise
+
+
+class AcademicTermSerializer(serializers.ModelSerializer):
+    duplicate_error = {'name': 'A term with this name already exists for this academic year.'}
+    has_ended = serializers.SerializerMethodField()
+
+    class Meta:
+        model = AcademicTerm
+        fields = ('id', 'academic_year', 'name', 'start_date', 'end_date', 'timezone', 'status', 'has_ended')
+        read_only_fields = ('status',)
+
+    def get_has_ended(self, term):
+        return timezone.now().astimezone(ZoneInfo(term.timezone)).date() > term.end_date
+
+    def validate_timezone(self, value):
+        try:
+            ZoneInfo(value)
+        except (ValueError, ZoneInfoNotFoundError):
+            raise serializers.ValidationError('Choose a valid timezone, such as Asia/Manila.')
+        return value
+
+    def validate(self, attrs):
+        current = self.instance
+        if current and current.status != AcademicTerm.Status.DRAFT:
+            raise serializers.ValidationError('Only draft terms can be edited here.')
+        start = attrs['start_date'] if 'start_date' in attrs else current.start_date
+        end = attrs['end_date'] if 'end_date' in attrs else current.end_date
+        if end < start:
+            raise serializers.ValidationError({'end_date': 'Use an end date on or after the start date.'})
+        terms = AcademicTerm.objects.filter(
+            organization=self.context['request'].user.organization,
+            academic_year__iexact=attrs['academic_year'] if 'academic_year' in attrs else current.academic_year,
+            name__iexact=attrs['name'] if 'name' in attrs else current.name,
+        )
+        if current:
+            terms = terms.exclude(pk=current.pk)
+        if terms.exists():
+            raise serializers.ValidationError(self.duplicate_error)
+        return attrs
+
+    def save(self, **kwargs):
+        with scheduling_write({'terms_org_year_name_unique': self.duplicate_error}):
+            return super().save(**kwargs)
+
+
 class SubjectSerializer(serializers.ModelSerializer):
     classroom_room_code = serializers.CharField(source='classroom.room_code', read_only=True)
     building = serializers.CharField(source='classroom.building', read_only=True)
@@ -583,6 +643,15 @@ class SubjectSerializer(serializers.ModelSerializer):
     teacher_name = serializers.SerializerMethodField()
     session_count = serializers.SerializerMethodField()
     is_archived = serializers.BooleanField(read_only=True)
+    academic_term_name = serializers.CharField(source='academic_term.name', read_only=True, default=None)
+
+    def get_fields(self):
+        fields = super().get_fields()
+        request = self.context.get('request')
+        fields['academic_term'].queryset = AcademicTerm.objects.filter(
+            organization_id=getattr(getattr(request, 'user', None), 'organization_id', None),
+        )
+        return fields
 
     class Meta:
         model = Subject
@@ -590,6 +659,9 @@ class SubjectSerializer(serializers.ModelSerializer):
             'id',
             'subject_code',
             'subject_name',
+            'academic_term',
+            'academic_term_name',
+            'section',
             'classroom',
             'classroom_room_code',
             'building',
@@ -623,13 +695,7 @@ class SubjectSerializer(serializers.ModelSerializer):
         return annotated_count if annotated_count is not None else subject.sessions.count()
 
     def validate_subject_code(self, value):
-        value = normalize_business_code(value)
-        subjects = Subject.objects.filter(subject_code__iexact=value)
-        if self.instance:
-            subjects = subjects.exclude(pk=self.instance.pk)
-        if subjects.exists():
-            raise serializers.ValidationError('A subject with this subject code already exists.')
-        return value
+        return normalize_business_code(value)
 
     def validate(self, attrs):
         request_user = self.context['request'].user
@@ -669,9 +735,63 @@ class SubjectSerializer(serializers.ModelSerializer):
         if self.instance and self.instance.is_archived:
             errors['detail'] = 'Restore this subject before editing it.'
 
+        current = self.instance
+        term = attrs.get('academic_term', current.academic_term if current else None)
+        section = attrs.get('section', current.section if current else '')
+        code = attrs.get('subject_code', current.subject_code if current else '')
+        if term:
+            if classroom and term.organization_id != classroom.organization_id:
+                errors['academic_term'] = 'Select an academic term in the classroom organization.'
+            elif term.status == AcademicTerm.Status.CLOSED and (not current or current.academic_term_id != term.pk):
+                errors['academic_term'] = 'Select an academic term that is open.'
+            if not section.strip():
+                errors['section'] = 'Enter the section for this class.'
+
+        if current:
+            if term and not current.academic_term_id:
+                errors['academic_term'] = 'Create a new class for this term to preserve the original class record.'
+            elif current.academic_term_id and not term:
+                errors['academic_term'] = 'A class with an academic term cannot become unscheduled.'
+        if current and current.academic_term_id:
+            if term and term.pk != current.academic_term_id and current.weekly_slots.exists():
+                errors['academic_term'] = 'Remove this class’s weekly slots before changing its term.'
+            changed = (
+                (term.pk if term else None) != current.academic_term_id
+                or section != current.section or code != current.subject_code
+                or classroom != current.classroom or teacher != current.teacher
+            )
+            if changed and (
+                current.academic_term.status == AcademicTerm.Status.CLOSED
+                or current.weekly_slots.filter(dirty=False).exists()
+                or current.scheduled_dates.exists()
+                or current.sessions.exists()
+            ):
+                errors['detail'] = 'Create a new class to change the assignment of a published class or a class with session history.'
+
         if errors:
             raise serializers.ValidationError(errors)
+
+        subjects = Subject.objects.filter(academic_term=term, subject_code__iexact=code)
+        if current:
+            subjects = subjects.exclude(pk=current.pk)
+        if term:
+            subjects = subjects.filter(section__iexact=section)
+        if subjects.exists():
+            raise serializers.ValidationError(self.duplicate_errors(term))
         return attrs
+
+    @staticmethod
+    def duplicate_errors(term):
+        if term:
+            return {'section': 'This subject code and section already exist in the selected term.'}
+        return {'subject_code': 'A subject with this subject code already exists.'}
+
+    def save(self, **kwargs):
+        with scheduling_write({
+            'subjects_legacy_code_unique': self.duplicate_errors(False),
+            'subjects_term_code_section_unique': self.duplicate_errors(True),
+        }):
+            return super().save(**kwargs)
 
 
 class CameraSerializer(serializers.ModelSerializer):

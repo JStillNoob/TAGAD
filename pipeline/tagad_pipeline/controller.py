@@ -1,9 +1,11 @@
 import argparse
+import base64
 import os
 import sys
 import threading
 import time
 from collections import Counter
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 import cv2
@@ -19,6 +21,7 @@ from .worker import DEFAULT_MODEL_DIR, MANIFEST_PATH, PIPELINE_VERSION, model_pa
 CONTROLLER_VERSION = f'{PIPELINE_VERSION}-orchestrator-1'
 DEFAULT_CONFIG = Path(__file__).resolve().parents[1] / 'camera_sources.local.json'
 STARTUP_TIMEOUT_SECONDS = 60
+PREVIEW_WORK_TIMEOUT_SECONDS = 6
 
 
 def open_capture(source):
@@ -57,6 +60,23 @@ def diagnostic_counts(predictions):
     return {label.lower(): values[label.lower()] for label in FINAL_LABELS}
 
 
+def preview_payload(frame, boxes, lease):
+    height, width = frame.shape[:2]
+    scale = min(1, 640 / max(height, width))
+    if scale < 1:
+        frame = cv2.resize(frame, (max(1, round(width * scale)), max(1, round(height * scale))), interpolation=cv2.INTER_AREA)
+    ok, encoded = cv2.imencode('.jpg', frame, [cv2.IMWRITE_JPEG_QUALITY, 60])
+    if not ok or encoded.nbytes > 93_000:
+        return None
+    normalized = []
+    for (x1, y1, x2, y2), state in boxes[:128]:
+        left, right = (min(1000, max(0, round(x * 1000 / width))) for x in (x1, x2))
+        top, bottom = (min(1000, max(0, round(y * 1000 / height))) for y in (y1, y2))
+        if left < right and top < bottom:
+            normalized.append(dict(left=left, top=top, right=right, bottom=bottom, state=state))
+    return {'lease': lease, 'jpeg': base64.b64encode(encoded.tobytes()).decode('ascii'), 'boxes': normalized}
+
+
 class CameraWorker:
     def __init__(
         self,
@@ -87,6 +107,7 @@ class CameraWorker:
             name=f'camera-{work["session_id"]}-{work["camera_id"]}',
         )
         self._work_lock = threading.Lock()
+        self._preview_lease_until = self.clock() + PREVIEW_WORK_TIMEOUT_SECONDS if work.get('preview_lease') else 0
         self.registered = False
         self._heartbeat_lock = threading.RLock()
         self._last_heartbeat = ('starting', '', None, 0)
@@ -104,6 +125,7 @@ class CameraWorker:
     def update_work(self, work):
         with self._work_lock:
             self.work = work
+            self._preview_lease_until = self.clock() + PREVIEW_WORK_TIMEOUT_SECONDS if work.get('preview_lease') else 0
 
     def stop(self, reason='shutdown'):
         if not self.stop_event.is_set():
@@ -115,7 +137,10 @@ class CameraWorker:
 
     def _snapshot(self):
         with self._work_lock:
-            return dict(self.work)
+            work = dict(self.work)
+            if work.get('preview_lease') and self.clock() >= self._preview_lease_until:
+                work.pop('preview_lease')
+            return work
 
     def _heartbeat(self, state, reason='', analysis=None, analysis_rate=0):
         with self._heartbeat_lock:
@@ -180,6 +205,16 @@ class CameraWorker:
                 flush=True,
             )
 
+    def _send_preview(self, work, frame, boxes):
+        if self.stop_event.is_set():
+            return
+        try:
+            payload = preview_payload(frame, boxes, work['preview_lease'])
+            if payload and not self.stop_event.is_set():
+                self.client.send_preview(work['session_id'], work['camera_id'], payload)
+        except (BackendRequestError, cv2.error):
+            pass
+
     def run(self):
         preparation_started = self.clock()
         self._heartbeat('starting')
@@ -191,6 +226,9 @@ class CameraWorker:
         analysis_started = self.clock()
         next_heartbeat = 0.0
         next_summary = 0.0
+        next_preview = 0.0
+        preview = None
+        preview_executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix='camera-preview')
         startup_completed = threading.Event()
         startup_reporter = threading.Thread(
             target=self._report_startup, args=(preparation_started, startup_completed),
@@ -304,6 +342,14 @@ class CameraWorker:
 
                     work = self._snapshot()
                     if (
+                        self.source.source_type == 'live'
+                        and work.get('preview_lease')
+                        and timestamp >= next_preview
+                        and (preview is None or preview.done())
+                    ):
+                        preview = preview_executor.submit(self._send_preview, work, frame.copy(), latest.preview_boxes)
+                        next_preview = timestamp + 0.5
+                    if (
                         work.get('official_analytics')
                         and work.get('slide_event_id')
                         and latest.predictions
@@ -330,6 +376,7 @@ class CameraWorker:
                 if not self.stop_event.is_set():
                     self.stop_event.wait(self.configuration.reconnect_backoff_seconds)
         finally:
+            preview_executor.shutdown(wait=False, cancel_futures=True)
             startup_completed.set()
             startup_reporter.join()
             if capture is not None:
@@ -359,6 +406,10 @@ class CameraController:
             for camera in session.get('cameras', []):
                 source = self.configuration.source_for(camera)
                 if source is None:
+                    continue
+                if session.get('scheduled') and (
+                    source.source_type != 'live' or source.position != camera.get('position')
+                ):
                     continue
                 key = session['session_id'], camera['camera_id']
                 desired[key] = {
@@ -397,13 +448,18 @@ class CameraController:
             worker.start()
             busy_sources.add(source.source)
 
+    def refresh_work(self):
+        response = self.client.work()
+        self.reconcile(response.get('sessions', []))
+        if 'station_generation' in response:
+            self.client.station_signal('controller', response['station_generation'], idle=not self.workers)
+
     def run(self, stop_event=None):
         stop_event = stop_event or threading.Event()
         try:
             while not stop_event.is_set():
                 try:
-                    response = self.client.work()
-                    self.reconcile(response.get('sessions', []))
+                    self.refresh_work()
                 except BackendRequestError as error:
                     print(
                         f'Controller could not refresh work: {type(error).__name__}.',
@@ -454,7 +510,7 @@ def main():
         verify_artifacts(args.model_dir, MANIFEST_PATH)
         models = ModelBundle(**model_paths(args.model_dir))
         CameraController(
-            client=BackendClient(args.backend_url, api_key),
+            client=BackendClient(args.backend_url, api_key, scheduled_station=os.environ.get('TAGAD_SCHEDULED_STATION') == '1'),
             models=models,
             configuration=configuration,
         ).run(stop_signal)

@@ -3,6 +3,7 @@ import { computed, nextTick, onMounted, onUnmounted, reactive, ref, watch } from
 import { useRoute, useRouter } from 'vue-router'
 import AppConfirmDialog from '../components/AppConfirmDialog.vue'
 import AppDialog from '../components/AppDialog.vue'
+import ClassSchedulePanel from '../components/ClassSchedulePanel.vue'
 import AppLayout from '../layouts/AppLayout.vue'
 import PaginationControls from '../components/PaginationControls.vue'
 import SearchablePicker from '../components/SearchablePicker.vue'
@@ -52,7 +53,7 @@ const formError = ref('')
 const fieldErrors = ref({})
 const search = ref('')
 const lifecycleFilter = ref('active')
-const activeSection = ref(['subjects', 'classrooms', 'cameras'].includes(route.query.section) ? route.query.section : 'subjects')
+const activeSection = ref(['subjects', 'classrooms', 'cameras', 'schedule'].includes(route.query.section) ? route.query.section : 'subjects')
 const modal = ref(null)
 const editingId = ref(null)
 const quickClassroomDetails = ref(null)
@@ -79,6 +80,13 @@ const quickForm = reactive({
 
 const canManage = computed(() => ['system_admin', 'org_admin'].includes(currentUser.value?.role))
 const isSystemAdmin = computed(() => currentUser.value?.role === 'system_admin')
+const canSchedule = computed(() => currentUser.value?.role === 'org_admin')
+const sections = computed(() => [
+  { id: 'subjects', label: 'Subjects', count: subjectCount.value },
+  { id: 'classrooms', label: 'Classrooms', count: classroomCount.value },
+  { id: 'cameras', label: 'Cameras', count: cameraCount.value },
+  ...(canSchedule.value ? [{ id: 'schedule', label: 'Schedule' }] : []),
+])
 const isEditing = computed(() => editingId.value !== null)
 const totalCapacity = computed(() => options.value.summary?.capacity || 0)
 const filteredSubjects = computed(() => subjects.value)
@@ -109,8 +117,9 @@ watch(() => route.query.search, (value) => {
   search.value = typeof value === 'string' ? value : ''
 }, { immediate: true })
 watch(() => route.query.section, (value) => {
-  if (['subjects', 'classrooms', 'cameras'].includes(value)) activeSection.value = value
+  if (sections.value.some(section => section.id === value)) activeSection.value = value
 })
+watch(canSchedule, value => { if (!value && activeSection.value === 'schedule') selectSection('subjects') }, { immediate: true })
 watch(() => quickForm.mode, resetQuickCameras)
 watch(quickOrganizationId, (value, previous) => {
   if (previous && value !== previous) quickForm.teacher = ''
@@ -625,7 +634,7 @@ onUnmounted(() => clearTimeout(classroomSearchTimer))
 <template>
   <AppLayout page-title="Classes">
     <div class="classes-page max-w-7xl mx-auto space-y-6">
-      <section class="app-page-hero classes-hero page-card">
+      <section v-if="activeSection !== 'schedule'" class="app-page-hero classes-hero page-card">
         <div class="classes-hero-copy">
           <h1>Classes</h1>
           <p>Manage classrooms, subjects, and cameras.</p>
@@ -634,7 +643,7 @@ onUnmounted(() => clearTimeout(classroomSearchTimer))
         <img src="/illustrations/classes-hero.png" width="1536" height="1024" alt="" aria-hidden="true" class="classes-hero-art">
       </section>
 
-      <div v-if="canManage" class="classes-toolbar page-card">
+      <div v-if="canManage && activeSection !== 'schedule'" class="classes-toolbar page-card">
         <label class="classes-record-filter">Records
           <select v-model="lifecycleFilter">
             <option value="active">Active</option>
@@ -651,7 +660,7 @@ onUnmounted(() => clearTimeout(classroomSearchTimer))
 
       <div v-if="pageError" class="rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700" role="alert">{{ pageError }}</div>
 
-      <div class="classes-stats grid grid-cols-2 lg:grid-cols-4 gap-4">
+      <div v-if="activeSection !== 'schedule'" class="classes-stats grid grid-cols-2 lg:grid-cols-4 gap-4">
         <div class="stat-card classes-stat-card"><span class="classes-stat-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M3 21h18M5 21V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2v16M9 7h2m2 0h2M9 11h2m2 0h2M9 15h6" /></svg></span><div><p>Classrooms</p><strong class="text-right">{{ classroomCount }}</strong><small>Accessible records</small></div></div>
         <div class="stat-card classes-stat-card"><span class="classes-stat-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M4 5.5A2.5 2.5 0 0 1 6.5 3H11v16H6.5A2.5 2.5 0 0 0 4 21.5v-16Zm16 0A2.5 2.5 0 0 0 17.5 3H13v16h4.5a2.5 2.5 0 0 1 2.5 2.5v-16Z" /></svg></span><div><p>Subjects</p><strong class="text-right">{{ subjectCount }}</strong><small>Accessible records</small></div></div>
         <div class="stat-card classes-stat-card"><span class="classes-stat-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M4 20v-7h16v7M7 13V8h10v5M8 20v-3m8 3v-3M7 4h10" /></svg></span><div><p>Seats</p><strong class="text-right">{{ totalCapacity }}</strong><small>Combined room capacity</small></div></div>
@@ -660,10 +669,12 @@ onUnmounted(() => clearTimeout(classroomSearchTimer))
 
       <div class="classes-section-switcher page-card" role="tablist" aria-label="Class management sections">
         <div class="classes-section-tabs">
-          <button v-for="section in [{ id: 'subjects', label: 'Subjects', count: subjectCount }, { id: 'classrooms', label: 'Classrooms', count: classroomCount }, { id: 'cameras', label: 'Cameras', count: cameraCount }]" :id="`${section.id}-tab`" :key="section.id" type="button" role="tab" :aria-selected="activeSection === section.id" :aria-controls="`${section.id}-panel`" :class="{ active: activeSection === section.id }" @click="selectSection(section.id)">{{ section.label }} <span>{{ section.count }}</span></button>
+          <button v-for="section in sections" :id="`${section.id}-tab`" :key="section.id" type="button" role="tab" :aria-selected="activeSection === section.id" :aria-controls="`${section.id}-panel`" :class="{ active: activeSection === section.id }" @click="selectSection(section.id)">{{ section.label }} <span v-if="section.count !== undefined">{{ section.count }}</span></button>
         </div>
-        <label class="classes-section-search"><span class="sr-only">Search the selected records</span><input v-model="search" type="search" placeholder="Search records…"></label>
+        <label v-if="activeSection !== 'schedule'" class="classes-section-search"><span class="sr-only">Search the selected records</span><input v-model="search" type="search" placeholder="Search records…"></label>
       </div>
+
+      <ClassSchedulePanel v-if="activeSection === 'schedule' && canSchedule" />
 
       <section v-if="activeSection === 'subjects'" id="subjects-panel" class="page-card classes-panel overflow-hidden" role="tabpanel" aria-labelledby="subjects-tab subjects-title">
         <div class="classes-panel-heading flex flex-col gap-3 border-b border-gray-200 p-5 sm:flex-row sm:items-center sm:justify-between">

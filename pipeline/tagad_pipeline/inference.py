@@ -1,5 +1,5 @@
 from collections import Counter
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from math import atan2, degrees, sqrt
 from pathlib import Path
 
@@ -33,6 +33,7 @@ class FrameAnalysis:
     yolo_candidates: int
     valid_faces: int
     confirmed_students: int
+    preview_boxes: list = field(default_factory=list)
 
 
 def _model(value):
@@ -177,6 +178,7 @@ class CameraPipeline:
         )
         self._track_expirations += self.tracker.last_expired_count
         predictions = []
+        preview_boxes = []
         valid_faces = 0
         confirmed_students = 0
 
@@ -215,9 +217,12 @@ class CameraPipeline:
                         'track_id': track.id,
                     }
 
-            if track.is_confirmed(
+            confirmed = track.is_confirmed(
                 timestamp, self.confirmation_seconds, self.confirmation_valid_faces,
-            ):
+            )
+            state = 'detecting'
+            if confirmed:
+                state = 'confirmed' if current_prediction else 'unclassified'
                 if track.attention_ready and not track.attention_ready_counted:
                     track.attention_ready_counted = True
                     self._attention_ready_tracks += 1
@@ -227,12 +232,14 @@ class CameraPipeline:
                     'confidence': None,
                     'track_id': track.id,
                 })
+            preview_boxes.append((track.bbox, state))
 
         return FrameAnalysis(
             predictions=predictions,
             yolo_candidates=len(boxes),
             valid_faces=valid_faces,
             confirmed_students=confirmed_students,
+            preview_boxes=preview_boxes,
         )
 
     def _detect_heads(self, frame):

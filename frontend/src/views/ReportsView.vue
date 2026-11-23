@@ -3,6 +3,7 @@ import { computed, onMounted, ref } from 'vue'
 import AppLayout from '../layouts/AppLayout.vue'
 import AppConfirmDialog from '../components/AppConfirmDialog.vue'
 import PaginationControls from '../components/PaginationControls.vue'
+import SessionTiming from '../components/SessionTiming.vue'
 import { deleteReport, fetchReportOptions, fetchReports, generateReport } from '../reports'
 import { lessonState, meetingOutcome } from '../sessionLabels'
 import { useConfirmation } from '../useConfirmation'
@@ -24,6 +25,12 @@ const { confirmation, requestConfirmation, acceptConfirmation, cancelConfirmatio
 const pdfCount = computed(() => reports.value.filter(report => report.report_type === 'pdf').length)
 const csvCount = computed(() => reports.value.filter(report => report.report_type === 'csv').length)
 const latestSession = computed(() => reports.value[0]?.session_date || null)
+const summaryCards = computed(() => [
+  { label: 'Total Reports', value: reportCount.value, icon: 'M4 6h16M4 12h16M4 18h10' },
+  { label: 'Polished PDFs', value: pdfCount.value, icon: 'M6 3h8l4 4v14H6z M14 3v5h4 M9 12h6m-6 4h6' },
+  { label: 'Raw CSV Exports', value: csvCount.value, icon: 'M12 3v12m-4-4 4 4 4-4M4 16v4h16v-4' },
+  { label: 'Latest Reported Session', value: formatDate(latestSession.value), date: true, icon: 'M5 5h14v15H5z M8 3v4m8-4v4M5 10h14m-9 4h4' },
+])
 
 function formatDate(value) {
   if (!value) return '—'
@@ -164,12 +171,17 @@ onMounted(loadReports)
       <p v-if="success" class="mt-4 text-sm text-emerald-600" role="status">{{ success }}</p>
     </section>
 
-    <div class="grid grid-cols-2 xl:grid-cols-4 gap-5 mb-6">
-      <div class="stat-card"><p class="text-2xl font-bold text-navy text-right">{{ reportCount }}</p><p class="text-xs text-gray-400 mt-1">Total Reports</p></div>
-      <div class="stat-card"><p class="text-2xl font-bold text-right" style="color:var(--primary-dark)">{{ pdfCount }}</p><p class="text-xs text-gray-400 mt-1">Polished PDFs</p></div>
-      <div class="stat-card"><p class="text-2xl font-bold text-right" style="color:var(--primary-dark)">{{ csvCount }}</p><p class="text-xs text-gray-400 mt-1">Raw CSV Exports</p></div>
-      <div class="stat-card"><p class="text-base font-bold text-navy text-right">{{ formatDate(latestSession) }}</p><p class="text-xs text-gray-400 mt-1">Latest Reported Session</p></div>
-    </div>
+    <section aria-label="Report summary" class="classes-stats grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 mb-6">
+      <div v-for="card in summaryCards" :key="card.label" class="stat-card classes-stat-card report-summary-card">
+        <span class="classes-stat-icon self-center" aria-hidden="true">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path :d="card.icon" /></svg>
+        </span>
+        <div>
+          <p>{{ card.label }}</p>
+          <strong class="text-right"><span :class="{ 'report-summary-date': card.date }">{{ card.value }}</span></strong>
+        </div>
+      </div>
+    </section>
 
     <section class="page-card">
       <div class="px-6 py-5 border-b border-gray-50">
@@ -191,7 +203,7 @@ onMounted(loadReports)
           <tbody class="divide-y divide-gray-50">
             <tr v-for="report in reports" :key="report.id" class="hover:bg-gray-50/50 transition-colors">
               <td class="px-6 py-3.5" data-label="Report" data-primary><p class="font-medium text-navy">{{ report.report_name }}</p><span class="inline-block mt-1 px-1.5 py-0.5 rounded text-xs font-semibold" :style="{ background: formatStyle(report.format).bg, color: formatStyle(report.format).color }">{{ report.format }}</span><p class="mt-1 break-all font-mono text-xs text-gray-400">{{ report.file_name }}</p></td>
-              <td class="px-6 py-3.5" data-label="Class"><p class="font-medium text-navy">{{ report.subject_code }} <span class="font-normal text-gray-400">— {{ report.subject_name }}</span></p><p class="text-xs text-gray-400 mt-0.5">{{ report.classroom }} · {{ formatDate(report.session_date) }} · Class #{{ report.session }}</p><p class="mt-1 text-xs text-gray-500">{{ meetingOutcome(report) }}<template v-if="report.lesson_id"> · Lesson {{ lessonState(report) }}</template></p><RouterLink v-if="report.lesson_id" class="app-action-link text-xs font-semibold text-brand underline" :to="{ path: '/session', query: { lesson: report.lesson_id } }">Lesson history</RouterLink></td>
+              <td class="px-6 py-3.5" data-label="Class"><p class="font-medium text-navy">{{ report.subject_code }} <span class="font-normal text-gray-400">— {{ report.subject_name }}</span></p><p class="text-xs text-gray-400 mt-0.5">{{ report.classroom }} · {{ formatDate(report.session_date) }} · Class #{{ report.session }}</p><p class="mt-1 text-xs text-gray-500">{{ meetingOutcome(report) }}<template v-if="report.lesson_id"> · Lesson {{ lessonState(report) }}</template></p><SessionTiming :session="report" /><RouterLink v-if="report.lesson_id" class="app-action-link text-xs font-semibold text-brand underline" :to="{ path: '/session', query: { lesson: report.lesson_id } }">Lesson history</RouterLink></td>
               <td class="px-6 py-3.5 text-gray-500" data-label="Generated"><span class="block">{{ report.generated_by }}</span><span class="mt-1 block text-xs text-gray-400">{{ formatDateTime(report.generated_at) }}</span></td>
               <td class="px-6 py-3.5 text-right" data-label="Actions" data-actions><div class="flex justify-end gap-2"><a :href="report.download_url" download class="inline-flex min-h-11 items-center gap-2 rounded-lg px-3 py-2 text-sm font-medium text-brand hover:bg-brand-light"><svg xmlns="http://www.w3.org/2000/svg" class="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><path stroke-linecap="round" stroke-linejoin="round" d="M3 16.5v2.25A2.25 2.25 0 0 0 5.25 21h13.5A2.25 2.25 0 0 0 21 18.75V16.5M16.5 12 12 16.5m0 0L7.5 12m4.5 4.5V3" /></svg>Download</a><button type="button" class="rounded-lg px-3 py-2 text-sm font-medium text-red-600 hover:bg-red-50" @click="removeReport(report)">Delete</button></div></td>
             </tr>
@@ -208,3 +220,9 @@ onMounted(loadReports)
     />
   </AppLayout>
 </template>
+
+<style scoped>
+.report-summary-card { align-items: stretch; }
+.report-summary-card > div { grid-template-rows: 1fr auto; gap: 0.25rem; }
+.report-summary-date { font-size: clamp(1rem, 1.2vw, 1.25rem); }
+</style>

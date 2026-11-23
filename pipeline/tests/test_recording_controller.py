@@ -80,6 +80,32 @@ class RecordingControllerTests(unittest.TestCase):
         self.controller.reconcile([self.session])
         self.assertEqual([source.position for source in self.controller.job.sources], ['left'])
 
+    def test_station_signal_waits_for_recorder_and_camera_cleanup(self):
+        self.client.work.return_value = {'station_generation': 4, 'sessions': [self.session]}
+        self.controller.refresh_work()
+        self.client.station_signal.assert_called_with('recorder', 4, idle=False)
+        job = self.controller.job
+        with patch.object(job, 'stop'):
+            self.client.work.return_value = {'station_generation': 4, 'sessions': []}
+            self.controller.refresh_work()
+            self.client.station_signal.assert_called_with('recorder', 4, idle=False)
+        self.controller.refresh_work()
+        self.assertTrue(job.joined)
+        self.client.station_signal.assert_called_with('recorder', 4, idle=True)
+
+        camera_controller = CameraController(client=self.client, models=object(), configuration=self.configuration,
+                                             worker_factory=FakeControllerWorker)
+        self.client.work.return_value = {'station_generation': 5, 'sessions': [self.session]}
+        camera_controller.refresh_work()
+        self.client.station_signal.assert_called_with('controller', 5, idle=False)
+        worker = next(iter(camera_controller.workers.values()))
+        with patch.object(worker, 'stop'):
+            self.client.work.return_value = {'station_generation': 5, 'sessions': []}
+            camera_controller.refresh_work()
+            self.client.station_signal.assert_called_with('controller', 5, idle=False)
+        camera_controller.refresh_work()
+        self.client.station_signal.assert_called_with('controller', 5, idle=True)
+
     def test_missing_unknown_mismatched_and_duplicate_sources_do_not_record(self):
         for cameras in (
             [],

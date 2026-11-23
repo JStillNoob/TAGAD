@@ -45,6 +45,39 @@ python -m tagad_pipeline.worker --source "D:\TAGAD\videos\classroom_test.mp4" --
 
 Add `--preview` to see the video and counters. Press `Q` to stop.
 
+## Camera preview during a session
+
+The teacher running the session can open **Preview** on a live camera under
+**Camera & Worker Health** during preparation or teaching. **Show detections**
+draws head boxes from the same frames the worker analyzed. White boxes mark
+new detections, green boxes mark confirmed tracks with a classification, and
+yellow boxes mark confirmed tracks without a classification. Individual
+engagement labels and track IDs stay out of the preview.
+
+The preview uses the existing worker connection and refreshes at up to two
+analyzed frames per second. It keeps the latest JPEG in Django's in-memory
+cache for up to three seconds. Closing the preview stops browser requests
+and the worker's six-second viewing lease expires. The built-in cache assumes
+the single Django process launched by TAGAD. A deployment with multiple
+Django processes needs a shared private cache for preview data.
+
+## Local camera preview for demos
+
+From PowerShell at the repository root on the camera-connected laptop, run:
+
+```powershell
+.\pipeline\.venv\Scripts\python.exe .\pipeline\preview_camera.py
+```
+
+The local window starts with the Front camera from `camera_sources.local.json`.
+Click the preview window and press **1** for Front, **2** for Left, or **3** for
+Right. Press **R** to retry the current feed, or **Q** or **Esc** to close.
+
+The preview displays video on this computer without going through the website.
+It needs neither CUDA nor a running TAGAD session, and does not save video or
+collect analytics. For the panel demonstration, open it before the teaching
+session and close it before starting the session to free the preview connection.
+
 ## Connect it to a live TAGAD session
 
 Set the same long random secret in `backend/.env`:

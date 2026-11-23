@@ -2,6 +2,7 @@ import csv
 import io
 from datetime import datetime
 from uuid import uuid4
+from zoneinfo import ZoneInfo
 
 import pymupdf
 from django.utils import timezone
@@ -49,6 +50,7 @@ def analytics_csv_content(analytics):
     quality = analytics['data_quality']
     summary = analytics['summary']
     session = analytics['session']
+    schedule = session.get('schedule') or {}
     writer.writerow([
         'Data Source', 'Source Notice', 'Pipeline Versions', 'Data Quality',
         'Monitoring Windows', 'Classification Coverage %', 'Slide', 'Topic',
@@ -56,6 +58,7 @@ def analytics_csv_content(analytics):
         'Engaged %', 'Attentive %', 'Confused %', 'Bored %',
         'Disengaged %', 'Average Confidence %', 'Detection Scope',
         'Class Meeting ID', 'Lesson ID', 'Meeting Outcome', 'Lesson State', 'Continued From',
+        'Academic Year', 'Term', 'Section', 'Planned Start', 'Planned End', 'Actual Start', 'Actual End',
     ])
     for slide in analytics['slides']:
         writer.writerow([
@@ -80,6 +83,8 @@ def analytics_csv_content(analytics):
             'Peak count in one camera sample',
             session['id'], session['lesson_id'] or '', session['end_action'],
             session['lesson_state'] or '', session['continued_from'] or '',
+            *(_safe_csv_value(schedule.get(key, '')) for key in ('academic_year', 'term_name', 'section', 'starts_at', 'ends_at')),
+            session['started_at'].isoformat(), session['ended_at'].isoformat() if session['ended_at'] else '',
         ])
     return output.getvalue()
 
@@ -206,6 +211,16 @@ def _draw_overview(document, analytics, generated_by):
         page.draw_rect(pymupdf.Rect(MARGIN, 360, PAGE_WIDTH - MARGIN, 440), color=(0.87, 0.9, 1), fill=(0.96, 0.97, 1))
         page.insert_text((MARGIN + 18, 389), 'No engagement data was recorded for this session.', fontsize=12, fontname='hebo', color=NAVY)
         page.insert_text((MARGIN + 18, 414), 'Session timing and slide activity remain available in the breakdown.', fontsize=9, color=MUTED)
+    if schedule := session.get('schedule'):
+        zone = ZoneInfo(schedule['timezone'])
+        planned_start = datetime.fromisoformat(schedule['starts_at'])
+        planned_end = datetime.fromisoformat(schedule['ends_at'])
+        actual_start = session['started_at'].astimezone(zone)
+        actual_end = session['ended_at'].astimezone(zone) if session['ended_at'] else None
+        actual = f'{actual_start:%Y-%m-%d %H:%M} to {actual_end:%Y-%m-%d %H:%M}' if actual_end else f'{actual_start:%Y-%m-%d %H:%M} (in progress)'
+        page.insert_text((MARGIN, 538), f"{schedule['academic_year']} | {schedule['term_name']} | Section {schedule['section']}"[:112], fontsize=8, color=NAVY)
+        page.insert_text((MARGIN, 550), f"Planned: {planned_start:%Y-%m-%d %H:%M} to {planned_end:%Y-%m-%d %H:%M} ({zone.key})", fontsize=8, color=MUTED)
+        page.insert_text((MARGIN, 562), f'Actual: {actual} ({zone.key})', fontsize=8, color=MUTED)
 
 
 def _draw_slide_table(document, analytics):

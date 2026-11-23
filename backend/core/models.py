@@ -6,7 +6,7 @@ from django.contrib.auth.models import AbstractUser
 from django.core.validators import MaxValueValidator, MinValueValidator
 from django.db import models
 from django.db.models import Q
-from django.db.models.functions import Lower
+from django.db.models.functions import Lower, Trim
 from django.utils import timezone
 
 from .validation import validate_business_code_format, validate_contact_number_format
@@ -157,22 +157,59 @@ class Classroom(ArchiveableModel):
         return self.room_code
 
 
+class AcademicTerm(models.Model):
+    class Status(models.TextChoices):
+        DRAFT = 'draft', 'Draft'
+        ACTIVE = 'active', 'Active'
+        CLOSED = 'closed', 'Closed'
+
+    organization = models.ForeignKey(Organization, on_delete=models.PROTECT, related_name='academic_terms')
+    academic_year = models.CharField(max_length=30)
+    name = models.CharField(max_length=80)
+    start_date = models.DateField()
+    end_date = models.DateField()
+    timezone = models.CharField(max_length=64, default=settings.TIME_ZONE)
+    status = models.CharField(max_length=10, choices=Status.choices, default=Status.DRAFT)
+
+    class Meta:
+        db_table = 'academic_terms'
+        constraints = [
+            models.CheckConstraint(condition=Q(end_date__gte=models.F('start_date')), name='terms_dates_in_order'),
+            models.UniqueConstraint(
+                'organization', Lower(Trim('academic_year')), Lower(Trim('name')), name='terms_org_year_name_unique',
+            ),
+        ]
+
+
 class Subject(ArchiveableModel):
     classroom = models.ForeignKey(Classroom, on_delete=models.CASCADE, related_name='subjects')
     teacher = models.ForeignKey(User, on_delete=models.CASCADE, related_name='subjects')
     subject_code = models.CharField(
         max_length=30,
-        unique=True,
         validators=[validate_business_code_format],
     )
     subject_name = models.CharField(max_length=150)
+    academic_term = models.ForeignKey(
+        AcademicTerm, on_delete=models.PROTECT, related_name='offerings', null=True, blank=True,
+    )
+    section = models.CharField(max_length=80, blank=True)
 
     class Meta:
         db_table = 'subjects'
         constraints = [
             models.UniqueConstraint(
                 Lower('subject_code'),
-                name='subjects_code_ci_unique',
+                condition=Q(academic_term__isnull=True),
+                name='subjects_legacy_code_unique',
+            ),
+            models.UniqueConstraint(
+                'academic_term', Lower(Trim('subject_code')), Lower(Trim('section')),
+                condition=Q(academic_term__isnull=False),
+                name='subjects_term_code_section_unique',
+            ),
+            models.CheckConstraint(
+                condition=Q(academic_term__isnull=True) | ~Q(section__regex=r'^\s*$'),
+                name='subjects_term_requires_section',
             ),
         ]
 
@@ -180,10 +217,67 @@ class Subject(ArchiveableModel):
         update_fields = kwargs.get('update_fields')
         if self._state.adding or update_fields is None or 'subject_code' in update_fields:
             self.subject_code = self.subject_code.strip().upper()
+        if self._state.adding or update_fields is None or 'section' in update_fields:
+            self.section = self.section.strip()
         super().save(*args, **kwargs)
 
     def __str__(self):
         return f'{self.subject_code} - {self.subject_name}'
+
+
+class ClassSchedule(models.Model):
+    subject = models.ForeignKey(Subject, on_delete=models.PROTECT, related_name='weekly_slots')
+    weekday = models.PositiveSmallIntegerField(validators=[MaxValueValidator(6)])
+    start_time = models.TimeField()
+    end_time = models.TimeField()
+    effective_start = models.DateField()
+    effective_end = models.DateField()
+    dirty = models.BooleanField(default=True)
+    removed = models.BooleanField(default=False)
+
+    class Meta:
+        constraints = [
+            models.CheckConstraint(condition=Q(weekday__lte=6), name='weekly_slot_weekday_valid'),
+            models.CheckConstraint(condition=Q(end_time__gt=models.F('start_time')), name='weekly_slot_time_order'),
+            models.CheckConstraint(condition=Q(effective_end__gte=models.F('effective_start')), name='weekly_slot_date_order'),
+        ]
+
+
+class ScheduledOccurrence(models.Model):
+    subject = models.ForeignKey(Subject, on_delete=models.PROTECT, related_name='scheduled_dates')
+    schedule = models.ForeignKey(ClassSchedule, on_delete=models.PROTECT, related_name='occurrences', null=True, blank=True)
+    local_date = models.DateField()
+    starts_at = models.DateTimeField(db_index=True)
+    ends_at = models.DateTimeField()
+    revision = models.PositiveIntegerField(default=1)
+    cancelled = models.BooleanField(default=False)
+
+    class Meta:
+        constraints = [
+            models.CheckConstraint(condition=Q(ends_at__gt=models.F('starts_at')), name='occurrence_time_order'),
+            models.UniqueConstraint(fields=('schedule', 'local_date'), name='occurrence_slot_date_unique'),
+        ]
+
+
+class ScheduleStation(models.Model):
+    id = models.PositiveSmallIntegerField(primary_key=True, default=1, editable=False)
+    organization = models.OneToOneField(Organization, on_delete=models.PROTECT, related_name='schedule_station')
+    generation = models.PositiveIntegerField(default=0)
+
+    class Meta:
+        constraints = [models.CheckConstraint(condition=Q(id=1), name='one_schedule_station')]
+
+
+class ScheduleStationSignal(models.Model):
+    class Component(models.TextChoices):
+        CONTROLLER = 'controller', 'Camera controller'
+        RECORDER = 'recorder', 'Recorder'
+
+    component = models.CharField(max_length=12, choices=Component.choices, primary_key=True)
+    station = models.ForeignKey(ScheduleStation, on_delete=models.CASCADE, related_name='signals')
+    generation = models.PositiveIntegerField()
+    idle = models.BooleanField()
+    seen_at = models.DateTimeField()
 
 
 class Camera(ArchiveableModel):
@@ -316,10 +410,31 @@ class ClassroomSession(ArchiveableModel):
     )
     continuation_request_id = models.UUIDField(null=True, blank=True)
     end_action = models.CharField(max_length=6, choices=EndAction.choices, blank=True, default='')
+    occurrence = models.ForeignKey(
+        ScheduledOccurrence, on_delete=models.PROTECT, null=True, blank=True, related_name='meetings',
+    )
+    reserved_room = models.ForeignKey(
+        Classroom, on_delete=models.PROTECT, null=True, blank=True, related_name='+',
+    )
+    scheduled_station = models.ForeignKey(
+        ScheduleStation, on_delete=models.PROTECT, null=True, blank=True, related_name='meetings',
+    )
+    scheduled_starts_at = models.DateTimeField(null=True, blank=True)
+    scheduled_ends_at = models.DateTimeField(null=True, blank=True)
 
     class Meta:
         db_table = 'classroom_sessions'
         constraints = [
+            models.UniqueConstraint(fields=('occurrence',), condition=Q(ended_at__isnull=True), name='one_open_meeting_per_occurrence'),
+            models.UniqueConstraint(fields=('reserved_room',), condition=Q(ended_at__isnull=True), name='one_open_scheduled_room'),
+            models.UniqueConstraint(fields=('scheduled_station',), condition=Q(ended_at__isnull=True), name='one_open_scheduled_station'),
+            models.CheckConstraint(
+                condition=Q(occurrence__isnull=True, reserved_room__isnull=True, scheduled_station__isnull=True,
+                            scheduled_starts_at__isnull=True, scheduled_ends_at__isnull=True)
+                | Q(occurrence__isnull=False, reserved_room__isnull=False, scheduled_station__isnull=False,
+                    scheduled_starts_at__isnull=False, scheduled_ends_at__gt=models.F('scheduled_starts_at'), scheduled_ends_at__isnull=False),
+                name='meeting_schedule_fields_valid',
+            ),
             models.UniqueConstraint(
                 fields=('user',),
                 condition=Q(ended_at__isnull=True),

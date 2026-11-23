@@ -30,6 +30,7 @@ installation and everyday development commands.
 
 ## Feature checklists
 
+- [`CLASS_SCHEDULING_AND_ACADEMIC_TERMS_PLAN.md`](CLASS_SCHEDULING_AND_ACADEMIC_TERMS_PLAN.md) — proposed academic terms, shared-room timetables, conflicts, and teacher session integration; documentation only
 - [`SESSION_CONTINUATION_CHECKLIST.md`](SESSION_CONTINUATION_CHECKLIST.md) — saved lessons, teacher continuation, recovery, and linked class meetings
 - [`authentication-checklist.md`](authentication-checklist.md)
 - [`authentication-registration.md`](authentication-registration.md)

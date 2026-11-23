@@ -50,10 +50,10 @@ class LessonContinueView(APIView):
     permission_classes = [IsOrganizationUser]
 
     def post(self, request, pk):
-        expire_prepared_sessions(user=request.user)
+        expire_prepared_sessions(organization_id=request.user.organization_id)
         data = LessonContinueSerializer(data=request.data)
         data.is_valid(raise_exception=True)
-        with locked_lesson(request.user, pk) as lesson:
+        with locked_lesson(request.user, pk, lock_schedule=True) as lesson:
             session, created = prepare_continuation(lesson, data.validated_data)
             if created:
                 _log_activity(request, f'Prepared continuation {session.pk} for lesson {lesson.pk}.')

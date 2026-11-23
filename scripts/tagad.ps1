@@ -299,9 +299,11 @@ function Start-Tagad {
     $nodePath = (Get-Command node.exe).Source
     $previousPythonPath = $env:PYTHONPATH
     $previousPipelineKey = $env:TAGAD_PIPELINE_API_KEY
+    $previousScheduledStation = $env:TAGAD_SCHEDULED_STATION
     $previousPythonUnbuffered = $env:PYTHONUNBUFFERED
     $env:PYTHONPATH = $PipelineDirectory
     $env:TAGAD_PIPELINE_API_KEY = $script:PipelineApiKey
+    $env:TAGAD_SCHEDULED_STATION = Get-DotEnvValue -Path $BackendEnvFile -Name 'TAGAD_SCHEDULED_STATION'
     $env:PYTHONUNBUFFERED = '1'
     $started = @()
 
@@ -378,6 +380,7 @@ function Start-Tagad {
     } finally {
         $env:PYTHONPATH = $previousPythonPath
         $env:TAGAD_PIPELINE_API_KEY = $previousPipelineKey
+        $env:TAGAD_SCHEDULED_STATION = $previousScheduledStation
         $env:PYTHONUNBUFFERED = $previousPythonUnbuffered
         $script:PipelineApiKey = $null
     }

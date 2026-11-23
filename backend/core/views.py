@@ -11,6 +11,7 @@ from rest_framework.response import Response
 from rest_framework.views import APIView
 
 from .models import (
+    AcademicTerm,
     Camera,
     Classroom,
     ClassroomSession,
@@ -28,7 +29,7 @@ from .lifecycle import (
     invalidate_user_sessions,
     restore_record,
 )
-from .permissions import CanAccessClassManagement, CanManageUsers, IsOrganizationUser
+from .permissions import CanAccessClassManagement, CanManageUsers, IsOrganizationAdmin, IsOrganizationUser
 from .pagination import StandardResultsSetPagination, paginated_response
 from .session_access import meeting_context, sessions_for_user
 from .auth_throttling import (
@@ -40,6 +41,7 @@ from .auth_throttling import (
 )
 from .request_metadata import request_ip
 from .serializers import (
+    AcademicTermSerializer,
     CameraSerializer,
     ClassManagementQuickSetupSerializer,
     ClassroomSerializer,
@@ -683,6 +685,32 @@ class ClassroomRestoreView(ClassroomMixin, generics.GenericAPIView):
         return Response(self.get_serializer(classroom).data)
 
 
+class AcademicTermMixin:
+    permission_classes = [IsOrganizationAdmin]
+    serializer_class = AcademicTermSerializer
+    pagination_class = StandardResultsSetPagination
+
+    def get_queryset(self):
+        return AcademicTerm.objects.filter(organization=self.request.user.organization).order_by('-start_date', 'pk')
+
+
+class AcademicTermListView(AcademicTermMixin, generics.ListCreateAPIView):
+    def perform_create(self, serializer):
+        term = serializer.save(organization=self.request.user.organization)
+        _log_activity(self.request, f'Created academic term {term.pk} ({term.name}).')
+
+
+class AcademicTermDetailView(AcademicTermMixin, generics.RetrieveUpdateAPIView):
+    @transaction.atomic
+    def update(self, request, *args, **kwargs):
+        Organization.objects.select_for_update().get(pk=request.user.organization_id)
+        return super().update(request, *args, **kwargs)
+
+    def perform_update(self, serializer):
+        term = serializer.save()
+        _log_activity(self.request, f'Updated academic term {term.pk} ({term.name}).')
+
+
 class SubjectMixin:
     permission_classes = [CanAccessClassManagement]
     serializer_class = SubjectSerializer
@@ -690,7 +718,7 @@ class SubjectMixin:
 
     def get_queryset(self):
         subjects = Subject.objects.select_related(
-            'classroom', 'classroom__organization', 'teacher',
+            'classroom', 'classroom__organization', 'teacher', 'academic_term',
         ).annotate(
             _session_count=Count('sessions', distinct=True),
         ).order_by('subject_code', 'pk')
@@ -716,6 +744,7 @@ class SubjectMixin:
             subjects = subjects.filter(
                 Q(subject_code__icontains=search)
                 | Q(subject_name__icontains=search)
+                | Q(section__icontains=search)
                 | Q(classroom__room_code__icontains=search)
                 | Q(classroom__building__icontains=search)
                 | Q(classroom__organization__organization_name__icontains=search)
@@ -736,6 +765,12 @@ class SubjectListCreateView(SubjectMixin, generics.ListCreateAPIView):
 
 
 class SubjectDetailView(SubjectMixin, generics.RetrieveUpdateDestroyAPIView):
+    @transaction.atomic
+    def update(self, request, *args, **kwargs):
+        if request.user.organization_id:
+            Organization.objects.select_for_update().get(pk=request.user.organization_id)
+        return super().update(request, *args, **kwargs)
+
     def perform_update(self, serializer):
         subject = serializer.save()
         _log_activity(
@@ -743,8 +778,13 @@ class SubjectDetailView(SubjectMixin, generics.RetrieveUpdateDestroyAPIView):
             f'Updated subject {subject.pk} ({subject.subject_code}).',
         )
 
+    @transaction.atomic
     def destroy(self, request, *args, **kwargs):
+        if request.user.organization_id:
+            Organization.objects.select_for_update().get(pk=request.user.organization_id)
         subject = self.get_object()
+        if subject.scheduled_dates.filter(starts_at__gt=timezone.now(), cancelled=False).exists():
+            raise serializers.ValidationError({'detail': 'Remove or cancel this class’s upcoming dates before archiving it.'})
         if subject.sessions.filter(ended_at__isnull=True).exists():
             raise serializers.ValidationError({
                 'detail': 'End the active classroom session before archiving this subject.',

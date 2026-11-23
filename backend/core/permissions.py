@@ -34,3 +34,8 @@ class IsOrganizationUser(BasePermission):
             and user.role in (user.Role.ORG_ADMIN, user.Role.TEACHER)
             and user.organization_id
         )
+
+
+class IsOrganizationAdmin(IsOrganizationUser):
+    def has_permission(self, request, view):
+        return super().has_permission(request, view) and request.user.role == request.user.Role.ORG_ADMIN

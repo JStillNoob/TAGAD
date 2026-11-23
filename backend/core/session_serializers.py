@@ -4,6 +4,7 @@ import zipfile
 
 from django.conf import settings
 from django.urls import reverse
+from django.utils import timezone
 from rest_framework import serializers
 
 from .models import (
@@ -13,6 +14,8 @@ from .models import (
     PresentationSlide,
 )
 from .session_lifecycle import create_meeting, lesson_blocker, resolve_resources
+from .session_access import planned_meeting
+from .scheduled_sessions import station_health
 
 
 PRESENTATION_MIME_TYPES = {
@@ -139,6 +142,7 @@ class PresentationSerializer(serializers.ModelSerializer):
 class SessionCreateSerializer(serializers.Serializer):
     subject = serializers.IntegerField()
     presentation = serializers.IntegerField()
+    occurrence = serializers.IntegerField(required=False, min_value=1)
     cameras = serializers.ListField(
         child=serializers.IntegerField(),
         required=False,
@@ -148,8 +152,6 @@ class SessionCreateSerializer(serializers.Serializer):
     def validate(self, attrs):
         user = self.context['request'].user
         resolve_resources(user, attrs['subject'], attrs['presentation'], attrs.get('cameras', []))
-        if ClassroomSession.objects.filter(user=user, ended_at__isnull=True).exists():
-            raise serializers.ValidationError({'detail': 'End your active session before starting another one.'})
         return attrs
 
     def create(self, validated_data):
@@ -157,6 +159,7 @@ class SessionCreateSerializer(serializers.Serializer):
             self.context['request'].user, validated_data['subject'],
             validated_data['presentation'], validated_data.get('cameras', []),
             prepared=self.context.get('prepared', False),
+            occurrence_id=validated_data.get('occurrence'),
         )
 
 
@@ -186,6 +189,7 @@ class LessonContinueSerializer(serializers.Serializer):
     request_id = serializers.UUIDField()
     expected_revision = StrictPositiveIntegerField()
     from_session = StrictPositiveIntegerField()
+    occurrence = StrictPositiveIntegerField(required=False)
     cameras = serializers.ListField(child=StrictPositiveIntegerField(), default=list)
 
     def validate_cameras(self, value):
@@ -247,6 +251,8 @@ class ClassroomSessionSerializer(serializers.ModelSerializer):
     status = serializers.SerializerMethodField()
     duration_minutes = serializers.SerializerMethodField()
     is_archived = serializers.BooleanField(read_only=True)
+    station_issue = serializers.SerializerMethodField()
+    schedule = serializers.SerializerMethodField()
 
     class Meta:
         model = ClassroomSession
@@ -273,8 +279,20 @@ class ClassroomSessionSerializer(serializers.ModelSerializer):
             'continued_from',
             'continuation_request_id',
             'end_action',
+            'occurrence', 'scheduled_starts_at', 'scheduled_ends_at',
+            'station_issue', 'schedule',
         )
         read_only_fields = fields
+
+    def get_station_issue(self, session):
+        if session.scheduled_station_id and not session.started_at and not session.ended_at:
+            blocker = station_health(session.scheduled_station, timezone.now(), require_idle=False)
+            if blocker:
+                return blocker[1]
+        return None
+
+    def get_schedule(self, session):
+        return planned_meeting(session)
 
     def get_cameras(self, session):
         return [

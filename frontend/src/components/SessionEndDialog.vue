@@ -58,6 +58,7 @@ function close() {
 <style scoped>
 .session-end-dialog {
   width: min(580px, calc(100vw - 32px));
+  margin: auto;
   max-height: calc(100dvh - 32px);
   overflow-y: auto;
   padding: 28px;

@@ -1,9 +1,12 @@
+import base64
+import binascii
 import hmac
 import random
 from datetime import timedelta
 from uuid import uuid4
 
 from django.conf import settings
+from django.core.cache import cache
 from django.db import transaction
 from django.db.models import Prefetch
 from django.shortcuts import get_object_or_404
@@ -19,9 +22,10 @@ from .engagement_pipeline import (
     ingest_engagement,
     summary_payload,
 )
-from .models import CameraWorkerStatus, ClassroomSession, SessionCamera, SlideEvent
+from .models import CameraWorkerStatus, ClassroomSession, ScheduleStation, ScheduleStationSignal, SessionCamera, SlideEvent
 from .permissions import IsOrganizationUser
 from .session_access import sessions_for_user
+from .scheduled_sessions import lock_organization
 from .session_preparation import expire_prepared_sessions
 
 
@@ -352,6 +356,101 @@ def _session_camera_health(session):
     ]
 
 
+PREVIEW_LEASE_SECONDS = 6
+PREVIEW_FRAME_SECONDS = 3
+
+
+def _preview_key(session_id, camera_id):
+    return f'camera-preview:{session_id}:{camera_id}'
+
+
+class PreviewBoxSerializer(serializers.Serializer):
+    left = serializers.IntegerField(min_value=0, max_value=999)
+    top = serializers.IntegerField(min_value=0, max_value=999)
+    right = serializers.IntegerField(min_value=1, max_value=1000)
+    bottom = serializers.IntegerField(min_value=1, max_value=1000)
+    state = serializers.ChoiceField(choices=('detecting', 'confirmed', 'unclassified'))
+
+    def validate(self, attrs):
+        if attrs['right'] <= attrs['left'] or attrs['bottom'] <= attrs['top']:
+            raise serializers.ValidationError('Invalid detection box.')
+        return attrs
+
+
+class PreviewFrameSerializer(serializers.Serializer):
+    lease = serializers.UUIDField()
+    jpeg = serializers.CharField(max_length=124_000, trim_whitespace=False)
+    boxes = PreviewBoxSerializer(many=True, max_length=128)
+
+    def validate_jpeg(self, value):
+        try:
+            jpeg = base64.b64decode(value, validate=True)
+        except (ValueError, binascii.Error):
+            raise serializers.ValidationError('Invalid preview JPEG.')
+        if not jpeg.startswith(b'\xff\xd8\xff') or not jpeg.endswith(b'\xff\xd9'):
+            raise serializers.ValidationError('Invalid preview JPEG.')
+        return value
+
+
+class SessionCameraPreviewView(APIView):
+    permission_classes = [IsOrganizationUser]
+    http_method_names = ['get', 'options']
+
+    def get(self, request, pk, camera_pk):
+        expire_prepared_sessions(user=request.user)
+        link = get_object_or_404(
+            SessionCamera.objects.select_related('camera'),
+            session_id=pk, camera_id=camera_pk,
+            session__user=request.user, session__ended_at__isnull=True,
+            session__archived_at__isnull=True,
+            session_id__in=sessions_for_user(request.user).values('pk'),
+        )
+        record = CameraWorkerStatus.objects.filter(session_id=pk, camera_id=camera_pk).first()
+        key = _preview_key(pk, camera_pk)
+        response = Response(status=status.HTTP_204_NO_CONTENT)
+        if record and record.source_type == CameraWorkerStatus.SourceType.LIVE:
+            # The short lease also stops publishing after abrupt tab or network closure.
+            if not cache.touch(key, PREVIEW_LEASE_SECONDS):
+                cache.add(key, str(uuid4()), PREVIEW_LEASE_SECONDS)
+            lease = cache.get(key)
+            if _camera_runtime_payload(link, record)['state'] == CameraWorkerStatus.State.ONLINE:
+                frame = cache.get(f'{key}:{lease}')
+                if frame:
+                    response = Response(frame)
+        response['Cache-Control'] = 'private, no-store'
+        return response
+
+
+class PipelineCameraPreviewView(APIView):
+    authentication_classes = []
+    permission_classes = [AllowAny]
+    http_method_names = ['post', 'options']
+
+    def post(self, request, pk, camera_pk):
+        auth_error = _pipeline_auth_error(request)
+        if auth_error:
+            return auth_error
+        key = _preview_key(pk, camera_pk)
+        lease = cache.get(key)
+        if not lease:
+            return Response(status=status.HTTP_204_NO_CONTENT)
+        serializer = PreviewFrameSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        frame = dict(serializer.validated_data)
+        if str(frame.pop('lease')) != lease:
+            return Response(status=status.HTTP_204_NO_CONTENT)
+        if SessionCamera.objects.filter(
+            session_id=pk, camera_id=camera_pk,
+            session__ended_at__isnull=True, session__archived_at__isnull=True,
+        ).exists() and CameraWorkerStatus.objects.filter(
+            session_id=pk, camera_id=camera_pk,
+            source_type=CameraWorkerStatus.SourceType.LIVE,
+            state=CameraWorkerStatus.State.ONLINE,
+        ).exists():
+            cache.set(f'{key}:{lease}', frame, PREVIEW_FRAME_SECONDS)
+        return Response(status=status.HTTP_204_NO_CONTENT)
+
+
 class PipelineWorkDiscoveryView(APIView):
     authentication_classes = []
     permission_classes = [AllowAny]
@@ -366,7 +465,12 @@ class PipelineWorkDiscoveryView(APIView):
             archived_at__isnull=True,
             session_cameras__isnull=False,
         ).distinct().order_by('pk')
-        return Response({
+        station = ScheduleStation.objects.first() if request.query_params.get('station') == '1' and settings.SCHEDULED_STATION_ENABLED else None
+        if station:
+            sessions = sessions.filter(scheduled_station=station, subject__classroom__organization_id=station.organization_id)
+        else:
+            sessions = sessions.filter(scheduled_station__isnull=True)
+        payload = {
             'sessions': [
                 {
                     'session_id': session.pk,
@@ -381,11 +485,55 @@ class PipelineWorkDiscoveryView(APIView):
                         session._pipeline_slide_events[0].slide_id
                         if session._pipeline_slide_events else None
                     ),
-                    'cameras': _session_camera_health(session),
+                    'cameras': [
+                        {
+                            **camera,
+                            'preview_lease': cache.get(_preview_key(session.pk, camera['camera_id'])),
+                        }
+                        for camera in _session_camera_health(session)
+                    ],
+                    **({'scheduled': True} if station else {}),
                 }
                 for session in sessions
             ],
-        })
+        }
+        if station:
+            payload['station_generation'] = station.generation
+        return Response(payload)
+
+
+class StationSignalSerializer(serializers.Serializer):
+    component = serializers.ChoiceField(choices=ScheduleStationSignal.Component.choices)
+    generation = serializers.IntegerField(min_value=0)
+    idle = serializers.BooleanField()
+
+
+class ScheduleStationSignalView(APIView):
+    authentication_classes = []
+    permission_classes = [AllowAny]
+
+    @transaction.atomic
+    def post(self, request):
+        auth_error = _pipeline_auth_error(request)
+        if auth_error:
+            return auth_error
+        serializer = StationSignalSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        if not settings.SCHEDULED_STATION_ENABLED:
+            return Response(status=status.HTTP_204_NO_CONTENT)
+        station = ScheduleStation.objects.first()
+        if not station:
+            return Response(status=status.HTTP_204_NO_CONTENT)
+        lock_organization(station.organization_id)
+        station.refresh_from_db(fields=['generation'])
+        data = serializer.validated_data
+        if data['generation'] == station.generation:
+            ScheduleStationSignal.objects.update_or_create(
+                component=data['component'], defaults={
+                    'station': station, 'generation': data['generation'], 'idle': data['idle'], 'seen_at': timezone.now(),
+                },
+            )
+        return Response(status=status.HTTP_204_NO_CONTENT)
 
 
 class CameraWorkerHeartbeatView(APIView):
@@ -450,6 +598,11 @@ class CameraWorkerHeartbeatView(APIView):
                 defaults=defaults,
             )
 
+        if record.state != CameraWorkerStatus.State.ONLINE:
+            key = _preview_key(session.pk, link.camera_id)
+            lease = cache.get(key)
+            if lease:
+                cache.delete_many((key, f'{key}:{lease}'))
         return Response(
             _camera_runtime_payload(link, record),
             status=status.HTTP_201_CREATED if created else status.HTTP_200_OK,

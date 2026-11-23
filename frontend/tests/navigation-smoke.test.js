@@ -126,16 +126,9 @@ test('summary card values are right-aligned', () => {
   assert.match(analyticsSource, /class="analytics-stat-value(?: analytics-stat-value-alert)?"/)
   assert.match(stylesSource, /\.analytics-stat-value \{[^}]*text-align: right;/)
 
-  for (const source of [reportsSource]) {
-    const cardLines = source.split('\n').filter(line => line.includes('class="stat-card"'))
-    assert.ok(cardLines.length > 0)
-    for (const line of cardLines) {
-      const valueClasses = [...line.matchAll(/class="([^"]*font-bold[^"]*)"/g)]
-      assert.ok(valueClasses.length > 0)
-      for (const [, classes] of valueClasses) assert.match(classes, /\btext-right\b/)
-    }
+  for (const source of [classesSource, reportsSource]) {
+    assert.match(source, /class="stat-card classes-stat-card\b[^"]*"[\s\S]*?<strong class="text-right">/)
   }
-  assert.match(classesSource, /class="stat-card classes-stat-card"[\s\S]*?<strong class="text-right">/)
   assert.match(stylesSource, /\.classes-stat-card strong \{[^}]*text-align: right;/)
 })
 

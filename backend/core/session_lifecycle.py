@@ -12,7 +12,10 @@ from .models import (
     Camera, CameraWorkerStatus, ClassroomSession, LessonProgress, Organization,
     Presentation, SessionCamera, SlideEvent, User,
 )
-from .session_access import presentations_for_user, sessions_for_user, subjects_for_user
+from .session_access import presentations_for_user, sessions_for_user, session_subjects_for_user
+from .scheduled_sessions import (
+    ScheduleBlocked, lock_organization, release_schedule, reservation_fields, term_boundary_issue, validate_scheduled_start,
+)
 
 
 class SessionConflict(APIException):
@@ -33,14 +36,16 @@ class SessionConflict(APIException):
 
 def owned_lessons(user):
     return LessonProgress.objects.filter(owner=user, organization_id=user.organization_id).select_related(
-        'owner', 'organization', 'subject', 'classroom', 'presentation__user', 'last_slide',
+        'owner', 'organization', 'subject__academic_term', 'classroom', 'presentation__user', 'last_slide',
     )
 
 
 @contextmanager
-def locked_lesson(user, lesson_id):
+def locked_lesson(user, lesson_id, *, lock_schedule=False):
     # User -> presentation -> lesson -> meeting is shared with preparation cleanup.
     with transaction.atomic():
+        if lock_schedule:
+            lock_organization(user.organization_id)
         actor = User.objects.select_for_update().get(pk=user.pk)
         reference = owned_lessons(actor).filter(pk=lesson_id).values('presentation_id').first()
         if reference is None:
@@ -51,16 +56,20 @@ def locked_lesson(user, lesson_id):
 
 
 @contextmanager
-def locked_meeting(session_id, *, user=None, owner_only=True):
+def locked_meeting(session_id, *, user=None, owner_only=True, lock_schedule=False):
     with transaction.atomic():
+        if lock_schedule:
+            lock_organization(user.organization_id)
         query = ClassroomSession.objects.filter(pk=session_id)
         if user is not None:
             query = query.filter(pk__in=sessions_for_user(user).values('pk'))
             if owner_only:
                 query = query.filter(user=user)
-        reference = query.values('user_id').first()
+        reference = query.values('user_id', 'scheduled_station__organization_id').first()
         if reference is None:
             raise Http404
+        if not lock_schedule and reference['scheduled_station__organization_id']:
+            lock_organization(reference['scheduled_station__organization_id'])
         actor = User.objects.select_for_update().get(pk=reference['user_id'])
         reference = query.values('presentation_id', 'lesson_id').first()
         if reference is None:
@@ -97,7 +106,7 @@ def save_progress(lesson):
 
 def resolve_resources(user, subject_id, presentation_id, camera_ids):
     errors = {}
-    subject = subjects_for_user(user).filter(pk=subject_id).first()
+    subject = session_subjects_for_user(user).filter(pk=subject_id).first()
     presentation = presentations_for_user(user).filter(pk=presentation_id).first()
     if subject is None:
         errors['subject'] = 'Select a subject available to your account.'
@@ -126,12 +135,16 @@ def resolve_resources(user, subject_id, presentation_id, camera_ids):
         errors['cameras'] = 'Select only active cameras configured for this classroom.'
     if not user.is_active or user.status != User.Status.ACTIVE:
         errors['detail'] = 'An active teaching account is required.'
+    if subject and (blocked := term_boundary_issue(subject.academic_term, timezone.now())):
+        errors['subject'] = blocked[1]
     if errors:
         raise serializers.ValidationError(errors)
     return subject, presentation, cameras
 
 
 def lesson_blocker(lesson):
+    if blocked := term_boundary_issue(lesson.subject.academic_term, timezone.now()):
+        return f'{blocked[1]} You can finish the saved lesson from its card.'
     owner = lesson.owner
     if owner.organization_id != lesson.organization_id or not owner.is_active or owner.status != User.Status.ACTIVE:
         return 'Restore the lesson owner access before continuing.'
@@ -168,18 +181,27 @@ def lesson_blocker(lesson):
 
 
 @transaction.atomic
-def create_meeting(user, subject_id, presentation_id, camera_ids, *, prepared):
+def create_meeting(user, subject_id, presentation_id, camera_ids, *, prepared, occurrence_id=None):
+    lock_organization(user.organization_id)
     actor = User.objects.select_for_update().get(pk=user.pk)
     # Lock only a presentation the actor can access.
     presentation = presentations_for_user(actor).filter(pk=presentation_id).first()
     if presentation is not None:
         Presentation.objects.select_for_update().get(pk=presentation.pk)
     subject, presentation, cameras = resolve_resources(actor, subject_id, presentation_id, camera_ids)
-    if ClassroomSession.objects.filter(user=actor, ended_at__isnull=True).exists():
+    unfinished = ClassroomSession.objects.filter(user=actor, ended_at__isnull=True).first()
+    if unfinished:
+        if (prepared and occurrence_id is not None and unfinished.occurrence_id == occurrence_id
+            and unfinished.started_at is None and unfinished.subject_id == subject_id
+            and unfinished.presentation_id == presentation_id and not unfinished.lesson_id
+            and set(unfinished.session_cameras.values_list('camera_id', flat=True)) == set(camera_ids)):
+            return unfinished
         raise serializers.ValidationError({'detail': 'End your active session before starting another one.'})
+    schedule = reservation_fields(actor, subject, cameras, occurrence_id, prepared=prepared)
     session = ClassroomSession.objects.create(
         user=actor, subject=subject, presentation=presentation,
         session_date=timezone.localdate(),
+        **schedule,
     )
     SessionCamera.objects.bulk_create([SessionCamera(session=session, camera=camera) for camera in cameras])
     if not prepared:
@@ -195,6 +217,7 @@ def start_meeting(session, *, revision=None, require_online=True):
     if session.ended_at:
         raise serializers.ValidationError({'detail': 'This session has already ended.'})
     camera_ids = list(session.session_cameras.values_list('camera_id', flat=True))
+    validate_scheduled_start(session)
     resolve_resources(session.user, session.subject_id, session.presentation_id, camera_ids)
     if session.lesson_id:
         lesson = session.lesson
@@ -218,6 +241,10 @@ def start_meeting(session, *, revision=None, require_online=True):
         if online != len(camera_ids):
             raise serializers.ValidationError({'detail': 'Wait for all selected cameras to become Online before starting.'})
     started_at = timezone.now()
+    if blocked := term_boundary_issue(session.subject.academic_term, started_at, starting=True):
+        raise ScheduleBlocked(*blocked)
+    if session.occurrence_id and not session.scheduled_starts_at <= started_at < session.scheduled_ends_at:
+        raise ScheduleBlocked('outside_slot', 'Start is available only during the scheduled class time.')
     if session.lesson_id:
         lesson.state = LessonProgress.State.ACTIVE
         save_progress(lesson)
@@ -228,7 +255,7 @@ def start_meeting(session, *, revision=None, require_online=True):
             presentation=session.presentation, last_slide=slide,
         )
     session.started_at = started_at
-    session.session_date = timezone.localdate(started_at)
+    session.session_date = session.occurrence.local_date if session.occurrence_id else timezone.localdate(started_at)
     session.save(update_fields=['lesson', 'started_at', 'session_date'])
     SlideEvent.objects.create(session=session, slide=slide, entered_at=started_at)
 
@@ -238,6 +265,7 @@ def cancel_preparation(session):
         raise serializers.ValidationError({'detail': 'Only an unfinished session preparation can be cancelled.'})
     if session.lesson_id:
         save_progress(session.lesson)
+    release_schedule(session)
     return session.delete()[0]
 
 
@@ -260,6 +288,7 @@ def end_meeting(session, action, revision=None):
         raise serializers.ValidationError({'detail': 'This class predates lesson continuation. Finish it normally, then start a new lesson.'})
     session.ended_at = timezone.now()
     session.save(update_fields=['ended_at', 'end_action'])
+    release_schedule(session)
     return True
 
 
@@ -269,7 +298,8 @@ def prepare_continuation(lesson, data):
     ).first()
     if existing:
         camera_ids = set(existing.session_cameras.values_list('camera_id', flat=True))
-        if existing.lesson_id != lesson.pk or existing.continued_from_id != data['from_session'] or camera_ids != set(data['cameras']):
+        if (existing.lesson_id != lesson.pk or existing.continued_from_id != data['from_session']
+            or camera_ids != set(data['cameras']) or existing.occurrence_id != data.get('occurrence')):
             raise SessionConflict('request_key_reused', 'This request key was already used for a different continuation.', lesson=lesson)
         return existing, False
     validate_revision(lesson, data['expected_revision'], required=True)
@@ -284,11 +314,13 @@ def prepare_continuation(lesson, data):
     blocker = lesson_blocker(lesson)
     if blocker:
         raise serializers.ValidationError({'detail': blocker})
-    _, _, cameras = resolve_resources(lesson.owner, lesson.subject_id, lesson.presentation_id, data['cameras'])
+    subject, _, cameras = resolve_resources(lesson.owner, lesson.subject_id, lesson.presentation_id, data['cameras'])
+    schedule = reservation_fields(lesson.owner, subject, cameras, data.get('occurrence'), prepared=True)
     session = ClassroomSession.objects.create(
         user=lesson.owner, subject=lesson.subject, presentation=lesson.presentation,
         lesson=lesson, continued_from=latest, continuation_request_id=data['request_id'],
         session_date=timezone.localdate(),
+        **schedule,
     )
     SessionCamera.objects.bulk_create([SessionCamera(session=session, camera=camera) for camera in cameras])
     save_progress(lesson)
