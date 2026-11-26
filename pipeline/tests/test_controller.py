@@ -188,13 +188,13 @@ class FakePipeline:
     def __init__(self, _models):
         self.reset_count = 0
 
-    def process_frame(self, _frame, _timestamp):
+    def process_frame(self, _frame, _timestamp, *, preview=False):
         return SimpleNamespace(
             predictions=[{'label': 'Engaged', 'confidence': 0.9, 'track_id': 1}],
             yolo_candidates=1,
             valid_faces=1,
             confirmed_students=1,
-            preview_boxes=[((2, 2, 6, 6), 'confirmed')],
+            preview_boxes=[((2, 2, 6, 6), 'confirmed', {'track_id': 1})] if preview else [],
         )
 
     def diagnostics_snapshot(self):
@@ -233,13 +233,13 @@ class WorkerRecoveryTests(unittest.TestCase):
         frame = np.zeros((400, 800, 3), dtype=np.uint8)
         frame[100:200, 200:400] = 255
         payload = preview_payload(frame, [
-            ((200, 100, 400, 200), 'confirmed'),
-            ((-100, -100, -1, -1), 'detecting'),
+            ((200, 100, 400, 200), 'confirmed', {'track_id': 1}),
+            ((-100, -100, -1, -1), 'detecting', {'track_id': 2}),
         ], 'demo-lease')
         pixels = cv2.imdecode(np.frombuffer(base64.b64decode(payload['jpeg']), dtype=np.uint8), cv2.IMREAD_COLOR)
         self.assertEqual(pixels.shape, (320, 640, 3))
         self.assertEqual(payload['boxes'], [
-            {'left': 250, 'top': 250, 'right': 500, 'bottom': 500, 'state': 'confirmed'},
+            {'left': 250, 'top': 250, 'right': 500, 'bottom': 500, 'state': 'confirmed', 'track_id': 1},
         ])
         self.assertGreater(int(pixels[100, 200].min()), 240)
         self.assertEqual(int(frame[0, 0].max()), 0)
@@ -288,9 +288,9 @@ class WorkerRecoveryTests(unittest.TestCase):
         pipeline = FakePipeline(object())
         process = pipeline.process_frame
 
-        def first_frame(frame, timestamp):
+        def first_frame(frame, timestamp, *, preview=False):
             self.assertNotIn('online', [item['state'] for item in client.heartbeats])
-            return process(frame, timestamp)
+            return process(frame, timestamp, preview=preview)
 
         pipeline.process_frame = first_frame
         worker = CameraWorker(
@@ -506,10 +506,10 @@ class WorkerStartupTests(unittest.TestCase):
         self.pipeline = FakePipeline(object())
         process = self.pipeline.process_frame
 
-        def slow_process(frame, timestamp):
+        def slow_process(frame, timestamp, *, preview=False):
             self.processing.set()
             self.assertTrue(self.release_processing.wait(3))
-            return process(frame, timestamp)
+            return process(frame, timestamp, preview=preview)
 
         self.pipeline.process_frame = slow_process
         self.capture = FrameCapture()

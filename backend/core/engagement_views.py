@@ -3,6 +3,7 @@ import binascii
 import hmac
 import random
 from datetime import timedelta
+from math import isfinite
 from uuid import uuid4
 
 from django.conf import settings
@@ -370,10 +371,38 @@ class PreviewBoxSerializer(serializers.Serializer):
     right = serializers.IntegerField(min_value=1, max_value=1000)
     bottom = serializers.IntegerField(min_value=1, max_value=1000)
     state = serializers.ChoiceField(choices=('detecting', 'confirmed', 'unclassified'))
+    track_id = serializers.IntegerField(min_value=1, required=False)
+    result = serializers.ChoiceField(choices=tuple(name.title() for name in CATEGORIES), required=False, allow_null=True)
+    raw_state = serializers.ChoiceField(choices=('Bored', 'Confused', 'Drowsy', 'Engaged', 'LookingAway'), required=False)
+    state_score = serializers.FloatField(min_value=0, max_value=1, required=False)
+    attention = serializers.ChoiceField(choices=('HigherAttention', 'LowerAttention'), required=False, allow_null=True)
+    attention_margin = serializers.FloatField(min_value=0, required=False, allow_null=True)
+    features = serializers.DictField(child=serializers.FloatField(), required=False)
+    attention_features = serializers.DictField(child=serializers.FloatField(), required=False, allow_null=True)
+
+    def validate_features(self, values):
+        if len(values) > 25 or any(
+            (name not in self.geometry_names and not name.startswith('bs_')) or len(name) > 32 or not isfinite(value)
+            for name, value in values.items()
+        ):
+            raise serializers.ValidationError('Invalid facial features.')
+        return values
+
+    def validate_attention_features(self, values):
+        names = set(self.geometry_names) | {name.replace('mean_', 'std_') for name in self.geometry_names}
+        if values is not None and (values.keys() != names or not all(map(isfinite, values.values()))):
+            raise serializers.ValidationError('Invalid temporal attention features.')
+        return values
+
+    geometry_names = ('mean_pitch', 'mean_yaw', 'mean_roll', 'mean_Gh', 'mean_Gv')
 
     def validate(self, attrs):
         if attrs['right'] <= attrs['left'] or attrs['bottom'] <= attrs['top']:
             raise serializers.ValidationError('Invalid detection box.')
+        for name in ('state_score', 'attention_margin'):
+            value = attrs.get(name)
+            if value is not None and not isfinite(value):
+                raise serializers.ValidationError({name: 'Score must be finite.'})
         return attrs
 
 

@@ -154,11 +154,12 @@ async function handleLogout() {
     ></div>
 
     <aside
+      v-if="!focusMode"
       id="app-navigation"
       ref="sidebar"
       class="app-sidebar fixed top-0 left-0 h-full w-64 flex flex-col z-30 bg-white border-r border-gray-200 transition-transform duration-500 ease-in-out"
       :class="[
-        focusMode || (isPhone && !sidebarOpen) ? '-translate-x-full' : 'translate-x-0',
+        isPhone && !sidebarOpen ? '-translate-x-full' : 'translate-x-0',
         sidebarOpen ? 'app-sidebar-expanded' : 'app-sidebar-collapsed',
         isPhone ? 'app-sidebar-mobile' : '',
       ]"
@@ -403,14 +404,9 @@ async function handleLogout() {
       class="flex-1 flex flex-col min-w-0 min-h-screen transition-all duration-500 ease-in-out"
       :class="focusMode ? 'ml-0' : sidebarOpen ? 'ml-64' : 'app-with-rail'"
     >
-      <!-- Topbar — slides up and out in focus mode -->
       <header
-        class="app-topbar bg-white border-b border-gray-200 flex items-center px-6 gap-4 sticky top-0 z-20 flex-shrink-0 overflow-visible transition-all duration-500 ease-in-out"
-        :class="
-          focusMode
-            ? 'h-0 opacity-0 border-0 pointer-events-none'
-            : 'h-16 opacity-100'
-        "
+        v-if="!focusMode"
+        class="app-topbar bg-white border-b border-gray-200 flex items-center px-6 gap-4 sticky top-0 z-20 flex-shrink-0 overflow-visible transition-all duration-500 ease-in-out h-16"
       >
         <!-- Hamburger -->
         <button

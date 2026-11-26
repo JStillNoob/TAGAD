@@ -524,7 +524,11 @@ class CameraOrchestrationApiTests(TestCase):
         self.assertTrue(lease)
         self.assertIsNone(work['cameras'][1]['preview_lease'])
         frame = {'jpeg': '/9j//9k=', 'boxes': [
-            {'left': 10, 'top': 20, 'right': 100, 'bottom': 200, 'state': 'unclassified'},
+            {'left': 10, 'top': 20, 'right': 100, 'bottom': 200, 'state': 'confirmed', 'track_id': 1,
+             'result': 'Attentive', 'raw_state': 'Engaged', 'state_score': 0.82, 'attention': 'LowerAttention',
+             'attention_margin': 0.4, 'features': {'mean_yaw': -13.5, 'bs_jawOpen': 0.12},
+             'attention_features': {f'{stat}_{name}': 0.0 for stat in ('mean', 'std')
+                                    for name in ('pitch', 'yaw', 'roll', 'Gh', 'Gv')}},
         ]}
         self.addCleanup(cache.delete, f'{key}:{lease}')
 
@@ -535,6 +539,7 @@ class CameraOrchestrationApiTests(TestCase):
 
         self.assertEqual(send(jpeg='invalid').status_code, 400)
         self.assertEqual(send(boxes=[{**frame['boxes'][0], 'right': 0}]).status_code, 400)
+        self.assertEqual(send(boxes=[{**frame['boxes'][0], 'features': {'mean_yaw': 'NaN'}}]).status_code, 400)
         self.assertEqual(send(lease=str(uuid4())).status_code, 204)
         self.assertEqual(self.client.get(view).status_code, 204)
         self.assertEqual(send().status_code, 204)

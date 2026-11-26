@@ -31,18 +31,23 @@ class InferenceDiagnosticsTests(unittest.TestCase):
 
     def test_aggregates_stage_outputs_without_changing_final_mapping(self):
         states = iter((('Engaged', 0.8), ('Bored', 0.6)))
-        attention = iter(((None, None), ('HigherAttention', 0.7)))
+        attention = iter(((None, None, None), ('HigherAttention', 0.7, {'mean_yaw': 3.0})))
         self.pipeline._predict_state = lambda _features: next(states)
         self.pipeline._predict_attention = lambda _track, _timestamp: next(attention)
         frame = np.zeros((20, 20, 3), dtype=np.uint8)
 
-        first = self.pipeline.process_frame(frame, 0.0)
-        second = self.pipeline.process_frame(frame, 1.0)
+        first = self.pipeline.process_frame(frame, 0.0, preview=True)
+        second = self.pipeline.process_frame(frame, 1.0, preview=True)
         diagnostics = self.pipeline.diagnostics_snapshot()
 
         self.assertEqual(first.predictions[0]['label'], 'Engaged')
         self.assertEqual(second.predictions[0]['label'], 'Bored')
-        self.assertEqual(first.preview_boxes, [((0, 0, 10, 10), 'confirmed')])
+        box, status, details = first.preview_boxes[0]
+        self.assertEqual((box, status), ((0, 0, 10, 10), 'confirmed'))
+        self.assertEqual(details['result'], 'Engaged')
+        self.assertEqual(details['features']['mean_yaw'], 0.0)
+        self.assertIsNone(details['attention'])
+        self.assertEqual(second.preview_boxes[0][2]['attention_features'], {'mean_yaw': 3.0})
         self.assertEqual(diagnostics['raw_state_counts']['engaged'], 1)
         self.assertEqual(diagnostics['raw_state_counts']['bored'], 1)
         self.assertEqual(diagnostics['attention_counts']['not_ready'], 1)
@@ -59,12 +64,12 @@ class InferenceDiagnosticsTests(unittest.TestCase):
     def test_preview_shows_new_and_unclassified_tracks_without_individual_labels(self):
         self.pipeline._extract_features = lambda _crop: None
         frame = np.zeros((20, 20, 3), dtype=np.uint8)
-        first = self.pipeline.process_frame(frame, 0.0)
-        self.assertEqual(first.preview_boxes, [((0, 0, 10, 10), 'detecting')])
+        first = self.pipeline.process_frame(frame, 0.0, preview=True)
+        self.assertEqual(first.preview_boxes, [((0, 0, 10, 10), 'detecting', {'track_id': 1})])
         self.assertEqual(first.predictions, [])
         self.pipeline.tracker.track.mark_valid_face()
-        second = self.pipeline.process_frame(frame, 1.0)
-        self.assertEqual(second.preview_boxes, [((0, 0, 10, 10), 'unclassified')])
+        second = self.pipeline.process_frame(frame, 1.0, preview=True)
+        self.assertEqual(second.preview_boxes, [((0, 0, 10, 10), 'unclassified', {'track_id': 1})])
         self.assertIsNone(second.predictions[0]['label'])
 
     def test_attention_confidence_is_the_model_decision_margin(self):
@@ -81,10 +86,11 @@ class InferenceDiagnosticsTests(unittest.TestCase):
             {'time': 1.0, **{feature: 0.1 for feature in GEOMETRY_FEATURES}},
         ])
 
-        label, margin = self.pipeline._predict_attention(track, 1.0)
+        label, margin, features = self.pipeline._predict_attention(track, 1.0)
 
         self.assertEqual(label, 'LowerAttention')
         self.assertEqual(margin, 1.25)
+        self.assertEqual(features['std_yaw'], 0.05)
 
     def test_attention_readiness_depends_on_valid_face_sampling_rate(self):
         model = SimpleNamespace(
@@ -101,7 +107,7 @@ class InferenceDiagnosticsTests(unittest.TestCase):
                     track.geometry_history.append({'time': timestamp, **{
                         feature: 0.0 for feature in GEOMETRY_FEATURES
                     }})
-                    label, _margin = pipeline._predict_attention(track, timestamp)
+                    label, _margin, _features = pipeline._predict_attention(track, timestamp)
                     if label is not None and first_ready is None:
                         first_ready = timestamp
                 self.assertEqual(first_ready, expected_first_ready)

@@ -51,8 +51,12 @@ The teacher running the session can open **Preview** on a live camera under
 **Camera & Worker Health** during preparation or teaching. **Show detections**
 draws head boxes from the same frames the worker analyzed. White boxes mark
 new detections, green boxes mark confirmed tracks with a classification, and
-yellow boxes mark confirmed tracks without a classification. Individual
-engagement labels and track IDs stay out of the preview.
+yellow boxes mark confirmed tracks without a classification. Each box shows
+a temporary track number and the current engagement estimate. Select a track
+to inspect yaw, pitch, roll, gaze ratios, the face classifier result and
+peak probability, and the temporal attention result and decision margin.
+Expand **Model inputs** for facial blendshapes and temporal feature statistics
+when available. Estimates and measurements use the same frame as the overlay.
 
 The preview uses the existing worker connection and refreshes at up to two
 analyzed frames per second. It keeps the latest JPEG in Django's in-memory

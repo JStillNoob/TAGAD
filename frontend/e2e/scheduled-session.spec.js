@@ -108,7 +108,14 @@ print(camera.pk)
     expect(lease).toBeTruthy()
     const response = await page.request.post(`/api/auth/pipeline/sessions/${work.session_id}/cameras/${cameraId}/preview/`, {
       headers: pipelineHeaders, data: {
-        lease, jpeg, boxes: [{ left: 250, top: 200, right: 750, bottom: 800, state: 'confirmed' }],
+        lease, jpeg, boxes: [{
+          left: 250, top: 200, right: 750, bottom: 800, state: 'confirmed', track_id: 1,
+          result: 'Attentive', raw_state: 'Engaged', state_score: 0.82,
+          attention: 'LowerAttention', attention_margin: 0.4,
+          features: { mean_yaw: -13.5, mean_pitch: 4, mean_roll: 1, mean_Gh: 0.12, mean_Gv: 0.24, bs_jawOpen: 0.12 },
+          attention_features: Object.fromEntries(['mean', 'std'].flatMap(stat =>
+            ['pitch', 'yaw', 'roll', 'Gh', 'Gv'].map(name => [`${stat}_${name}`, 0.5]))),
+        }, { left: 0, top: 0, right: 120, bottom: 160, state: 'unclassified', track_id: 2 }],
       },
     })
     expect(response.status()).toBe(204)
@@ -118,6 +125,15 @@ print(camera.pk)
   await expect(picture).toBeVisible()
   const borderGreen = () => picture.evaluate(canvas => canvas.getContext('2d').getImageData(40, 45, 1, 1).data[1])
   await expect.poll(borderGreen).toBeGreaterThan(180)
+  const readings = preview.getByRole('region', { name: 'Pipeline readings' })
+  await expect(readings).toContainText('Attentive')
+  await expect(readings).toContainText('-13.50°')
+  await expect(readings).toContainText('LowerAttention')
+  await readings.getByText('Model inputs', { exact: true }).click()
+  await expect(readings.getByText('jawOpen', { exact: true })).toBeVisible()
+  await expect(readings.getByText('SD yaw', { exact: true })).toBeVisible()
+  await readings.getByLabel('Track').selectOption('2')
+  await expect(readings).toContainText('Facial measurements are unavailable')
   await preview.getByRole('checkbox', { name: 'Show detections' }).uncheck()
   await expect.poll(borderGreen).toBeLessThan(20)
   await page.setViewportSize({ width: 390, height: 844 })

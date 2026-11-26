@@ -1,5 +1,5 @@
 <script setup>
-import { onMounted, onUnmounted, ref, watch } from 'vue'
+import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import { apiRequest } from '../api'
 import AppDialog from './AppDialog.vue'
 
@@ -13,11 +13,33 @@ const showDetections = ref(true)
 const hasFrame = ref(false)
 const message = ref('Waiting for camera preview…')
 const colors = { detecting: '#ffffff', confirmed: '#35f2a5', unclassified: '#ffd65a' }
+const boxes = ref([])
+const selectedId = ref(null)
+const tracks = computed(() => boxes.value.filter(box => box.track_id != null))
+const selectedTrack = computed(() => tracks.value.find(box => box.track_id === selectedId.value) ?? tracks.value[0])
+const geometry = [
+  ['mean_yaw', 'Yaw', '°'], ['mean_pitch', 'Pitch', '°'], ['mean_roll', 'Roll', '°'],
+  ['mean_Gh', 'Horizontal gaze ratio', ''], ['mean_Gv', 'Vertical gaze ratio', ''],
+]
+const blendshapes = computed(() => Object.entries(selectedTrack.value?.features ?? {}).filter(([name]) => name.startsWith('bs_')))
 let image = null
-let boxes = []
 let closed = false
 let timer
 let request
+
+function resultLabel(box) {
+  return box.result ?? (box.state === 'detecting' ? 'Detecting' : 'Unclassified')
+}
+
+function valueLabel(value, unit = '', decimals = 2) {
+  return value == null ? '—' : `${value.toFixed(decimals)}${unit}`
+}
+
+function featureLabel(key) {
+  const [statistic, feature] = key.split('_')
+  const label = geometry.find(([name]) => name === `mean_${feature}`)?.[1] ?? feature
+  return `${statistic === 'std' ? 'SD' : 'Mean'} ${label.toLowerCase()}`
+}
 
 function draw() {
   if (!image || !canvas.value) return
@@ -30,7 +52,9 @@ function draw() {
   const ctx = surface.getContext('2d')
   ctx.drawImage(image, 0, 0)
   if (!showDetections.value) return
-  for (const box of boxes) {
+  ctx.font = 'bold 13px sans-serif'
+  ctx.textBaseline = 'top'
+  for (const box of boxes.value) {
     const rect = [
       box.left * width / 1000, box.top * height / 1000,
       (box.right - box.left) * width / 1000, (box.bottom - box.top) * height / 1000,
@@ -41,12 +65,22 @@ function draw() {
     ctx.lineWidth = 2
     ctx.strokeStyle = colors[box.state]
     ctx.strokeRect(...rect)
+    if (box.track_id != null) {
+      const label = `#${box.track_id} · ${resultLabel(box)}`
+      const labelWidth = Math.min(width, ctx.measureText(label).width + 8)
+      const x = Math.max(0, Math.min(rect[0], width - labelWidth))
+      const y = Math.max(0, rect[1] - 18)
+      ctx.fillStyle = '#101629'
+      ctx.fillRect(x, y, labelWidth, 18)
+      ctx.fillStyle = colors[box.state]
+      ctx.fillText(label, x + 4, y + 2, labelWidth - 8)
+    }
   }
 }
 
 function clearFrame() {
   image = null
-  boxes = []
+  boxes.value = []
   hasFrame.value = false
   const surface = canvas.value
   surface?.getContext('2d')?.clearRect(0, 0, surface.width, surface.height)
@@ -68,7 +102,7 @@ async function poll(startedAt) {
       await nextImage.decode()
       if (closed) return
       image = nextImage
-      boxes = frame.boxes
+      boxes.value = frame.boxes
       draw()
       hasFrame.value = true
       message.value = ''
@@ -128,6 +162,47 @@ onUnmounted(() => {
           {{ state }}
         </li>
       </ul>
+      <section v-if="showDetections && selectedTrack" class="space-y-3 rounded-xl border border-gray-200 p-4" aria-labelledby="preview-signals-title">
+        <div class="flex flex-wrap items-center justify-between gap-2">
+          <h3 id="preview-signals-title" class="font-semibold">Pipeline readings</h3>
+          <label class="flex items-center gap-2 text-sm">
+            Track
+            <select :value="selectedTrack.track_id" class="min-h-11 rounded-xl border border-gray-200 px-3" @change="selectedId = Number($event.target.value)">
+              <option v-for="track in tracks" :key="track.track_id" :value="track.track_id">#{{ track.track_id }}</option>
+            </select>
+          </label>
+        </div>
+        <dl class="grid grid-cols-2 gap-3 text-sm sm:grid-cols-3">
+          <div><dt>Engagement estimate</dt><dd class="font-semibold">{{ resultLabel(selectedTrack) }}</dd></div>
+          <div><dt>Face model class</dt><dd>{{ selectedTrack.raw_state || '—' }}</dd></div>
+          <div><dt>Peak class probability</dt><dd>{{ valueLabel(selectedTrack.state_score == null ? null : selectedTrack.state_score * 100, '%', 1) }}</dd></div>
+          <div><dt>Temporal attention</dt><dd>{{ selectedTrack.attention || (selectedTrack.features ? 'Warming up' : '—') }}</dd></div>
+          <div><dt>Attention decision margin</dt><dd>{{ valueLabel(selectedTrack.attention_margin) }}</dd></div>
+          <div v-for="[feature, label, unit] in geometry" :key="feature">
+            <dt>{{ label }}</dt><dd>{{ valueLabel(selectedTrack.features?.[feature], unit) }}</dd>
+          </div>
+        </dl>
+        <p v-if="!selectedTrack.features" class="text-sm text-gray-500">Facial measurements are unavailable for this frame.</p>
+        <details v-if="blendshapes.length || selectedTrack.attention_features">
+          <summary class="min-h-11 cursor-pointer py-3 text-sm font-semibold">Model inputs</summary>
+          <div v-if="blendshapes.length" class="mb-3">
+            <h4 class="mb-1 text-sm font-semibold">Facial blendshapes</h4>
+            <dl class="grid grid-cols-2 gap-2 text-xs sm:grid-cols-4">
+              <div v-for="[feature, value] in blendshapes" :key="feature">
+                <dt class="break-all">{{ feature.slice(3) }}</dt><dd>{{ valueLabel(value, '', 3) }}</dd>
+              </div>
+            </dl>
+          </div>
+          <div v-if="selectedTrack.attention_features">
+            <h4 class="mb-1 text-sm font-semibold">Temporal attention inputs</h4>
+            <dl class="grid grid-cols-2 gap-2 text-xs sm:grid-cols-4">
+              <div v-for="(value, feature) in selectedTrack.attention_features" :key="feature">
+                <dt>{{ featureLabel(feature) }}</dt><dd>{{ valueLabel(value, /yaw|pitch|roll/.test(feature) ? '°' : '', 3) }}</dd>
+              </div>
+            </dl>
+          </div>
+        </details>
+      </section>
     </div>
   </AppDialog>
 </template>

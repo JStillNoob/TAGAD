@@ -69,11 +69,11 @@ def preview_payload(frame, boxes, lease):
     if not ok or encoded.nbytes > 93_000:
         return None
     normalized = []
-    for (x1, y1, x2, y2), state in boxes[:128]:
+    for (x1, y1, x2, y2), state, details in boxes[:128]:
         left, right = (min(1000, max(0, round(x * 1000 / width))) for x in (x1, x2))
         top, bottom = (min(1000, max(0, round(y * 1000 / height))) for y in (y1, y2))
         if left < right and top < bottom:
-            normalized.append(dict(left=left, top=top, right=right, bottom=bottom, state=state))
+            normalized.append(dict(left=left, top=top, right=right, bottom=bottom, state=state, **details))
     return {'lease': lease, 'jpeg': base64.b64encode(encoded.tobytes()).decode('ascii'), 'boxes': normalized}
 
 
@@ -311,11 +311,18 @@ class CameraWorker:
                     elif processed_this_open and frame_number % frame_step:
                         continue
 
+                    preview_work = self._snapshot()
+                    preview_due = (
+                        self.source.source_type == 'live'
+                        and bool(preview_work.get('preview_lease'))
+                        and timestamp >= next_preview
+                        and (preview is None or preview.done())
+                    )
                     with self.inference_lock:
                         if self.stop_event.is_set():
                             break
                         processing_started = self.clock()
-                        latest = pipeline.process_frame(frame, timestamp)
+                        latest = pipeline.process_frame(frame, timestamp, preview=preview_due)
                     if self.stop_event.is_set():
                         break
                     completed_at = self.clock()
@@ -341,13 +348,8 @@ class CameraWorker:
                     processed_this_open = True
 
                     work = self._snapshot()
-                    if (
-                        self.source.source_type == 'live'
-                        and work.get('preview_lease')
-                        and timestamp >= next_preview
-                        and (preview is None or preview.done())
-                    ):
-                        preview = preview_executor.submit(self._send_preview, work, frame.copy(), latest.preview_boxes)
+                    if preview_due and work.get('preview_lease') == preview_work['preview_lease']:
+                        preview = preview_executor.submit(self._send_preview, preview_work, frame.copy(), latest.preview_boxes)
                         next_preview = timestamp + 0.5
                     if (
                         work.get('official_analytics')

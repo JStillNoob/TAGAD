@@ -41,7 +41,7 @@ class SamplingPipeline:
         self.capture = capture
         self.times = []
 
-    def process_frame(self, _frame, timestamp):
+    def process_frame(self, _frame, timestamp, *, preview=False):
         self.times.append(timestamp)
         self.capture.now += self.capture.processing_seconds
         return SimpleNamespace(predictions=[], yolo_candidates=0, valid_faces=0, confirmed_students=0)

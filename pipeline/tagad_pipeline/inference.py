@@ -170,7 +170,7 @@ class CameraPipeline:
             'track_expirations': self._track_expirations,
         }
 
-    def process_frame(self, frame, timestamp):
+    def process_frame(self, frame, timestamp, *, preview=False):
         height, width = frame.shape[:2]
         boxes = self._detect_heads(frame)
         tracks = self.tracker.update(
@@ -195,7 +195,7 @@ class CameraPipeline:
                 track.geometry_history.append({'time': timestamp, **{
                     name: features[name] for name in GEOMETRY_FEATURES
                 }})
-                attention, attention_confidence = self._predict_attention(
+                attention, attention_confidence, attention_features = self._predict_attention(
                     track, timestamp,
                 )
                 if attention is None:
@@ -232,7 +232,16 @@ class CameraPipeline:
                     'confidence': None,
                     'track_id': track.id,
                 })
-            preview_boxes.append((track.bbox, state))
+            if preview:
+                details = {'track_id': track.id}
+                if features is not None:
+                    details.update(
+                        features=features, raw_state=raw_state, state_score=confidence,
+                        attention=attention, attention_margin=attention_confidence,
+                        attention_features=attention_features,
+                        result=current_prediction['label'] if current_prediction else None,
+                    )
+                preview_boxes.append((track.bbox, state, details))
 
         return FrameAnalysis(
             predictions=predictions,
@@ -362,9 +371,9 @@ class CameraPipeline:
         while history and timestamp - history[0]['time'] > self.attention_window_seconds:
             history.popleft()
         if len(history) < self.attention_minimum_samples:
-            return None, None
+            return None, None, None
         if history[-1]['time'] - history[0]['time'] < self.attention_minimum_seconds:
-            return None, None
+            return None, None, None
 
         values = {}
         for feature in GEOMETRY_FEATURES:
@@ -376,4 +385,4 @@ class CameraPipeline:
         )
         label = str(self.models.attention_model.predict(frame)[0])
         margin = abs(float(np.ravel(self.models.attention_model.decision_function(frame))[0]))
-        return label, margin
+        return label, margin, values
