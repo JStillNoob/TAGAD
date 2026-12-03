@@ -89,6 +89,12 @@ class BackendClient:
             timeout=min(self.timeout, 3), retries=0,
         )
 
+    def report_camera_availability(self, cameras):
+        return self._request(
+            'POST', '/api/auth/pipeline/cameras/availability/', {'cameras': cameras},
+            timeout=min(self.timeout, 3), retries=0,
+        )
+
     def submit(self, payload):
         return self._request('POST', '/api/auth/pipeline/engagement/', payload)
 

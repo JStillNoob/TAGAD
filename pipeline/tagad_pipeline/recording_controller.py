@@ -120,12 +120,15 @@ def main():
     parser = argparse.ArgumentParser(description='Wait for started TAGAD sessions and record their assigned cameras.')
     parser.add_argument('--config', type=Path, default=REPO_ROOT / 'pipeline' / 'camera_sources.local.json')
     parser.add_argument('--output-root', type=Path, default=Path('C:/TAGAD_PRIVATE_PILOT'))
-    parser.add_argument('--backend-url', default='http://127.0.0.1:8000')
+    parser.add_argument(
+        '--backend-url',
+        default=os.environ.get('TAGAD_BACKEND_URL') or 'http://127.0.0.1:8000',
+    )
     parser.add_argument('--stop-file', type=Path)
     options = parser.parse_args()
-    api_key = os.environ.get('TAGAD_PIPELINE_API_KEY', '')
+    api_key = os.environ.get('TAGAD_STATION_KEY') or os.environ.get('TAGAD_PIPELINE_API_KEY', '')
     if not api_key:
-        print('Recorder requires the private pipeline API key.', file=sys.stderr)
+        print('Recorder requires TAGAD_STATION_KEY or TAGAD_PIPELINE_API_KEY.', file=sys.stderr)
         return 1
     try:
         args = SimpleNamespace(**vars(options), minutes=60)

@@ -12,6 +12,8 @@ const SystemLogsView = () => import('../views/SystemLogsView.vue')
 const SettingsView = () => import('../views/SettingsView.vue')
 const UserManagementView = () => import('../views/UserManagementView.vue')
 const OrganizationsView = () => import('../views/OrganizationsView.vue')
+const OrgBillingView = () => import('../views/OrgBillingView.vue')
+const PlatformBillingView = () => import('../views/PlatformBillingView.vue')
 const ForgotPasswordView = () => import('../views/ForgotPasswordView.vue')
 const ResetPasswordView = () => import('../views/ResetPasswordView.vue')
 const NotFoundView = () => import('../views/NotFoundView.vue')
@@ -40,6 +42,16 @@ export const router = createRouter({
       path: '/organizations',
       component: OrganizationsView,
       meta: { roles: ['system_admin'] },
+    },
+    {
+      path: '/plans',
+      component: PlatformBillingView,
+      meta: { roles: ['system_admin'] },
+    },
+    {
+      path: '/billing',
+      component: OrgBillingView,
+      meta: { roles: ['org_admin'] },
     },
     { path: '/:pathMatch(.*)*', component: NotFoundView, meta: { public: true, allowAuthenticated: true } },
   ],

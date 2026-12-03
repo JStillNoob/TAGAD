@@ -27,3 +27,28 @@ class SeedDemoCommandTests(TestCase):
         self.assertEqual(teacher.role, User.Role.TEACHER)
         self.assertTrue(administrator.check_password('DemoPassword!19'))
         self.assertIn('Demo data is ready', output.getvalue())
+
+    def test_command_succeeds_when_another_organization_uses_demo_codes(self):
+        other_org = Organization.objects.create(
+            organization_name='Other Campus',
+            organization_code='OTHER-CAMPUS',
+        )
+        other_teacher = User.objects.create_user(
+            username='other.demo.teacher',
+            email='other.demo.teacher@example.com',
+            password='DemoPassword!19',
+            role=User.Role.TEACHER,
+            organization=other_org,
+        )
+        other_room = Classroom.objects.create(organization=other_org, room_code='DEMO-101')
+        Subject.objects.create(
+            classroom=other_room,
+            teacher=other_teacher,
+            subject_code='DEMO-IT101',
+            subject_name='Other Intro',
+        )
+
+        call_command('seed_demo', password='DemoPassword!19', stdout=StringIO())
+
+        self.assertEqual(Classroom.objects.filter(room_code='DEMO-101').count(), 2)
+        self.assertEqual(Subject.objects.filter(subject_code='DEMO-IT101').count(), 2)

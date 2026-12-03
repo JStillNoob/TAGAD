@@ -1,6 +1,5 @@
 import base64
 import binascii
-import hmac
 import random
 from datetime import timedelta
 from math import isfinite
@@ -17,13 +16,30 @@ from rest_framework.permissions import AllowAny
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
+from .edge_stations import (
+    authenticate_pipeline_request,
+    probe_cameras_for_station,
+    station_allows_camera,
+    station_allows_session,
+    station_classroom_ids,
+    touch_station,
+)
 from .engagement_pipeline import (
     CATEGORIES,
     SIMULATOR_PIPELINE_VERSION,
     ingest_engagement,
     summary_payload,
 )
-from .models import CameraWorkerStatus, ClassroomSession, ScheduleStation, ScheduleStationSignal, SessionCamera, SlideEvent
+from .models import (
+    Camera,
+    CameraAvailability,
+    CameraWorkerStatus,
+    ClassroomSession,
+    ScheduleStation,
+    ScheduleStationSignal,
+    SessionCamera,
+    SlideEvent,
+)
 from .permissions import IsOrganizationUser
 from .session_access import sessions_for_user
 from .scheduled_sessions import lock_organization
@@ -149,26 +165,6 @@ def _ingest_response(serializer):
     )
 
 
-def _pipeline_key_is_valid(request):
-    expected = settings.PIPELINE_API_KEY
-    supplied = request.headers.get('X-Pipeline-Key', '')
-    return bool(expected and hmac.compare_digest(supplied, expected))
-
-
-def _pipeline_auth_error(request):
-    if not settings.PIPELINE_API_KEY:
-        return Response(
-            {'detail': 'Pipeline ingestion is not configured.'},
-            status=status.HTTP_503_SERVICE_UNAVAILABLE,
-        )
-    if not _pipeline_key_is_valid(request):
-        return Response(
-            {'detail': 'Invalid pipeline credential.'},
-            status=status.HTTP_403_FORBIDDEN,
-        )
-    return None
-
-
 WORKER_STATE_TRANSITIONS = {
     CameraWorkerStatus.State.STARTING: {
         CameraWorkerStatus.State.STARTING,
@@ -278,16 +274,30 @@ def _camera_runtime_payload(link, record, *, now=None):
     }
 
 
+def _station_forbidden():
+    return Response(
+        {'detail': 'This station is not authorized for the requested classroom or session.'},
+        status=status.HTTP_403_FORBIDDEN,
+    )
+
+
 class EngagementIngestionView(APIView):
     authentication_classes = []
     permission_classes = [AllowAny]
 
     def post(self, request):
-        auth_error = _pipeline_auth_error(request)
+        station, _, auth_error = authenticate_pipeline_request(request)
         if auth_error:
             return auth_error
         serializer = EngagementIngestionSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
+        if station is not None:
+            session = ClassroomSession.objects.select_related('subject__classroom').filter(
+                pk=serializer.validated_data['session_id'],
+            ).first()
+            if session is None or not station_allows_session(station, session):
+                return _station_forbidden()
+            touch_station(station)
         return _ingest_response(serializer)
 
 
@@ -296,14 +306,19 @@ class PipelineSessionContextView(APIView):
     permission_classes = [AllowAny]
 
     def get(self, request, pk):
-        auth_error = _pipeline_auth_error(request)
+        station, _, auth_error = authenticate_pipeline_request(request)
         if auth_error:
             return auth_error
 
         session = get_object_or_404(
-            ClassroomSession.objects.prefetch_related('session_cameras__camera'),
+            ClassroomSession.objects.select_related('subject__classroom')
+            .prefetch_related('session_cameras__camera'),
             pk=pk,
         )
+        if station is not None:
+            if not station_allows_session(station, session):
+                return _station_forbidden()
+            touch_station(station)
         event = session.slide_events.order_by('-entered_at', '-pk').first()
         return Response({
             'session_id': session.pk,
@@ -456,9 +471,13 @@ class PipelineCameraPreviewView(APIView):
     http_method_names = ['post', 'options']
 
     def post(self, request, pk, camera_pk):
-        auth_error = _pipeline_auth_error(request)
+        station, _, auth_error = authenticate_pipeline_request(request)
         if auth_error:
             return auth_error
+        if station is not None:
+            session = ClassroomSession.objects.select_related('subject__classroom').filter(pk=pk).first()
+            if session is None or not station_allows_session(station, session):
+                return _station_forbidden()
         key = _preview_key(pk, camera_pk)
         lease = cache.get(key)
         if not lease:
@@ -485,7 +504,7 @@ class PipelineWorkDiscoveryView(APIView):
     permission_classes = [AllowAny]
 
     def get(self, request):
-        auth_error = _pipeline_auth_error(request)
+        auth_station, _, auth_error = authenticate_pipeline_request(request)
         if auth_error:
             return auth_error
         expire_prepared_sessions()
@@ -494,11 +513,32 @@ class PipelineWorkDiscoveryView(APIView):
             archived_at__isnull=True,
             session_cameras__isnull=False,
         ).distinct().order_by('pk')
-        station = ScheduleStation.objects.first() if request.query_params.get('station') == '1' and settings.SCHEDULED_STATION_ENABLED else None
-        if station:
-            sessions = sessions.filter(scheduled_station=station, subject__classroom__organization_id=station.organization_id)
+        station = None
+        if auth_station is not None:
+            touch_station(auth_station)
+            allowed_classrooms = station_classroom_ids(auth_station)
+            sessions = sessions.filter(
+                subject__classroom__organization_id=auth_station.organization_id,
+                subject__classroom_id__in=allowed_classrooms,
+            )
+            if request.query_params.get('station') == '1' and auth_station.scheduled_enabled:
+                station = auth_station
+                sessions = sessions.filter(scheduled_station=station)
+            else:
+                sessions = sessions.filter(scheduled_station__isnull=True)
         else:
-            sessions = sessions.filter(scheduled_station__isnull=True)
+            station = (
+                ScheduleStation.objects.filter(is_active=True, scheduled_enabled=True).order_by('pk').first()
+                if request.query_params.get('station') == '1' and settings.SCHEDULED_STATION_ENABLED
+                else None
+            )
+            if station:
+                sessions = sessions.filter(
+                    scheduled_station=station,
+                    subject__classroom__organization_id=station.organization_id,
+                )
+            else:
+                sessions = sessions.filter(scheduled_station__isnull=True)
         payload = {
             'sessions': [
                 {
@@ -528,7 +568,66 @@ class PipelineWorkDiscoveryView(APIView):
         }
         if station:
             payload['station_generation'] = station.generation
+        if auth_station is not None:
+            payload['probe_cameras'] = probe_cameras_for_station(auth_station)
         return Response(payload)
+
+
+class PipelineCameraAvailabilityItemSerializer(serializers.Serializer):
+    camera_id = serializers.IntegerField(min_value=1)
+    state = serializers.ChoiceField(choices=CameraAvailability.State.choices)
+
+
+class PipelineCameraAvailabilitySerializer(serializers.Serializer):
+    cameras = PipelineCameraAvailabilityItemSerializer(many=True, allow_empty=False, max_length=50)
+
+    def validate_cameras(self, value):
+        ids = [item['camera_id'] for item in value]
+        if len(ids) != len(set(ids)):
+            raise serializers.ValidationError('Camera IDs must be unique.')
+        return value
+
+
+class PipelineCameraAvailabilityView(APIView):
+    authentication_classes = []
+    permission_classes = [AllowAny]
+    http_method_names = ['post', 'options']
+
+    def post(self, request):
+        auth_station, _, auth_error = authenticate_pipeline_request(request)
+        if auth_error:
+            return auth_error
+        serializer = PipelineCameraAvailabilitySerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        station = auth_station
+        if station is None:
+            station = ScheduleStation.objects.filter(is_active=True).order_by('pk').first()
+            if station is None:
+                return Response(status=status.HTTP_204_NO_CONTENT)
+        items = serializer.validated_data['cameras']
+        camera_ids = [item['camera_id'] for item in items]
+        cameras = {
+            camera.pk: camera
+            for camera in Camera.objects.select_related('classroom').filter(
+                pk__in=camera_ids,
+                archived_at__isnull=True,
+                status=Camera.Status.ACTIVE,
+            )
+        }
+        if len(cameras) != len(camera_ids) or any(
+            not station_allows_camera(station, camera) for camera in cameras.values()
+        ):
+            return _station_forbidden()
+        now = timezone.now()
+        with transaction.atomic():
+            for item in items:
+                CameraAvailability.objects.update_or_create(
+                    station=station,
+                    camera=cameras[item['camera_id']],
+                    defaults={'state': item['state'], 'checked_at': now},
+                )
+            touch_station(station, now)
+        return Response(status=status.HTTP_204_NO_CONTENT)
 
 
 class StationSignalSerializer(serializers.Serializer):
@@ -543,23 +642,33 @@ class ScheduleStationSignalView(APIView):
 
     @transaction.atomic
     def post(self, request):
-        auth_error = _pipeline_auth_error(request)
+        auth_station, _, auth_error = authenticate_pipeline_request(request)
         if auth_error:
             return auth_error
         serializer = StationSignalSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
-        if not settings.SCHEDULED_STATION_ENABLED:
-            return Response(status=status.HTTP_204_NO_CONTENT)
-        station = ScheduleStation.objects.first()
+        station = auth_station
+        if station is None:
+            if not settings.SCHEDULED_STATION_ENABLED:
+                return Response(status=status.HTTP_204_NO_CONTENT)
+            station = ScheduleStation.objects.filter(
+                is_active=True, scheduled_enabled=True,
+            ).order_by('pk').first()
         if not station:
             return Response(status=status.HTTP_204_NO_CONTENT)
         lock_organization(station.organization_id)
         station.refresh_from_db(fields=['generation'])
+        now = timezone.now()
+        touch_station(station, now)
         data = serializer.validated_data
         if data['generation'] == station.generation:
             ScheduleStationSignal.objects.update_or_create(
-                component=data['component'], defaults={
-                    'station': station, 'generation': data['generation'], 'idle': data['idle'], 'seen_at': timezone.now(),
+                station=station,
+                component=data['component'],
+                defaults={
+                    'generation': data['generation'],
+                    'idle': data['idle'],
+                    'seen_at': now,
                 },
             )
         return Response(status=status.HTTP_204_NO_CONTENT)
@@ -570,7 +679,7 @@ class CameraWorkerHeartbeatView(APIView):
     permission_classes = [AllowAny]
 
     def post(self, request):
-        auth_error = _pipeline_auth_error(request)
+        auth_station, _, auth_error = authenticate_pipeline_request(request)
         if auth_error:
             return auth_error
         serializer = CameraWorkerHeartbeatSerializer(data=request.data)
@@ -579,9 +688,13 @@ class CameraWorkerHeartbeatView(APIView):
 
         with transaction.atomic():
             session = get_object_or_404(
-                ClassroomSession.objects.select_for_update(),
+                ClassroomSession.objects.select_related('subject__classroom').select_for_update(of=('self',)),
                 pk=data['session_id'],
             )
+            if auth_station is not None:
+                if not station_allows_session(auth_station, session):
+                    return _station_forbidden()
+                touch_station(auth_station)
             link = get_object_or_404(
                 SessionCamera.objects.select_related('camera'),
                 session=session,

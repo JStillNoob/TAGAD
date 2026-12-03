@@ -852,3 +852,207 @@ class ClassManagementTests(TestCase):
         )
 
         self.assertEqual(response.status_code, 403)
+
+    def test_different_organizations_share_room_and_legacy_subject_codes_with_isolation(self):
+        other_admin = User.objects.create_user(
+            username='other_org_admin',
+            email='other.admin@example.com',
+            password=self.password,
+            first_name='Other',
+            last_name='Admin',
+            role=User.Role.ORG_ADMIN,
+            organization=self.other_organization,
+        )
+        self.client.force_login(other_admin)
+
+        shared_room = self.client.post(
+            reverse('classroom-list'),
+            {
+                'organization': self.other_organization.pk,
+                'room_code': self.classroom.room_code.lower(),
+                'building': 'North Wing',
+                'capacity': 40,
+            },
+            content_type='application/json',
+        )
+        self.assertEqual(shared_room.status_code, 201, shared_room.json())
+        self.assertEqual(shared_room.json()['room_code'], self.classroom.room_code)
+
+        duplicate_same_org_room = self.client.post(
+            reverse('classroom-list'),
+            {
+                'organization': self.other_organization.pk,
+                'room_code': self.classroom.room_code.lower(),
+                'building': 'Duplicate Wing',
+                'capacity': 30,
+            },
+            content_type='application/json',
+        )
+        self.assertEqual(duplicate_same_org_room.status_code, 400)
+        self.assertIn('room_code', duplicate_same_org_room.json())
+
+        shared_subject = self.client.post(
+            reverse('subject-list'),
+            {
+                'subject_code': self.subject.subject_code.lower(),
+                'subject_name': 'Second School Subject',
+                'classroom': shared_room.json()['id'],
+                'teacher': self.other_teacher.pk,
+            },
+            content_type='application/json',
+        )
+        self.assertEqual(shared_subject.status_code, 201, shared_subject.json())
+        self.assertEqual(shared_subject.json()['subject_code'], self.subject.subject_code)
+
+        # Legacy subject code must still be unique across classrooms in the same organization.
+        duplicate_same_org_subject = self.client.post(
+            reverse('subject-list'),
+            {
+                'subject_code': self.subject.subject_code.lower(),
+                'subject_name': 'Duplicate Legacy Subject',
+                'classroom': self.other_classroom.pk,
+                'teacher': self.other_teacher.pk,
+            },
+            content_type='application/json',
+        )
+        self.assertEqual(duplicate_same_org_subject.status_code, 400)
+        self.assertIn('subject_code', duplicate_same_org_subject.json())
+
+        # Quick Setup can also reuse codes owned by another organization.
+        quick_setup = self.client.post(
+            reverse('class-management-quick-setup'),
+            {
+                'classroom': {
+                    'organization': self.other_organization.pk,
+                    'room_code': 'ROOM-SHARED-QS',
+                    'building': 'West Wing',
+                    'capacity': 35,
+                },
+                'cameras': [
+                    {'camera_name': 'Front Cam', 'position': 'front'},
+                ],
+                'subject': {
+                    'subject_code': 'IT-SHARED-QS',
+                    'subject_name': 'Shared Quick Subject',
+                    'teacher': self.other_teacher.pk,
+                },
+            },
+            content_type='application/json',
+        )
+        self.assertEqual(quick_setup.status_code, 201, quick_setup.json())
+
+        # Search and list remain strictly scoped to each organization.
+        other_rooms = self.client.get(
+            reverse('classroom-list'), {'search': self.classroom.room_code},
+        ).json()['results']
+        self.assertEqual([item['id'] for item in other_rooms], [shared_room.json()['id']])
+        other_subjects = self.client.get(
+            reverse('subject-list'), {'search': self.subject.subject_code},
+        ).json()['results']
+        self.assertEqual([item['id'] for item in other_subjects], [shared_subject.json()['id']])
+
+        self.client.force_login(self.org_admin)
+        own_rooms = self.client.get(
+            reverse('classroom-list'), {'search': self.classroom.room_code},
+        ).json()['results']
+        self.assertEqual([item['id'] for item in own_rooms], [self.classroom.pk])
+        own_subjects = self.client.get(
+            reverse('subject-list'), {'search': self.subject.subject_code},
+        ).json()['results']
+        self.assertEqual([item['id'] for item in own_subjects], [self.subject.pk])
+
+        # Renaming a room to a code owned by another org succeeds; duplicating within own org fails.
+        other_extra = Classroom.objects.create(
+            organization=self.other_organization,
+            room_code='EXTRA-ROOM',
+        )
+        Classroom.objects.create(
+            organization=self.organization,
+            room_code='RENAME-TARGET',
+        )
+        self.client.force_login(other_admin)
+        rename_ok = self.client.patch(
+            reverse('classroom-detail', args=[other_extra.pk]),
+            {'room_code': 'rename-target'},
+            content_type='application/json',
+        )
+        self.assertEqual(rename_ok.status_code, 200, rename_ok.json())
+        self.assertEqual(rename_ok.json()['room_code'], 'RENAME-TARGET')
+
+        rename_dup = self.client.patch(
+            reverse('classroom-detail', args=[other_extra.pk]),
+            {'room_code': self.classroom.room_code.lower()},
+            content_type='application/json',
+        )
+        self.assertEqual(rename_dup.status_code, 400)
+        self.assertIn('room_code', rename_dup.json())
+
+        # Archiving Org B's shared room leaves Org A's room active and still blocks Org B duplicates.
+        archived = self.client.delete(reverse('classroom-detail', args=[shared_room.json()['id']]))
+        self.assertEqual(archived.status_code, 204)
+        self.classroom.refresh_from_db()
+        self.assertFalse(self.classroom.is_archived)
+        dup_while_archived = self.client.post(
+            reverse('classroom-list'),
+            {
+                'organization': self.other_organization.pk,
+                'room_code': self.classroom.room_code,
+                'building': 'New Wing',
+                'capacity': 25,
+            },
+            content_type='application/json',
+        )
+        self.assertEqual(dup_while_archived.status_code, 400)
+        self.assertIn('room_code', dup_while_archived.json())
+        restored = self.client.post(reverse('classroom-restore', args=[shared_room.json()['id']]))
+        self.assertEqual(restored.status_code, 200)
+
+    def test_two_organizations_run_isolated_sessions_in_same_room_code(self):
+        other_room = Classroom.objects.create(
+            organization=self.other_organization,
+            room_code=self.classroom.room_code,
+        )
+        other_subject = Subject.objects.create(
+            classroom=other_room,
+            teacher=self.other_teacher,
+            subject_code=self.subject.subject_code,
+            subject_name='Second School Same Code',
+        )
+        pres_a = Presentation.objects.create(
+            user=self.teacher, title='Deck A', file_name='a.pdf',
+            file_path='/tmp/a.pdf', processing_status=Presentation.ProcessingStatus.READY,
+            total_slides=1,
+        )
+        pres_b = Presentation.objects.create(
+            user=self.other_teacher, title='Deck B', file_name='b.pdf',
+            file_path='/tmp/b.pdf', processing_status=Presentation.ProcessingStatus.READY,
+            total_slides=1,
+        )
+        pres_a.slides.create(slide_number=1, slide_title='Slide 1')
+        pres_b.slides.create(slide_number=1, slide_title='Slide 1')
+
+        self.client.force_login(self.teacher)
+        start_a = self.client.post(
+            reverse('session-list'),
+            {'subject': self.subject.pk, 'presentation': pres_a.pk, 'cameras': []},
+            content_type='application/json',
+        )
+        self.assertEqual(start_a.status_code, 201, start_a.json())
+
+        self.client.force_login(self.other_teacher)
+        start_b = self.client.post(
+            reverse('session-list'),
+            {'subject': other_subject.pk, 'presentation': pres_b.pk, 'cameras': []},
+            content_type='application/json',
+        )
+        self.assertEqual(start_b.status_code, 201, start_b.json())
+        self.assertEqual(start_b.json()['classroom'], self.classroom.room_code)
+        self.assertEqual(start_b.json()['subject_code'], self.subject.subject_code)
+
+        # Each teacher sees only their own organization's session.
+        sessions_b = self.client.get(reverse('session-list')).json()['results']
+        self.assertEqual([item['id'] for item in sessions_b], [start_b.json()['id']])
+
+        self.client.force_login(self.teacher)
+        sessions_a = self.client.get(reverse('session-list')).json()['results']
+        self.assertEqual([item['id'] for item in sessions_a], [start_a.json()['id']])

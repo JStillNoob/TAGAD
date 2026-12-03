@@ -1250,6 +1250,22 @@ onUnmounted(() => {
       </div>
       <img src="/illustrations/teacher-hero.png" width="1536" height="1024" alt="" aria-hidden="true" class="teacher-session-hero-art">
     </section>
+    <div
+      v-if="options.subscription_blocked"
+      class="mb-5 rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-800"
+      role="alert"
+    >
+      {{ options.subscription_message }}
+      <RouterLink v-if="currentUser?.role === 'org_admin'" to="/billing" class="ml-2 font-semibold underline">Open Billing &amp; Plan</RouterLink>
+    </div>
+    <div
+      v-else-if="options.subscription_past_due && currentUser?.role === 'org_admin'"
+      class="mb-5 rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-900"
+      role="status"
+    >
+      Your monthly subscription is in its renewal grace period.
+      <RouterLink to="/billing" class="ml-2 font-semibold underline">Renew in Billing &amp; Plan</RouterLink>
+    </div>
     <section v-if="currentUser?.role === 'teacher'" class="page-card mb-6 p-6" role="region" aria-labelledby="todays-classes-title">
       <div class="flex flex-wrap items-center justify-between gap-3">
         <div><h2 id="todays-classes-title" class="font-semibold text-navy">Today’s Classes</h2><p class="mt-1 text-sm text-gray-500">Choose a class to load its room and session details.</p></div>

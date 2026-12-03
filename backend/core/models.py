@@ -1,3 +1,4 @@
+from decimal import Decimal
 from pathlib import Path
 from uuid import uuid4
 
@@ -128,7 +129,6 @@ class Classroom(ArchiveableModel):
     organization = models.ForeignKey(Organization, on_delete=models.CASCADE, related_name='classrooms')
     room_code = models.CharField(
         max_length=30,
-        unique=True,
         validators=[validate_business_code_format],
     )
     building = models.CharField(max_length=100, blank=True)
@@ -142,8 +142,9 @@ class Classroom(ArchiveableModel):
         db_table = 'classrooms'
         constraints = [
             models.UniqueConstraint(
+                'organization',
                 Lower('room_code'),
-                name='classrooms_room_code_ci_unique',
+                name='classrooms_org_room_code_ci_unique',
             ),
         ]
 
@@ -198,9 +199,10 @@ class Subject(ArchiveableModel):
         db_table = 'subjects'
         constraints = [
             models.UniqueConstraint(
+                'classroom',
                 Lower('subject_code'),
                 condition=Q(academic_term__isnull=True),
-                name='subjects_legacy_code_unique',
+                name='subjects_classroom_legacy_code_unique',
             ),
             models.UniqueConstraint(
                 'academic_term', Lower(Trim('subject_code')), Lower(Trim('section')),
@@ -260,12 +262,33 @@ class ScheduledOccurrence(models.Model):
 
 
 class ScheduleStation(models.Model):
-    id = models.PositiveSmallIntegerField(primary_key=True, default=1, editable=False)
-    organization = models.OneToOneField(Organization, on_delete=models.PROTECT, related_name='schedule_station')
+    organization = models.ForeignKey(Organization, on_delete=models.PROTECT, related_name='edge_stations')
+    name = models.CharField(max_length=100, default='Primary Station')
+    is_active = models.BooleanField(default=True)
+    scheduled_enabled = models.BooleanField(default=True)
+    key_prefix = models.CharField(max_length=12, blank=True, default='')
+    key_hash = models.CharField(max_length=128, blank=True, default='', db_index=True)
+    classrooms = models.ManyToManyField(Classroom, blank=True, related_name='edge_stations')
     generation = models.PositiveIntegerField(default=0)
+    last_seen_at = models.DateTimeField(null=True, blank=True)
+    created_at = models.DateTimeField(default=timezone.now)
 
     class Meta:
-        constraints = [models.CheckConstraint(condition=Q(id=1), name='one_schedule_station')]
+        constraints = [
+            models.UniqueConstraint(
+                'organization',
+                Lower(Trim('name')),
+                name='stations_org_name_unique',
+            ),
+            models.UniqueConstraint(
+                fields=('key_hash',),
+                condition=~Q(key_hash=''),
+                name='stations_key_hash_unique',
+            ),
+        ]
+
+    def __str__(self):
+        return f'{self.organization.organization_code} - {self.name}'
 
 
 class ScheduleStationSignal(models.Model):
@@ -273,11 +296,51 @@ class ScheduleStationSignal(models.Model):
         CONTROLLER = 'controller', 'Camera controller'
         RECORDER = 'recorder', 'Recorder'
 
-    component = models.CharField(max_length=12, choices=Component.choices, primary_key=True)
+    component = models.CharField(max_length=12, choices=Component.choices)
     station = models.ForeignKey(ScheduleStation, on_delete=models.CASCADE, related_name='signals')
     generation = models.PositiveIntegerField()
     idle = models.BooleanField()
     seen_at = models.DateTimeField()
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(
+                fields=('station', 'component'),
+                name='station_signal_component_unique',
+            ),
+        ]
+
+
+class CameraAvailability(models.Model):
+    class State(models.TextChoices):
+        AVAILABLE = 'available', 'Available'
+        OFFLINE = 'offline', 'Offline'
+        UNINITIALIZED = 'uninitialized', 'Not initialized'
+
+    station = models.ForeignKey(
+        ScheduleStation,
+        on_delete=models.CASCADE,
+        related_name='camera_availabilities',
+    )
+    camera = models.ForeignKey(
+        'Camera',
+        on_delete=models.CASCADE,
+        related_name='edge_availabilities',
+    )
+    state = models.CharField(max_length=20, choices=State.choices)
+    checked_at = models.DateTimeField(default=timezone.now)
+
+    class Meta:
+        db_table = 'camera_availabilities'
+        constraints = [
+            models.UniqueConstraint(
+                fields=('station', 'camera'),
+                name='camera_availability_station_camera_unique',
+            ),
+        ]
+        indexes = [
+            models.Index(fields=('camera', 'checked_at'), name='camera_avail_camera_checked'),
+        ]
 
 
 class Camera(ArchiveableModel):
@@ -641,3 +704,191 @@ class SystemLog(models.Model):
 
     class Meta:
         db_table = 'system_logs'
+
+
+class SubscriptionPlan(models.Model):
+    class BillingInterval(models.TextChoices):
+        MONTHLY = 'monthly', 'Monthly'
+
+    code = models.CharField(max_length=30, unique=True)
+    name = models.CharField(max_length=80)
+    description = models.TextField(blank=True)
+    billing_interval = models.CharField(
+        max_length=20,
+        choices=BillingInterval.choices,
+        default=BillingInterval.MONTHLY,
+    )
+    duration_days = models.PositiveSmallIntegerField(
+        default=30,
+        validators=[MinValueValidator(1), MaxValueValidator(365)],
+    )
+    price_php = models.DecimalField(
+        max_digits=10,
+        decimal_places=2,
+        default=Decimal('0.00'),
+        validators=[MinValueValidator(Decimal('0.00'))],
+    )
+    max_classrooms = models.PositiveIntegerField(validators=[MinValueValidator(1)])
+    max_cameras = models.PositiveIntegerField(validators=[MinValueValidator(1)])
+    max_teachers = models.PositiveIntegerField(validators=[MinValueValidator(1)])
+    is_active = models.BooleanField(default=True)
+    is_public = models.BooleanField(default=True)
+    sort_order = models.PositiveSmallIntegerField(default=10)
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        db_table = 'subscription_plans'
+        ordering = ('sort_order', 'price_php', 'pk')
+        constraints = [
+            models.UniqueConstraint(
+                Lower('code'),
+                name='subscription_plans_code_ci_unique',
+            ),
+        ]
+
+    def save(self, *args, **kwargs):
+        update_fields = kwargs.get('update_fields')
+        if self._state.adding or update_fields is None or 'code' in update_fields:
+            self.code = self.code.strip().lower()
+        super().save(*args, **kwargs)
+
+    def __str__(self):
+        return f'{self.name} ({self.code})'
+
+
+class OrganizationSubscription(models.Model):
+    class Status(models.TextChoices):
+        TRIAL = 'trial', 'Trial'
+        ACTIVE = 'active', 'Active'
+        PAST_DUE = 'past_due', 'Past Due'
+        SUSPENDED = 'suspended', 'Suspended'
+
+    organization = models.OneToOneField(
+        Organization,
+        on_delete=models.CASCADE,
+        related_name='subscription',
+    )
+    plan = models.ForeignKey(
+        SubscriptionPlan,
+        on_delete=models.PROTECT,
+        related_name='subscriptions',
+    )
+    status = models.CharField(
+        max_length=20,
+        choices=Status.choices,
+        default=Status.TRIAL,
+    )
+    current_period_start = models.DateTimeField(default=timezone.now)
+    current_period_end = models.DateTimeField()
+    grace_period_days = models.PositiveSmallIntegerField(
+        default=5,
+        validators=[MinValueValidator(0), MaxValueValidator(30)],
+    )
+    suspended_reason = models.CharField(max_length=255, blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        db_table = 'organization_subscriptions'
+        constraints = [
+            models.CheckConstraint(
+                condition=Q(current_period_end__gte=models.F('current_period_start')),
+                name='org_sub_period_in_order',
+            ),
+        ]
+
+    def __str__(self):
+        return f'{self.organization.organization_code} · {self.plan.name} ({self.status})'
+
+
+class PaymentRecord(models.Model):
+    class Method(models.TextChoices):
+        PAYMONGO_CHECKOUT = 'paymongo_checkout', 'PayMongo Online'
+        PAYMONGO_GCASH = 'paymongo_gcash', 'GCash (PayMongo)'
+        PAYMONGO_CARD = 'paymongo_card', 'Card (PayMongo)'
+        PAYMONGO_MAYA = 'paymongo_maya', 'Maya (PayMongo)'
+        PAYMONGO_QRPH = 'paymongo_qrph', 'QR Ph (PayMongo)'
+        INSTITUTIONAL_INVOICE = 'institutional_invoice', 'Institutional Invoice / PO'
+        ADMIN_GRANT = 'admin_grant', 'System Admin Grant'
+
+    class Status(models.TextChoices):
+        PENDING = 'pending', 'Pending'
+        PAID = 'paid', 'Paid'
+        FAILED = 'failed', 'Failed'
+        CANCELLED = 'cancelled', 'Cancelled'
+        VOID = 'void', 'Void'
+
+    organization = models.ForeignKey(
+        Organization,
+        on_delete=models.CASCADE,
+        related_name='payment_records',
+    )
+    subscription = models.ForeignKey(
+        OrganizationSubscription,
+        on_delete=models.CASCADE,
+        related_name='payment_records',
+    )
+    plan = models.ForeignKey(
+        SubscriptionPlan,
+        on_delete=models.PROTECT,
+        related_name='payment_records',
+    )
+    invoice_number = models.CharField(max_length=40, unique=True)
+    amount_php = models.DecimalField(
+        max_digits=10,
+        decimal_places=2,
+        validators=[MinValueValidator(Decimal('0.00'))],
+    )
+    currency = models.CharField(max_length=10, default='PHP')
+    method = models.CharField(
+        max_length=30,
+        choices=Method.choices,
+        default=Method.INSTITUTIONAL_INVOICE,
+    )
+    status = models.CharField(
+        max_length=20,
+        choices=Status.choices,
+        default=Status.PENDING,
+    )
+    provider_session_id = models.CharField(max_length=120, blank=True, db_index=True)
+    provider_payment_id = models.CharField(max_length=120, blank=True)
+    reference_number = models.CharField(max_length=100, blank=True)
+    checkout_url = models.URLField(max_length=500, blank=True)
+    period_start = models.DateTimeField(null=True, blank=True)
+    period_end = models.DateTimeField(null=True, blank=True)
+    paid_at = models.DateTimeField(null=True, blank=True)
+    created_by = models.ForeignKey(
+        User,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name='created_payment_records',
+    )
+    approved_by = models.ForeignKey(
+        User,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name='approved_payment_records',
+    )
+    notes = models.TextField(blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        db_table = 'payment_records'
+        ordering = ('-created_at', '-pk')
+        constraints = [
+            models.UniqueConstraint(
+                fields=('provider_session_id',),
+                condition=~Q(provider_session_id=''),
+                name='payment_provider_session_unique',
+            ),
+        ]
+        indexes = [
+            models.Index(fields=('organization', 'status', '-created_at'), name='payment_org_status_idx'),
+        ]
+
+    def __str__(self):
+        return f'{self.invoice_number} ({self.status})'

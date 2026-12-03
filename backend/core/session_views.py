@@ -1,6 +1,7 @@
 import mimetypes
 import socket
 from concurrent.futures import ThreadPoolExecutor
+from datetime import timedelta
 
 from django.db import IntegrityError, transaction
 from django.db.models import Case, IntegerField, Q, Value, When
@@ -14,7 +15,21 @@ from rest_framework import serializers, status
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
-from .models import Camera, ClassroomSession, LessonProgress, Presentation, SlideEvent
+from .billing import (
+    effective_subscription_status,
+    get_organization_subscription,
+    session_subscription_blocker,
+)
+from .edge_stations import station_is_online
+from .models import (
+    Camera,
+    CameraAvailability,
+    ClassroomSession,
+    LessonProgress,
+    Presentation,
+    ScheduleStation,
+    SlideEvent,
+)
 from .lifecycle import archive_record, filter_lifecycle, restore_record
 from .pagination import paginated_response
 from .permissions import IsOrganizationUser
@@ -230,8 +245,20 @@ class SessionOptionsView(APIView):
     permission_classes = [IsOrganizationUser]
 
     def get(self, request):
+        subscription = get_organization_subscription(request.user.organization)
+        blocker = session_subscription_blocker(
+            request.user.organization,
+            actor_role=request.user.role,
+        )
+        effective = effective_subscription_status(subscription) if subscription else None
         return Response({
             'simulator_enabled': bool(settings.DEBUG and settings.ENABLE_PIPELINE_SIMULATOR),
+            'subscription_blocked': bool(blocker),
+            'subscription_message': blocker or '',
+            'subscription_past_due': bool(
+                request.user.role == request.user.Role.ORG_ADMIN
+                and effective == 'past_due'
+            ),
         })
 
 
@@ -260,6 +287,15 @@ def _camera_availability(camera):
     return {'camera_id': camera.pk, 'state': state}
 
 
+def _covering_keyed_stations(stations, classroom_id):
+    matched = []
+    for station in stations:
+        assigned_ids = {room.pk for room in station.classrooms.all()}
+        if not assigned_ids or classroom_id in assigned_ids:
+            matched.append(station)
+    return matched
+
+
 class CameraAvailabilityView(APIView):
     permission_classes = [IsOrganizationUser]
 
@@ -278,9 +314,59 @@ class CameraAvailabilityView(APIView):
             raise Http404
         cameras_by_id = {camera.pk: camera for camera in cameras}
         ordered = [cameras_by_id[camera_id] for camera_id in camera_ids]
-        with ThreadPoolExecutor(max_workers=len(ordered)) as executor:
-            results = list(executor.map(_camera_availability, ordered))
-        return Response({'cameras': results})
+
+        now = timezone.now()
+        cutoff = now - timedelta(seconds=max(10, settings.EDGE_AVAILABILITY_TIMEOUT_SECONDS))
+        fresh_reports = {}
+        for report in (
+            CameraAvailability.objects.filter(
+                camera_id__in=camera_ids,
+                station__is_active=True,
+                station__organization_id=request.user.organization_id,
+                checked_at__gte=cutoff,
+            )
+            .order_by('-checked_at', '-pk')
+        ):
+            existing = fresh_reports.get(report.camera_id)
+            if existing is None or (existing != CameraAvailability.State.AVAILABLE and report.state == CameraAvailability.State.AVAILABLE):
+                fresh_reports[report.camera_id] = report.state
+
+        keyed_stations = list(
+            ScheduleStation.objects.filter(
+                organization_id=request.user.organization_id,
+                is_active=True,
+            )
+            .exclude(key_hash='')
+            .prefetch_related('classrooms'),
+        )
+
+        resolved = {}
+        direct_probe = []
+        for camera in ordered:
+            if not camera.ip_address:
+                resolved[camera.pk] = {'camera_id': camera.pk, 'state': 'uninitialized'}
+            elif camera.pk in fresh_reports:
+                resolved[camera.pk] = {'camera_id': camera.pk, 'state': fresh_reports[camera.pk]}
+            else:
+                covering = _covering_keyed_stations(keyed_stations, camera.classroom_id)
+                if covering:
+                    state = (
+                        'checking'
+                        if any(station_is_online(station, now) for station in covering)
+                        else 'station_offline'
+                    )
+                    resolved[camera.pk] = {'camera_id': camera.pk, 'state': state}
+                elif settings.ALLOW_DIRECT_CAMERA_PROBE:
+                    direct_probe.append(camera)
+                else:
+                    resolved[camera.pk] = {'camera_id': camera.pk, 'state': 'station_offline'}
+
+        if direct_probe:
+            with ThreadPoolExecutor(max_workers=len(direct_probe)) as executor:
+                for result in executor.map(_camera_availability, direct_probe):
+                    resolved[result['camera_id']] = result
+
+        return Response({'cameras': [resolved[camera.pk] for camera in ordered]})
 
 
 def _session_subject_data(subject):

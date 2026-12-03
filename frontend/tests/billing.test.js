@@ -1,0 +1,40 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import { readFile } from 'node:fs/promises'
+import {
+  formatPhp,
+  paymentStatusMeta,
+  subscriptionStatusMeta,
+} from '../src/billing.js'
+
+const routerSource = await readFile(new URL('../src/router/index.js', import.meta.url), 'utf8')
+const layoutSource = await readFile(new URL('../src/layouts/AppLayout.vue', import.meta.url), 'utf8')
+const orgBillingSource = await readFile(new URL('../src/views/OrgBillingView.vue', import.meta.url), 'utf8')
+const platformBillingSource = await readFile(new URL('../src/views/PlatformBillingView.vue', import.meta.url), 'utf8')
+
+test('billing formatting helpers render PHP currency and status metadata cleanly', () => {
+  assert.equal(formatPhp('2499.00'), '₱2,499.00')
+  assert.equal(formatPhp(0), '₱0.00')
+  assert.equal(subscriptionStatusMeta('active').label, 'Active')
+  assert.equal(subscriptionStatusMeta('past_due').label, 'Past Due')
+  assert.equal(subscriptionStatusMeta('suspended').label, 'Suspended')
+  assert.equal(paymentStatusMeta('paid').label, 'Paid')
+  assert.equal(paymentStatusMeta('pending').label, 'Pending')
+})
+
+test('billing routes and sidebar navigation enforce role separation', () => {
+  assert.match(routerSource, /path: '\/plans'[\s\S]*roles: \['system_admin'\]/)
+  assert.match(routerSource, /path: '\/billing'[\s\S]*roles: \['org_admin'\]/)
+  assert.match(layoutSource, /v-if="isSystemAdmin"[\s\S]*to="\/plans"/)
+  assert.match(layoutSource, /v-if="isOrgAdmin"[\s\S]*to="\/billing"/)
+})
+
+test('billing views follow the TAGAD UI style guide contract', () => {
+  for (const source of [orgBillingSource, platformBillingSource]) {
+    assert.match(source, /<h1/)
+    assert.match(source, /app-page-hero/)
+    assert.match(source, /app-data-table responsive-data-table/)
+    assert.match(source, /data-label=/)
+    assert.doesNotMatch(source, /linear-gradient|radial-gradient|bg-gradient-/)
+  }
+})

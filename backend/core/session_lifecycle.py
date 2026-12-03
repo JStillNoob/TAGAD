@@ -8,6 +8,7 @@ from django.utils import timezone
 from rest_framework import serializers
 from rest_framework.exceptions import APIException
 
+from .billing import session_subscription_blocker
 from .models import (
     Camera, CameraWorkerStatus, ClassroomSession, LessonProgress, Organization,
     Presentation, SessionCamera, SlideEvent, User,
@@ -137,12 +138,22 @@ def resolve_resources(user, subject_id, presentation_id, camera_ids):
         errors['detail'] = 'An active teaching account is required.'
     if subject and (blocked := term_boundary_issue(subject.academic_term, timezone.now())):
         errors['subject'] = blocked[1]
+    if subject and (sub_blocker := session_subscription_blocker(
+        subject.classroom.organization,
+        actor_role=user.role,
+    )):
+        errors['detail'] = sub_blocker
     if errors:
         raise serializers.ValidationError(errors)
     return subject, presentation, cameras
 
 
 def lesson_blocker(lesson):
+    if sub_blocker := session_subscription_blocker(
+        lesson.organization,
+        actor_role=lesson.owner.role,
+    ):
+        return sub_blocker
     if blocked := term_boundary_issue(lesson.subject.academic_term, timezone.now()):
         return f'{blocked[1]} You can finish the saved lesson from its card.'
     owner = lesson.owner

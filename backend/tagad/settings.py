@@ -122,6 +122,23 @@ ENGAGEMENT_ALERT_CONSECUTIVE_WINDOWS = config(
 PIPELINE_HEARTBEAT_TIMEOUT_SECONDS = config(
     'PIPELINE_HEARTBEAT_TIMEOUT_SECONDS', default=10, cast=int,
 )
+EDGE_AVAILABILITY_TIMEOUT_SECONDS = config(
+    'EDGE_AVAILABILITY_TIMEOUT_SECONDS', default=30, cast=int,
+)
+ALLOW_DIRECT_CAMERA_PROBE = config(
+    'ALLOW_DIRECT_CAMERA_PROBE', default=DEBUG, cast=bool,
+)
+PAYMONGO_SECRET_KEY = config('PAYMONGO_SECRET_KEY', default='')
+PAYMONGO_WEBHOOK_SECRET = config('PAYMONGO_WEBHOOK_SECRET', default='')
+PAYMONGO_API_BASE = config('PAYMONGO_API_BASE', default='https://api.paymongo.com/v1')
+PAYMONGO_PAYMENT_METHODS = config(
+    'PAYMONGO_PAYMENT_METHODS',
+    default='gcash,card,paymaya,qrph',
+    cast=Csv(),
+)
+SUBSCRIPTION_DEFAULT_GRACE_DAYS = config(
+    'SUBSCRIPTION_DEFAULT_GRACE_DAYS', default=5, cast=int,
+)
 TAGAD_YOLO_MODEL_PATH = config(
     'TAGAD_YOLO_MODEL_PATH', default='model_artifacts/tagad_yolo11_head_v2_best.pt',
 )

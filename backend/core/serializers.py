@@ -8,6 +8,7 @@ from django.db import IntegrityError, transaction
 from django.utils import timezone
 from rest_framework import serializers
 
+from .billing import check_organization_quota
 from .models import AcademicTerm, Camera, Classroom, Organization, Subject, SystemLog
 from .validation import normalize_business_code, normalize_contact_number
 
@@ -271,6 +272,7 @@ class RegistrationSerializer(serializers.ModelSerializer):
         except DjangoValidationError as error:
             raise serializers.ValidationError({'password': list(error.messages)})
 
+        check_organization_quota(attrs.get('organization_code'), 'teachers')
         return attrs
 
     def create(self, validated_data):
@@ -452,6 +454,17 @@ class ManagedUserWriteSerializer(serializers.ModelSerializer):
 
         if errors:
             raise serializers.ValidationError(errors)
+
+        if role == User.Role.TEACHER and status_value == User.Status.ACTIVE and organization is not None:
+            activating_teacher = (
+                self.instance is None
+                or current_status != User.Status.ACTIVE
+                or current_role != User.Role.TEACHER
+                or current_organization != organization
+            )
+            if activating_teacher:
+                check_organization_quota(organization, 'teachers')
+
         return attrs
 
     @staticmethod
@@ -538,13 +551,7 @@ class ClassroomSerializer(serializers.ModelSerializer):
         ]
 
     def validate_room_code(self, value):
-        value = normalize_business_code(value)
-        classrooms = Classroom.objects.filter(room_code__iexact=value)
-        if self.instance:
-            classrooms = classrooms.exclude(pk=self.instance.pk)
-        if classrooms.exists():
-            raise serializers.ValidationError('A classroom with this room code already exists.')
-        return value
+        return normalize_business_code(value)
 
     def validate(self, attrs):
         request_user = self.context['request'].user
@@ -573,7 +580,27 @@ class ClassroomSerializer(serializers.ModelSerializer):
             raise serializers.ValidationError({
                 'organization': 'A classroom with subjects or cameras cannot be moved to another organization.',
             })
+        room_code = attrs.get(
+            'room_code',
+            self.instance.room_code if self.instance else '',
+        )
+        classrooms = Classroom.objects.filter(
+            organization=organization,
+            room_code__iexact=room_code,
+        )
+        if self.instance:
+            classrooms = classrooms.exclude(pk=self.instance.pk)
+        if classrooms.exists():
+            raise serializers.ValidationError(self.duplicate_error)
+        if self.instance is None:
+            check_organization_quota(organization, 'classrooms')
         return attrs
+
+    duplicate_error = {'room_code': 'A classroom with this room code already exists in this organization.'}
+
+    def save(self, **kwargs):
+        with scheduling_write({'classrooms_org_room_code_ci_unique': self.duplicate_error}):
+            return super().save(**kwargs)
 
 
 @contextmanager
@@ -776,6 +803,8 @@ class SubjectSerializer(serializers.ModelSerializer):
             subjects = subjects.exclude(pk=current.pk)
         if term:
             subjects = subjects.filter(section__iexact=section)
+        else:
+            subjects = subjects.filter(classroom__organization_id=classroom.organization_id)
         if subjects.exists():
             raise serializers.ValidationError(self.duplicate_errors(term))
         return attrs
@@ -784,13 +813,36 @@ class SubjectSerializer(serializers.ModelSerializer):
     def duplicate_errors(term):
         if term:
             return {'section': 'This subject code and section already exist in the selected term.'}
-        return {'subject_code': 'A subject with this subject code already exists.'}
+        return {'subject_code': 'A subject with this subject code already exists in this organization.'}
 
     def save(self, **kwargs):
         with scheduling_write({
-            'subjects_legacy_code_unique': self.duplicate_errors(False),
+            'subjects_classroom_legacy_code_unique': self.duplicate_errors(False),
             'subjects_term_code_section_unique': self.duplicate_errors(True),
         }):
+            classroom = self.validated_data.get(
+                'classroom',
+                self.instance.classroom if self.instance else None,
+            )
+            term = self.validated_data.get(
+                'academic_term',
+                self.instance.academic_term if self.instance else None,
+            )
+            if term is None and classroom is not None:
+                Organization.objects.select_for_update().get(pk=classroom.organization_id)
+                code = self.validated_data.get(
+                    'subject_code',
+                    self.instance.subject_code if self.instance else '',
+                )
+                duplicates = Subject.objects.filter(
+                    academic_term__isnull=True,
+                    classroom__organization_id=classroom.organization_id,
+                    subject_code__iexact=code,
+                )
+                if self.instance:
+                    duplicates = duplicates.exclude(pk=self.instance.pk)
+                if duplicates.exists():
+                    raise serializers.ValidationError(self.duplicate_errors(False))
             return super().save(**kwargs)
 
 
@@ -907,6 +959,8 @@ class CameraSerializer(serializers.ModelSerializer):
 
         if errors:
             raise serializers.ValidationError(errors)
+        if self.instance is None and classroom is not None:
+            check_organization_quota(classroom.organization, 'cameras')
         return attrs
 
 

@@ -1,0 +1,307 @@
+<script setup>
+import { onMounted, reactive, ref } from 'vue'
+import AppConfirmDialog from './AppConfirmDialog.vue'
+import AppDialog from './AppDialog.vue'
+import {
+  createEdgeStation,
+  fetchEdgeStations,
+  revokeEdgeStation,
+  rotateEdgeStationKey,
+  updateEdgeStation,
+} from '../edgeStations'
+import { useConfirmation } from '../useConfirmation'
+
+const props = defineProps({
+  classrooms: { type: Array, default: () => [] },
+})
+
+const stations = ref([])
+const loading = ref(true)
+const saving = ref(false)
+const pageError = ref('')
+const formError = ref('')
+const fieldErrors = ref({})
+const revealedKey = ref(null)
+const copied = ref(false)
+const modalOpen = ref(false)
+const editingStation = ref(null)
+const { confirmation, requestConfirmation, acceptConfirmation, cancelConfirmation } = useConfirmation()
+
+const form = reactive({
+  name: '',
+  classrooms: [],
+  scheduled_enabled: false,
+})
+
+function statusLabel(status) {
+  return { online: 'Online', offline: 'Offline', inactive: 'Disabled' }[status] || 'Offline'
+}
+
+function statusBadgeClass(status) {
+  if (status === 'online') return 'bg-emerald-50 text-emerald-700'
+  if (status === 'inactive') return 'bg-gray-100 text-gray-600'
+  return 'bg-amber-50 text-amber-700'
+}
+
+function formatSeen(value) {
+  if (!value) return 'Never'
+  const date = new Date(value)
+  return Number.isNaN(date.getTime()) ? '—' : date.toLocaleString()
+}
+
+function firstError(field) {
+  const value = fieldErrors.value[field]
+  return Array.isArray(value) ? value[0] : value
+}
+
+async function loadStations() {
+  loading.value = true
+  pageError.value = ''
+  try {
+    const data = await fetchEdgeStations()
+    stations.value = data.results || []
+  } catch (error) {
+    pageError.value = error.message
+  } finally {
+    loading.value = false
+  }
+}
+
+function openCreate() {
+  editingStation.value = null
+  form.name = ''
+  form.classrooms = []
+  form.scheduled_enabled = false
+  formError.value = ''
+  fieldErrors.value = {}
+  modalOpen.value = true
+}
+
+function openEdit(station) {
+  editingStation.value = station
+  form.name = station.name
+  form.classrooms = (station.classrooms || []).map((room) => room.id)
+  form.scheduled_enabled = Boolean(station.scheduled_enabled)
+  formError.value = ''
+  fieldErrors.value = {}
+  modalOpen.value = true
+}
+
+function closeModal() {
+  if (saving.value) return
+  modalOpen.value = false
+  editingStation.value = null
+}
+
+function toggleClassroom(id) {
+  const next = new Set(form.classrooms)
+  if (next.has(id)) next.delete(id)
+  else next.add(id)
+  form.classrooms = [...next]
+}
+
+async function submitForm() {
+  if (saving.value) return
+  saving.value = true
+  formError.value = ''
+  fieldErrors.value = {}
+  try {
+    const payload = {
+      name: form.name.trim(),
+      classrooms: form.classrooms,
+      scheduled_enabled: form.scheduled_enabled,
+    }
+    if (editingStation.value) {
+      await updateEdgeStation(editingStation.value.id, payload)
+    } else {
+      const created = await createEdgeStation(payload)
+      revealedKey.value = { name: created.name, key: created.station_key }
+      copied.value = false
+    }
+    modalOpen.value = false
+    editingStation.value = null
+    await loadStations()
+  } catch (error) {
+    formError.value = error.message
+    fieldErrors.value = error.fields || {}
+  } finally {
+    saving.value = false
+  }
+}
+
+async function handleRotateKey(station) {
+  const confirmed = await requestConfirmation({
+    title: 'Rotate station key?',
+    description: `Generating a new key for ${station.name} will immediately disconnect any camera controller using the previous key.`,
+    confirmLabel: 'Rotate key',
+  })
+  if (!confirmed) return
+  pageError.value = ''
+  try {
+    const updated = await rotateEdgeStationKey(station.id)
+    revealedKey.value = { name: updated.name, key: updated.station_key }
+    copied.value = false
+    await loadStations()
+  } catch (error) {
+    pageError.value = error.message
+  }
+}
+
+async function handleRevoke(station) {
+  const confirmed = await requestConfirmation({
+    title: 'Disable station and revoke key?',
+    description: `${station.name} will immediately lose access to TAGAD until you rotate its key again.`,
+    confirmLabel: 'Disable station',
+    destructive: true,
+  })
+  if (!confirmed) return
+  pageError.value = ''
+  try {
+    await revokeEdgeStation(station.id)
+    if (revealedKey.value?.name === station.name) revealedKey.value = null
+    await loadStations()
+  } catch (error) {
+    pageError.value = error.message
+  }
+}
+
+async function copyKey() {
+  if (!revealedKey.value?.key || !navigator?.clipboard) return
+  try {
+    await navigator.clipboard.writeText(revealedKey.value.key)
+    copied.value = true
+  } catch {
+    copied.value = false
+  }
+}
+
+onMounted(loadStations)
+</script>
+
+<template>
+  <section id="stations-panel" class="page-card classes-panel overflow-hidden" role="tabpanel" aria-labelledby="stations-tab stations-title">
+    <div class="classes-panel-heading flex flex-col gap-3 border-b border-gray-200 p-5 sm:flex-row sm:items-center sm:justify-between">
+      <div>
+        <h2 id="stations-title" class="font-bold text-gray-900">Processing Stations</h2>
+        <p class="mt-1 text-xs text-gray-500">Register classroom edge laptops so each station authenticates only for your organization and reports local camera availability.</p>
+      </div>
+      <button type="button" class="btn-primary justify-center" @click="openCreate">Register Station</button>
+    </div>
+
+    <div v-if="pageError" class="mx-5 mt-4 rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700" role="alert">{{ pageError }}</div>
+
+    <div v-if="revealedKey" class="mx-5 mt-4 rounded-xl border border-indigo-200 bg-indigo-50/70 p-4 space-y-2" role="status">
+      <div class="flex flex-wrap items-center justify-between gap-2">
+        <p class="text-sm font-semibold text-gray-900">One-time station key for {{ revealedKey.name }}</p>
+        <div class="flex gap-2">
+          <button type="button" class="btn-secondary min-h-11 px-3 py-1.5 text-xs" @click="copyKey">{{ copied ? 'Copied' : 'Copy key' }}</button>
+          <button type="button" class="btn-secondary min-h-11 px-3 py-1.5 text-xs" @click="revealedKey = null">Dismiss</button>
+        </div>
+      </div>
+      <code class="block overflow-x-auto rounded-lg border border-indigo-200 bg-white px-3 py-2 text-xs font-mono text-gray-900">{{ revealedKey.key }}</code>
+      <p class="text-xs text-gray-600">Save this key on the classroom laptop as <code>TAGAD_STATION_KEY</code>. For security, it will not be shown again.</p>
+    </div>
+
+    <div v-if="loading" class="p-10 text-center text-sm text-gray-500">Loading processing stations…</div>
+    <div v-else-if="!stations.length" class="p-10 text-center text-sm text-gray-500">No processing stations registered yet. Register a station to connect a classroom edge laptop.</div>
+    <div v-else class="responsive-data-scroll overflow-x-auto">
+      <table class="app-data-table responsive-data-table classes-data-table w-full text-left text-sm">
+        <thead class="bg-gray-50 text-xs uppercase text-gray-500">
+          <tr>
+            <th class="px-5 py-3">Station</th>
+            <th class="px-5 py-3">Assigned classrooms</th>
+            <th class="px-5 py-3">Key</th>
+            <th class="px-5 py-3">Status</th>
+            <th class="px-5 py-3">Last check-in</th>
+            <th class="px-5 py-3 text-right">Actions</th>
+          </tr>
+        </thead>
+        <tbody class="divide-y divide-gray-100">
+          <tr v-for="station in stations" :key="station.id">
+            <td data-label="Station" data-primary class="px-5 py-4 font-semibold text-gray-900">
+              {{ station.name }}
+              <span v-if="station.scheduled_enabled" class="ml-2 rounded-full bg-indigo-50 px-2 py-0.5 text-[11px] font-semibold text-indigo-700">Scheduled</span>
+            </td>
+            <td data-label="Assigned classrooms" class="px-5 py-4 text-gray-600">
+              <span v-if="station.classrooms && station.classrooms.length">{{ station.classrooms.map((r) => r.room_code).join(', ') }}</span>
+              <span v-else>All organization classrooms</span>
+            </td>
+            <td data-label="Key" class="px-5 py-4 font-mono text-xs text-gray-600">{{ station.key_prefix ? `${station.key_prefix}…` : 'Revoked' }}</td>
+            <td data-label="Status" class="px-5 py-4">
+              <span :class="statusBadgeClass(station.status)" class="inline-flex rounded-full px-2.5 py-1 text-xs font-semibold">{{ statusLabel(station.status) }}</span>
+            </td>
+            <td data-label="Last check-in" class="px-5 py-4 text-gray-600">{{ formatSeen(station.last_seen_at) }}</td>
+            <td data-label="Actions" data-actions class="px-5 py-4">
+              <div class="flex flex-wrap justify-end gap-2">
+                <button type="button" class="rounded-lg border border-gray-300 px-3 py-1.5 text-xs font-semibold hover:bg-gray-50" @click="openEdit(station)">Edit</button>
+                <button type="button" class="rounded-lg border border-gray-300 px-3 py-1.5 text-xs font-semibold hover:bg-gray-50" @click="handleRotateKey(station)">Rotate Key</button>
+                <button v-if="station.is_active" type="button" class="rounded-lg border border-red-200 px-3 py-1.5 text-xs font-semibold text-red-700 hover:bg-red-50" @click="handleRevoke(station)">Disable</button>
+              </div>
+            </td>
+          </tr>
+        </tbody>
+      </table>
+    </div>
+  </section>
+
+  <AppDialog
+    :open="modalOpen"
+    labelledby="station-form-title"
+    panel-class="classes-dialog-panel"
+    :busy="saving"
+    @close="closeModal"
+  >
+    <form @submit.prevent="submitForm">
+      <div class="sticky top-0 z-10 flex items-center justify-between border-b bg-white px-6 py-4">
+        <h2 id="station-form-title" class="text-lg font-bold text-gray-900">{{ editingStation ? 'Edit Processing Station' : 'Register Processing Station' }}</h2>
+        <button type="button" class="text-gray-400" aria-label="Close station dialog" @click="closeModal">✕</button>
+      </div>
+      <div class="space-y-4 p-6">
+        <div v-if="formError" class="rounded-lg bg-red-50 p-3 text-sm text-red-700" role="alert">{{ formError }}</div>
+        <label class="block text-sm font-medium text-gray-700">Station name *
+          <input
+            v-model.trim="form.name"
+            type="text"
+            required
+            maxlength="100"
+            placeholder="e.g. Room 201 Laptop"
+            :aria-invalid="Boolean(firstError('name'))"
+            class="mt-1.5 w-full rounded-lg border border-gray-300 px-3 py-2.5"
+          >
+          <span v-if="firstError('name')" class="mt-1 block text-xs text-red-600">{{ firstError('name') }}</span>
+        </label>
+
+        <fieldset class="space-y-2">
+          <legend class="text-sm font-medium text-gray-700">Assigned classrooms (optional)</legend>
+          <p class="text-xs text-gray-500">Leave unchecked to let this station serve all classrooms in your organization.</p>
+          <div v-if="props.classrooms.length" class="grid grid-cols-2 gap-2 pt-1">
+            <label v-for="room in props.classrooms.filter((r) => !r.is_archived)" :key="room.id" class="flex min-h-11 items-center gap-2 rounded-lg border border-gray-200 px-3 py-2 text-sm">
+              <input type="checkbox" :checked="form.classrooms.includes(room.id)" @change="toggleClassroom(room.id)">
+              <span>{{ room.room_code }}</span>
+            </label>
+          </div>
+          <p v-else class="text-xs text-gray-500">No active classrooms loaded yet.</p>
+        </fieldset>
+
+        <label class="flex min-h-11 items-center gap-2 text-sm font-medium text-gray-700">
+          <input v-model="form.scheduled_enabled" type="checkbox">
+          Enable scheduled class starts on this station
+        </label>
+      </div>
+      <div class="flex justify-end gap-3 border-t px-6 py-4">
+        <button type="button" class="btn-secondary" :disabled="saving" @click="closeModal">Cancel</button>
+        <button type="submit" class="btn-primary" :disabled="saving">{{ saving ? 'Saving…' : (editingStation ? 'Save Changes' : 'Register Station') }}</button>
+      </div>
+    </form>
+  </AppDialog>
+
+  <AppConfirmDialog
+    :open="confirmation.open"
+    :title="confirmation.title"
+    :description="confirmation.description"
+    :confirm-label="confirmation.confirmLabel"
+    :destructive="confirmation.destructive"
+    @confirm="acceptConfirmation"
+    @cancel="cancelConfirmation"
+  />
+</template>

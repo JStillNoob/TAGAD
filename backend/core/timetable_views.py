@@ -266,7 +266,12 @@ class MyScheduleView(APIView):
             if row.local_date != now.astimezone(ZoneInfo(row.subject.academic_term.timezone)).date():
                 continue
             meeting = meetings.get(row.pk)
-            blocker = preparation_blocker(station, row, now) if station and not row.cancelled else None
+            row_station = station_for(request.user, classroom_id=row.subject.classroom_id) if station else None
+            blocker = (
+                preparation_blocker(row_station, row, now)
+                if row_station and not row.cancelled
+                else (('station_unavailable', 'No active processing station is assigned to this classroom.') if station and not row.cancelled else None)
+            )
             payload.append({
                 **date_data(row, can_manage=False),
                 'blocker': {'code': blocker[0], 'detail': blocker[1]} if blocker else None,
@@ -279,28 +284,46 @@ class MyScheduleView(APIView):
 class SchedulePilotView(APIView):
     permission_classes = [IsOrganizationUser]
 
+    def _has_configured_station(self, organization_id):
+        has_org_station = ScheduleStation.objects.filter(
+            organization_id=organization_id, is_active=True,
+        ).exclude(key_hash='').exists()
+        return bool(has_org_station or (settings.SCHEDULED_STATION_ENABLED and settings.PIPELINE_API_KEY))
+
     def get(self, request):
-        return Response({'enabled': station_for(request.user) is not None, 'configured': settings.SCHEDULED_STATION_ENABLED, 'server_now': timezone.now()})
+        return Response({
+            'enabled': station_for(request.user) is not None,
+            'configured': self._has_configured_station(request.user.organization_id),
+            'server_now': timezone.now(),
+        })
 
     def post(self, request):
         if request.user.role != User.Role.ORG_ADMIN:
             self.permission_denied(request, message='Only the organization admin can enable scheduled starts.')
-        if not settings.SCHEDULED_STATION_ENABLED or not settings.PIPELINE_API_KEY:
-            raise serializers.ValidationError({'detail': 'Ask IT to configure the pilot processing station first.'})
+        if not self._has_configured_station(request.user.organization_id):
+            raise serializers.ValidationError({'detail': 'Register an active edge station or ask IT to configure the pilot processing station first.'})
         expire_prepared_sessions(organization_id=request.user.organization_id)
-        try:
-            with transaction.atomic():
-                lock_organization(request.user.organization_id)
-                if not station_for(request.user):
-                    if ClassroomSession.objects.filter(
-                        subject__classroom__organization_id=request.user.organization_id, ended_at__isnull=True,
-                    ).exists():
-                        raise serializers.ValidationError({'detail': 'End or cancel the organization’s open sessions before enabling scheduled starts.'})
-                    if not reserved_dates(request.user.organization_id).filter(ends_at__gt=timezone.now()).exists():
-                        raise serializers.ValidationError({'detail': 'Publish a schedule with upcoming classes first.'})
-                    ScheduleStation.objects.create(organization_id=request.user.organization_id)
-        except IntegrityError as error:
-            raise serializers.ValidationError({'detail': 'This deployment already has a scheduled processing station.'}) from error
+        with transaction.atomic():
+            lock_organization(request.user.organization_id)
+            if not station_for(request.user):
+                if ClassroomSession.objects.filter(
+                    subject__classroom__organization_id=request.user.organization_id, ended_at__isnull=True,
+                ).exists():
+                    raise serializers.ValidationError({'detail': 'End or cancel the organization’s open sessions before enabling scheduled starts.'})
+                if not reserved_dates(request.user.organization_id).filter(ends_at__gt=timezone.now()).exists():
+                    raise serializers.ValidationError({'detail': 'Publish a schedule with upcoming classes first.'})
+                existing_station = ScheduleStation.objects.filter(
+                    organization_id=request.user.organization_id, is_active=True,
+                ).order_by('pk').first()
+                if existing_station is not None:
+                    existing_station.scheduled_enabled = True
+                    existing_station.save(update_fields=['scheduled_enabled'])
+                else:
+                    ScheduleStation.objects.create(
+                        organization_id=request.user.organization_id,
+                        name='Primary Station',
+                        scheduled_enabled=True,
+                    )
         return Response({'enabled': True, 'configured': True})
 
 

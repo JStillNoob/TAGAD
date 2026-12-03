@@ -48,6 +48,7 @@ const canManageUsers = computed(() =>
   ["system_admin", "org_admin"].includes(currentUser.value?.role),
 );
 const isSystemAdmin = computed(() => currentUser.value?.role === "system_admin");
+const isOrgAdmin = computed(() => currentUser.value?.role === "org_admin");
 const usePastelShell = computed(() => ["system_admin", "org_admin", "teacher"].includes(currentUser.value?.role));
 
 watch(
@@ -248,6 +249,18 @@ async function handleLogout() {
         </RouterLink>
 
         <RouterLink
+          v-if="isSystemAdmin"
+          to="/plans"
+          title="Plans & Billing"
+          :class="['nav-link', isActive('/plans') ? 'active' : '']"
+        >
+          <svg xmlns="http://www.w3.org/2000/svg" class="w-5 h-5 flex-shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.8">
+            <path stroke-linecap="round" stroke-linejoin="round" d="M2.25 8.25h19.5M2.25 9h19.5m-16.5 5.25h6m-6 2.25h3m-3.75 3h15a2.25 2.25 0 0 0 2.25-2.25V6.75A2.25 2.25 0 0 0 19.5 4.5h-15a2.25 2.25 0 0 0-2.25 2.25v10.5A2.25 2.25 0 0 0 4.5 19.5Z" />
+          </svg>
+          Plans &amp; Billing
+        </RouterLink>
+
+        <RouterLink
           v-if="!isSystemAdmin"
           to="/analytics"
           title="Analytics"
@@ -314,6 +327,18 @@ async function handleLogout() {
             />
           </svg>
           {{ isSystemAdmin ? "Organization Admins" : "User Management" }}
+        </RouterLink>
+
+        <RouterLink
+          v-if="isOrgAdmin"
+          to="/billing"
+          title="Billing & Plan"
+          :class="['nav-link', isActive('/billing') ? 'active' : '']"
+        >
+          <svg xmlns="http://www.w3.org/2000/svg" class="w-5 h-5 flex-shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.8">
+            <path stroke-linecap="round" stroke-linejoin="round" d="M2.25 8.25h19.5M2.25 9h19.5m-16.5 5.25h6m-6 2.25h3m-3.75 3h15a2.25 2.25 0 0 0 2.25-2.25V6.75A2.25 2.25 0 0 0 19.5 4.5h-15a2.25 2.25 0 0 0-2.25 2.25v10.5A2.25 2.25 0 0 0 4.5 19.5Z" />
+          </svg>
+          Billing &amp; Plan
         </RouterLink>
 
         <div class="pt-4 mt-3 border-t border-gray-100 space-y-0.5">

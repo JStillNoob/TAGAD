@@ -7,6 +7,7 @@ from django.utils import timezone
 from rest_framework import serializers
 from rest_framework.exceptions import APIException
 
+from .edge_stations import station_covers_classroom
 from .models import AcademicTerm, ClassroomSession, Organization, ScheduledOccurrence, ScheduleStation, ScheduleStationSignal, User
 
 
@@ -26,8 +27,18 @@ def lock_organization(organization_id):
         Organization.objects.select_for_update().get(pk=organization_id)
 
 
-def station_for(user):
-    return ScheduleStation.objects.filter(organization_id=user.organization_id).first()
+def station_for(user, classroom_id=None):
+    stations = ScheduleStation.objects.filter(
+        organization_id=user.organization_id,
+        is_active=True,
+        scheduled_enabled=True,
+    )
+    if classroom_id is not None:
+        assigned = stations.filter(classrooms__pk=classroom_id).order_by('pk').first()
+        if assigned is not None:
+            return assigned
+        return stations.filter(classrooms__isnull=True).order_by('pk').first()
+    return stations.order_by('pk').first()
 
 
 def term_boundary_issue(term, now, *, starting=False):
@@ -74,13 +85,16 @@ def preparation_blocker(station, occurrence, now):
 
 
 def reservation_fields(user, subject, cameras, occurrence_id, *, prepared):
-    station = station_for(user)
-    if not station and occurrence_id is None:
+    org_station = station_for(user)
+    if not org_station and occurrence_id is None:
         return {}
-    if not station:
+    if not org_station:
         raise ScheduleBlocked('pilot_inactive', 'Scheduled starts are not enabled for this organization yet.')
     if occurrence_id is None or not prepared:
         raise ScheduleBlocked('schedule_required', 'Choose a class in Today’s Classes and use Prepare Session.')
+    station = station_for(user, classroom_id=subject.classroom_id)
+    if not station:
+        raise ScheduleBlocked('station_unavailable', 'No active processing station is assigned to this classroom.')
     occurrence = ScheduledOccurrence.objects.filter(
         pk=occurrence_id, subject_id=subject.pk, subject__teacher=user,
         subject__academic_term__organization_id=user.organization_id,
@@ -106,14 +120,20 @@ def validate_scheduled_start(session):
     now = timezone.now()
     if blocker := term_boundary_issue(session.subject.academic_term, now, starting=True):
         raise ScheduleBlocked(*blocker)
-    station = station_for(session.user)
+    org_station = station_for(session.user)
     if not session.occurrence_id:
-        if station:
+        if org_station:
             raise ScheduleBlocked('schedule_required', 'Cancel this preparation, then choose a class in Today’s Classes.')
         return
+    station = ScheduleStation.objects.filter(
+        pk=session.scheduled_station_id,
+        organization_id=session.user.organization_id,
+        is_active=True,
+        scheduled_enabled=True,
+    ).first()
     slot = session.occurrence
     if (
-        not station or station.pk != session.scheduled_station_id
+        not station or not station_covers_classroom(station, session.reserved_room_id)
         or slot.subject_id != session.subject_id or slot.cancelled
         or session.subject.teacher_id != session.user_id or session.user.role != User.Role.TEACHER
         or session.subject.classroom_id != session.reserved_room_id

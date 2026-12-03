@@ -1,7 +1,9 @@
 param(
     [Parameter(Position = 0)]
     [ValidateSet('check', 'start', 'stop', 'status')]
-    [string]$Action = 'start'
+    [string]$Action = 'start',
+    [switch]$EdgeOnly,
+    [string]$BackendUrl = ''
 )
 
 $ErrorActionPreference = 'Stop'
@@ -97,15 +99,33 @@ function Wait-HttpEndpoint {
     return $false
 }
 
+function Resolve-BackendUrl {
+    if ($BackendUrl) {
+        return $BackendUrl.Trim().TrimEnd('/')
+    }
+    if ($env:TAGAD_BACKEND_URL) {
+        return $env:TAGAD_BACKEND_URL.Trim().TrimEnd('/')
+    }
+    return 'http://127.0.0.1:8000'
+}
+
 function Assert-Preflight {
-    $requiredFiles = @(
-        $BackendPython,
-        $PipelinePython,
-        $ViteScript,
-        $BackendEnvFile,
-        $CameraConfig,
-        $ArtifactManifest
-    )
+    $requiredFiles = if ($EdgeOnly) {
+        @(
+            $PipelinePython,
+            $CameraConfig,
+            $ArtifactManifest
+        )
+    } else {
+        @(
+            $BackendPython,
+            $PipelinePython,
+            $ViteScript,
+            $BackendEnvFile,
+            $CameraConfig,
+            $ArtifactManifest
+        )
+    }
     foreach ($path in $requiredFiles) {
         if (-not (Test-Path -LiteralPath $path -PathType Leaf)) {
             throw "Required local file is missing: $path"
@@ -115,16 +135,32 @@ function Assert-Preflight {
         throw "Model directory is missing: $ModelDirectory"
     }
 
-    $nodeCommand = Get-Command node.exe -ErrorAction SilentlyContinue
-    if (-not $nodeCommand) {
-        throw 'Node.js is not available on PATH.'
+    if (-not $EdgeOnly) {
+        $nodeCommand = Get-Command node.exe -ErrorAction SilentlyContinue
+        if (-not $nodeCommand) {
+            throw 'Node.js is not available on PATH.'
+        }
     }
 
-    $script:PipelineApiKey = Get-DotEnvValue -Path $BackendEnvFile -Name 'PIPELINE_API_KEY'
-    if (-not $script:PipelineApiKey -or $script:PipelineApiKey -match '^replace-') {
-        throw 'Set a private PIPELINE_API_KEY in backend\.env before starting the controller.'
+    $script:PipelineApiKey = if ($env:TAGAD_STATION_KEY) {
+        $env:TAGAD_STATION_KEY
+    } elseif ($env:TAGAD_PIPELINE_API_KEY) {
+        $env:TAGAD_PIPELINE_API_KEY
+    } elseif (Test-Path -LiteralPath $BackendEnvFile -PathType Leaf) {
+        Get-DotEnvValue -Path $BackendEnvFile -Name 'PIPELINE_API_KEY'
+    } else {
+        $null
     }
-    $script:RecordSessionsEnabled = (Get-DotEnvValue -Path $BackendEnvFile -Name 'TAGAD_RECORD_SESSIONS') -eq '1'
+    if (-not $script:PipelineApiKey -or $script:PipelineApiKey -match '^replace-') {
+        throw 'Set TAGAD_STATION_KEY (or PIPELINE_API_KEY in backend\.env) before starting the camera controller.'
+    }
+    $script:RecordSessionsEnabled = if ($env:TAGAD_RECORD_SESSIONS) {
+        $env:TAGAD_RECORD_SESSIONS -eq '1'
+    } elseif (Test-Path -LiteralPath $BackendEnvFile -PathType Leaf) {
+        (Get-DotEnvValue -Path $BackendEnvFile -Name 'TAGAD_RECORD_SESSIONS') -eq '1'
+    } else {
+        $false
+    }
 
     try {
         $cameraSettings = Get-Content -LiteralPath $CameraConfig -Raw | ConvertFrom-Json
@@ -154,18 +190,20 @@ function Assert-Preflight {
                 -WorkingDirectory $RepoRoot `
                 -Description 'Session recorder readiness check'
         }
-        Invoke-ExternalCheck -Executable $BackendPython `
-            -CommandArguments @('manage.py', 'check') `
-            -WorkingDirectory $BackendDirectory `
-            -Description 'Django system check'
-        Invoke-ExternalCheck -Executable $BackendPython `
-            -CommandArguments @('manage.py', 'migrate', '--check') `
-            -WorkingDirectory $BackendDirectory `
-            -Description 'Django migration check'
-        Invoke-ExternalCheck -Executable $BackendPython `
-            -CommandArguments @('manage.py', 'check_model_setup') `
-            -WorkingDirectory $BackendDirectory `
-            -Description 'Model setup check'
+        if (-not $EdgeOnly) {
+            Invoke-ExternalCheck -Executable $BackendPython `
+                -CommandArguments @('manage.py', 'check') `
+                -WorkingDirectory $BackendDirectory `
+                -Description 'Django system check'
+            Invoke-ExternalCheck -Executable $BackendPython `
+                -CommandArguments @('manage.py', 'migrate', '--check') `
+                -WorkingDirectory $BackendDirectory `
+                -Description 'Django migration check'
+            Invoke-ExternalCheck -Executable $BackendPython `
+                -CommandArguments @('manage.py', 'check_model_setup') `
+                -WorkingDirectory $BackendDirectory `
+                -Description 'Model setup check'
+        }
         $artifactCode = 'import sys; from pathlib import Path; from tagad_pipeline.artifacts import verify_artifacts; verify_artifacts(Path(sys.argv[1]), Path(sys.argv[2]))'
         Invoke-ExternalCheck -Executable $PipelinePython `
             -CommandArguments @('-c', $artifactCode, $ModelDirectory, $ArtifactManifest) `
@@ -180,7 +218,11 @@ function Assert-Preflight {
         $env:PYTHONPATH = $previousPythonPath
     }
 
-    Write-Host 'TAGAD preflight passed: Django, database, models, camera configuration, frontend, and CUDA are ready.' -ForegroundColor Green
+    if ($EdgeOnly) {
+        Write-Host ("TAGAD edge preflight passed: models, camera configuration, station key, and CUDA are ready for {0}." -f (Resolve-BackendUrl)) -ForegroundColor Green
+    } else {
+        Write-Host 'TAGAD preflight passed: Django, database, models, camera configuration, frontend, and CUDA are ready.' -ForegroundColor Green
+    }
 }
 
 function Get-TrackedProcesses {
@@ -285,45 +327,56 @@ function Start-Tagad {
     if (@(Get-TrackedProcesses | Where-Object { Get-MatchingProcess $_ }).Count) {
         throw 'TAGAD already has tracked running processes. Run scripts\tagad.ps1 status or stop first.'
     }
-    if (Test-TcpPort -HostName '127.0.0.1' -Port 8000) {
-        throw 'Port 8000 is already in use.'
-    }
-    if (Test-TcpPort -HostName '127.0.0.1' -Port 5173) {
-        throw 'Port 5173 is already in use.'
+    if (-not $EdgeOnly) {
+        if (Test-TcpPort -HostName '127.0.0.1' -Port 8000) {
+            throw 'Port 8000 is already in use.'
+        }
+        if (Test-TcpPort -HostName '127.0.0.1' -Port 5173) {
+            throw 'Port 5173 is already in use.'
+        }
     }
 
     New-Item -ItemType Directory -Path $RuntimeDirectory -Force | Out-Null
     Remove-Item -LiteralPath $ControllerStopFile -Force -ErrorAction SilentlyContinue
     Remove-Item -LiteralPath $RecorderStopFile -Force -ErrorAction SilentlyContinue
     $stamp = Get-Date -Format 'yyyyMMdd-HHmmss'
-    $nodePath = (Get-Command node.exe).Source
+    $targetBackendUrl = Resolve-BackendUrl
     $previousPythonPath = $env:PYTHONPATH
     $previousPipelineKey = $env:TAGAD_PIPELINE_API_KEY
+    $previousStationKey = $env:TAGAD_STATION_KEY
+    $previousBackendUrl = $env:TAGAD_BACKEND_URL
     $previousScheduledStation = $env:TAGAD_SCHEDULED_STATION
     $previousPythonUnbuffered = $env:PYTHONUNBUFFERED
     $env:PYTHONPATH = $PipelineDirectory
     $env:TAGAD_PIPELINE_API_KEY = $script:PipelineApiKey
-    $env:TAGAD_SCHEDULED_STATION = Get-DotEnvValue -Path $BackendEnvFile -Name 'TAGAD_SCHEDULED_STATION'
+    $env:TAGAD_STATION_KEY = $script:PipelineApiKey
+    $env:TAGAD_BACKEND_URL = $targetBackendUrl
+    if (-not $env:TAGAD_SCHEDULED_STATION -and (Test-Path -LiteralPath $BackendEnvFile -PathType Leaf)) {
+        $env:TAGAD_SCHEDULED_STATION = Get-DotEnvValue -Path $BackendEnvFile -Name 'TAGAD_SCHEDULED_STATION'
+    }
     $env:PYTHONUNBUFFERED = '1'
     $started = @()
 
     try {
-        $backend = Start-Process -FilePath $BackendPython `
-            -ArgumentList @('manage.py', 'runserver', '127.0.0.1:8000', '--noreload') `
-            -WorkingDirectory $BackendDirectory -WindowStyle Hidden -PassThru `
-            -RedirectStandardOutput (Join-Path $RuntimeDirectory "backend-$stamp.out.log") `
-            -RedirectStandardError (Join-Path $RuntimeDirectory "backend-$stamp.err.log")
-        $started += [PSCustomObject]@{ name = 'backend'; process = $backend }
+        if (-not $EdgeOnly) {
+            $nodePath = (Get-Command node.exe).Source
+            $backend = Start-Process -FilePath $BackendPython `
+                -ArgumentList @('manage.py', 'runserver', '127.0.0.1:8000', '--noreload') `
+                -WorkingDirectory $BackendDirectory -WindowStyle Hidden -PassThru `
+                -RedirectStandardOutput (Join-Path $RuntimeDirectory "backend-$stamp.out.log") `
+                -RedirectStandardError (Join-Path $RuntimeDirectory "backend-$stamp.err.log")
+            $started += [PSCustomObject]@{ name = 'backend'; process = $backend }
 
-        $frontend = Start-Process -FilePath $nodePath `
-            -ArgumentList @($ViteScript, '--host', 'localhost', '--port', '5173', '--strictPort') `
-            -WorkingDirectory $FrontendDirectory -WindowStyle Hidden -PassThru `
-            -RedirectStandardOutput (Join-Path $RuntimeDirectory "frontend-$stamp.out.log") `
-            -RedirectStandardError (Join-Path $RuntimeDirectory "frontend-$stamp.err.log")
-        $started += [PSCustomObject]@{ name = 'frontend'; process = $frontend }
+            $frontend = Start-Process -FilePath $nodePath `
+                -ArgumentList @($ViteScript, '--host', 'localhost', '--port', '5173', '--strictPort') `
+                -WorkingDirectory $FrontendDirectory -WindowStyle Hidden -PassThru `
+                -RedirectStandardOutput (Join-Path $RuntimeDirectory "frontend-$stamp.out.log") `
+                -RedirectStandardError (Join-Path $RuntimeDirectory "frontend-$stamp.err.log")
+            $started += [PSCustomObject]@{ name = 'frontend'; process = $frontend }
+        }
 
         $controller = Start-Process -FilePath $PipelinePython `
-            -ArgumentList @('-m', 'tagad_pipeline.controller', '--stop-file', $ControllerStopFile) `
+            -ArgumentList @('-m', 'tagad_pipeline.controller', '--backend-url', $targetBackendUrl, '--stop-file', $ControllerStopFile) `
             -WorkingDirectory $RepoRoot -WindowStyle Hidden -PassThru `
             -RedirectStandardOutput (Join-Path $RuntimeDirectory "controller-$stamp.out.log") `
             -RedirectStandardError (Join-Path $RuntimeDirectory "controller-$stamp.err.log")
@@ -331,7 +384,7 @@ function Start-Tagad {
 
         if ($script:RecordSessionsEnabled) {
             $recorder = Start-Process -FilePath $PipelinePython `
-                -ArgumentList @('-m', 'tagad_pipeline.recording_controller', '--stop-file', "`"$RecorderStopFile`"") `
+                -ArgumentList @('-m', 'tagad_pipeline.recording_controller', '--backend-url', $targetBackendUrl, '--stop-file', "`"$RecorderStopFile`"") `
                 -WorkingDirectory $RepoRoot -WindowStyle Hidden -PassThru `
                 -RedirectStandardOutput (Join-Path $RuntimeDirectory "recorder-$stamp.out.log") `
                 -RedirectStandardError (Join-Path $RuntimeDirectory "recorder-$stamp.err.log")
@@ -347,11 +400,13 @@ function Start-Tagad {
         })
         ConvertTo-Json -InputObject $records | Set-Content -LiteralPath $PidFile -Encoding utf8
 
-        if (-not (Wait-HttpEndpoint 'http://127.0.0.1:8000/api/health/live/' 30)) {
-            throw 'Django did not become healthy within 30 seconds.'
-        }
-        if (-not (Wait-HttpEndpoint 'http://localhost:5173/' 30)) {
-            throw 'Vite did not become available within 30 seconds.'
+        if (-not $EdgeOnly) {
+            if (-not (Wait-HttpEndpoint 'http://127.0.0.1:8000/api/health/live/' 30)) {
+                throw 'Django did not become healthy within 30 seconds.'
+            }
+            if (-not (Wait-HttpEndpoint 'http://localhost:5173/' 30)) {
+                throw 'Vite did not become available within 30 seconds.'
+            }
         }
         Start-Sleep -Seconds 3
         if (-not (Get-Process -Id $controller.Id -ErrorAction SilentlyContinue)) {
@@ -364,7 +419,11 @@ function Start-Tagad {
             Write-Host 'Session recording is enabled. The recorder waits in standby until a session starts.'
         }
 
-        Write-Host 'TAGAD is running at http://localhost:5173' -ForegroundColor Green
+        if ($EdgeOnly) {
+            Write-Host ("TAGAD edge station is running against {0}" -f $targetBackendUrl) -ForegroundColor Green
+        } else {
+            Write-Host 'TAGAD is running at http://localhost:5173' -ForegroundColor Green
+        }
         Write-Host 'Use .\scripts\tagad.ps1 status or .\scripts\tagad.ps1 stop.'
     } catch {
         Set-Content -LiteralPath $RecorderStopFile -Value 'stop' -Encoding ascii
@@ -380,6 +439,8 @@ function Start-Tagad {
     } finally {
         $env:PYTHONPATH = $previousPythonPath
         $env:TAGAD_PIPELINE_API_KEY = $previousPipelineKey
+        $env:TAGAD_STATION_KEY = $previousStationKey
+        $env:TAGAD_BACKEND_URL = $previousBackendUrl
         $env:TAGAD_SCHEDULED_STATION = $previousScheduledStation
         $env:PYTHONUNBUFFERED = $previousPythonUnbuffered
         $script:PipelineApiKey = $null

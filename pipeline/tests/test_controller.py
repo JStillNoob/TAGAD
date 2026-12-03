@@ -616,5 +616,89 @@ class WorkerStartupTests(unittest.TestCase):
         self.assertIn('online', [item['state'] for item in self.client.heartbeats])
 
 
+class EdgeCameraAvailabilityTests(unittest.TestCase):
+    def test_controller_probes_and_reports_camera_availability_with_throttle(self):
+        now = [10.0]
+        reported = []
+
+        class ProbeClient:
+            def work(self):
+                return {
+                    'sessions': [],
+                    'probe_cameras': [
+                        {'camera_id': 1, 'position': 'front', 'ip_address': '192.0.2.60'},
+                        {'camera_id': 2, 'position': 'left', 'ip_address': '192.0.2.61'},
+                        {'camera_id': 3, 'position': 'right', 'ip_address': ''},
+                    ],
+                }
+
+            def report_camera_availability(self, cameras):
+                reported.append(cameras)
+
+        probed_ips = []
+
+        def fake_probe(ip):
+            probed_ips.append(ip)
+            return ip == '192.0.2.60'
+
+        controller = CameraController(
+            client=ProbeClient(),
+            models=object(),
+            configuration=ControllerConfiguration(cameras=(
+                CameraSource('front', 'rtsp://user:pass@192.0.2.60/stream1', 'live', False, True),
+            )),
+            camera_probe=fake_probe,
+            clock=lambda: now[0],
+            availability_seconds=5.0,
+        )
+
+        controller.refresh_work()
+        self.assertEqual(len(reported), 1)
+        self.assertEqual(reported[0], [
+            {'camera_id': 1, 'state': 'available'},
+            {'camera_id': 2, 'state': 'offline'},
+            {'camera_id': 3, 'state': 'uninitialized'},
+        ])
+        self.assertEqual(sorted(probed_ips), ['192.0.2.60', '192.0.2.61'])
+
+        # Throttled within availability_seconds
+        now[0] = 12.0
+        controller.refresh_work()
+        self.assertEqual(len(reported), 1)
+
+        # Fires again after interval elapses
+        now[0] = 15.0
+        controller.refresh_work()
+        self.assertEqual(len(reported), 2)
+
+    def test_simulated_camera_reports_file_availability_and_ignores_backend_blip(self):
+        class FlakyClient:
+            def work(self):
+                return {
+                    'sessions': [],
+                    'probe_cameras': [
+                        {'camera_id': 5, 'position': 'front', 'ip_address': ''},
+                    ],
+                }
+
+            def report_camera_availability(self, _cameras):
+                raise BackendRequestError('temporary network failure')
+
+        probed = []
+        controller = CameraController(
+            client=FlakyClient(),
+            models=object(),
+            configuration=ControllerConfiguration(cameras=(
+                CameraSource('front', 'front.mp4', 'simulated', True, True),
+            )),
+            camera_probe=lambda ip: probed.append(ip) or True,
+            clock=lambda: 10.0,
+        )
+
+        # Must not raise and must not open a TCP socket for simulated sources.
+        controller.refresh_work()
+        self.assertEqual(probed, [])
+
+
 if __name__ == '__main__':
     unittest.main()

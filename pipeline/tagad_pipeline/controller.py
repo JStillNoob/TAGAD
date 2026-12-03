@@ -1,6 +1,7 @@
 import argparse
 import base64
 import os
+import socket
 import sys
 import threading
 import time
@@ -31,6 +32,14 @@ def open_capture(source):
             cv2.CAP_PROP_READ_TIMEOUT_MSEC, 5000,
         ])
     return cv2.VideoCapture(source)
+
+
+def probe_camera_rtsp(ip_address, port=554, timeout=1.0):
+    try:
+        with socket.create_connection((ip_address, port), timeout=timeout):
+            return True
+    except OSError:
+        return False
 
 
 class StopFileSignal:
@@ -394,13 +403,20 @@ class CameraController:
         models,
         configuration,
         worker_factory=CameraWorker,
+        camera_probe=probe_camera_rtsp,
+        clock=time.monotonic,
+        availability_seconds=5.0,
     ):
         self.client = client
         self.models = models
         self.configuration = configuration
         self.worker_factory = worker_factory
+        self.camera_probe = camera_probe
+        self.clock = clock
+        self.availability_seconds = availability_seconds
         self.inference_lock = threading.Lock()
         self.workers = {}
+        self._next_availability_report = 0.0
 
     def reconcile(self, sessions):
         desired = {}
@@ -450,11 +466,38 @@ class CameraController:
             worker.start()
             busy_sources.add(source.source)
 
+    def _probe_single_camera(self, camera):
+        source = self.configuration.source_for(camera)
+        if source is not None and source.source_type == 'simulated':
+            state = 'available' if source.available else 'offline'
+            return {'camera_id': camera['camera_id'], 'state': state}
+        ip_address = str(camera.get('ip_address') or '').strip()
+        if not ip_address:
+            return {'camera_id': camera['camera_id'], 'state': 'uninitialized'}
+        state = 'available' if self.camera_probe(ip_address) else 'offline'
+        return {'camera_id': camera['camera_id'], 'state': state}
+
+    def report_camera_availability(self, probe_cameras):
+        if not probe_cameras:
+            return
+        now = self.clock()
+        if now < self._next_availability_report:
+            return
+        with ThreadPoolExecutor(max_workers=min(6, len(probe_cameras))) as executor:
+            results = list(executor.map(self._probe_single_camera, probe_cameras))
+        try:
+            self.client.report_camera_availability(results)
+        except BackendRequestError:
+            return
+        self._next_availability_report = self.clock() + self.availability_seconds
+
     def refresh_work(self):
         response = self.client.work()
         self.reconcile(response.get('sessions', []))
         if 'station_generation' in response:
             self.client.station_signal('controller', response['station_generation'], idle=not self.workers)
+        if response.get('probe_cameras'):
+            self.report_camera_availability(response['probe_cameras'])
 
     def run(self, stop_event=None):
         stop_event = stop_event or threading.Event()
@@ -481,10 +524,13 @@ class CameraController:
 
 
 def parser():
-    result = argparse.ArgumentParser(description='Run TAGAD offline camera orchestration.')
+    result = argparse.ArgumentParser(description='Run TAGAD camera orchestration.')
     result.add_argument('--config', type=Path, default=DEFAULT_CONFIG)
     result.add_argument('--model-dir', type=Path, default=DEFAULT_MODEL_DIR)
-    result.add_argument('--backend-url', default='http://127.0.0.1:8000')
+    result.add_argument(
+        '--backend-url',
+        default=os.environ.get('TAGAD_BACKEND_URL') or 'http://127.0.0.1:8000',
+    )
     result.add_argument(
         '--stop-file',
         type=Path,
@@ -495,10 +541,10 @@ def parser():
 
 def main():
     args = parser().parse_args()
-    api_key = os.environ.get('TAGAD_PIPELINE_API_KEY', '')
+    api_key = os.environ.get('TAGAD_STATION_KEY') or os.environ.get('TAGAD_PIPELINE_API_KEY', '')
     if not api_key:
         print(
-            'Controller error: set TAGAD_PIPELINE_API_KEY to the backend PIPELINE_API_KEY.',
+            'Controller error: set TAGAD_STATION_KEY (or TAGAD_PIPELINE_API_KEY) before starting.',
             file=sys.stderr,
         )
         return 1

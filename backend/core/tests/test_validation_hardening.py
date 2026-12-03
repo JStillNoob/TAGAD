@@ -230,6 +230,30 @@ class ValidationHardeningTests(TestCase):
                 subject_name='Duplicate Subject',
             )
 
+        other_org = Organization.objects.create(
+            organization_name='Second School',
+            organization_code='SECOND-U',
+        )
+        other_teacher = User.objects.create_user(
+            username='second_teacher',
+            email='second.teacher@example.com',
+            password=self.password,
+            role=User.Role.TEACHER,
+            organization=other_org,
+        )
+        other_room = Classroom.objects.create(
+            organization=other_org,
+            room_code='room-one',
+        )
+        other_subject = Subject.objects.create(
+            classroom=other_room,
+            teacher=other_teacher,
+            subject_code='subject-one',
+            subject_name='Subject One at Second School',
+        )
+        self.assertEqual(other_room.room_code, 'ROOM-ONE')
+        self.assertEqual(other_subject.subject_code, 'SUBJECT-ONE')
+
     def test_direct_model_creation_normalizes_business_codes(self):
         organization = Organization.objects.create(
             organization_name='Lowercase Organization',

@@ -41,15 +41,16 @@ class Command(BaseCommand):
         )
 
         classroom, _ = Classroom.objects.update_or_create(
+            organization=organization,
             room_code='DEMO-101',
-            defaults={'organization': organization, 'building': 'Demo Building', 'capacity': 35},
+            defaults={'building': 'Demo Building', 'capacity': 35},
         )
         Subject.objects.update_or_create(
+            classroom=classroom,
             subject_code='DEMO-IT101',
             academic_term=None,
             defaults={
                 'subject_name': 'Introduction to Computing',
-                'classroom': classroom,
                 'teacher': teacher,
             },
         )

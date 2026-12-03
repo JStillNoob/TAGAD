@@ -22,6 +22,7 @@ from .models import (
     SystemLog,
     User,
 )
+from .billing import check_organization_quota, ensure_organization_subscription
 from .lifecycle import (
     archive_record,
     filter_lifecycle,
@@ -376,6 +377,7 @@ class OrganizationListView(APIView):
         serializer = ManagedOrganizationSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
         organization = serializer.save()
+        ensure_organization_subscription(organization)
         _log_activity(
             request,
             f'Created organization {organization.pk} ({organization.organization_code}).',
@@ -609,7 +611,7 @@ class ClassroomMixin:
                 filter=Q(cameras__archived_at__isnull=True),
                 distinct=True,
             ),
-        ).order_by('room_code')
+        ).order_by('room_code', 'pk')
         user = self.request.user
         if user.role == User.Role.ORG_ADMIN:
             classrooms = classrooms.filter(organization=user.organization)
@@ -671,12 +673,16 @@ class ClassroomDetailView(ClassroomMixin, generics.RetrieveUpdateDestroyAPIView)
 
 
 class ClassroomRestoreView(ClassroomMixin, generics.GenericAPIView):
+    @transaction.atomic
     def post(self, request, *args, **kwargs):
         classroom = self.get_object()
         if classroom.organization.is_archived or classroom.organization.status != Organization.Status.ACTIVE:
             raise serializers.ValidationError({
                 'detail': 'Restore the classroom organization first.',
             })
+        Organization.objects.select_for_update().get(pk=classroom.organization_id)
+        if classroom.is_archived:
+            check_organization_quota(classroom.organization, 'classrooms')
         if restore_record(classroom):
             _log_activity(
                 request,
@@ -896,8 +902,14 @@ class ClassManagementQuickSetupView(APIView):
                 raise serializers.ValidationError({
                     'classroom_id': 'Select a classroom you are permitted to manage.',
                 })
+            Organization.objects.select_for_update().get(pk=classroom.organization_id)
+            check_organization_quota(classroom.organization, 'cameras', additional=len(setup['cameras']))
             created_classroom = False
         else:
+            if request.user.organization_id:
+                Organization.objects.select_for_update().get(pk=request.user.organization_id)
+                check_organization_quota(request.user.organization, 'classrooms', additional=1)
+                check_organization_quota(request.user.organization, 'cameras', additional=len(setup['cameras']))
             classroom = self._nested_save(
                 ClassroomSerializer,
                 setup['classroom'],
@@ -1007,6 +1019,7 @@ class CameraDetailView(CameraMixin, generics.RetrieveUpdateDestroyAPIView):
 
 
 class CameraRestoreView(CameraMixin, generics.GenericAPIView):
+    @transaction.atomic
     def post(self, request, *args, **kwargs):
         camera = self.get_object()
         if (
@@ -1017,6 +1030,9 @@ class CameraRestoreView(CameraMixin, generics.GenericAPIView):
             raise serializers.ValidationError({
                 'detail': 'Restore the classroom and its organization first.',
             })
+        Organization.objects.select_for_update().get(pk=camera.classroom.organization_id)
+        if camera.is_archived:
+            check_organization_quota(camera.classroom.organization, 'cameras')
         if restore_record(camera):
             _log_activity(
                 request,
