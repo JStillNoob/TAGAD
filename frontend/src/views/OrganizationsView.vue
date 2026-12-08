@@ -164,7 +164,7 @@ onUnmounted(() => clearTimeout(filterTimer))
             <span class="text-xl leading-none" aria-hidden="true">+</span> Add Organization
           </button>
         </div>
-        <img src="/illustrations/organizations.png" width="1536" height="1024" alt="" aria-hidden="true" class="platform-management-hero-art">
+        <img src="/illustrations/organizations.webp" width="960" height="640" alt="" aria-hidden="true" class="platform-management-hero-art">
       </section>
 
       <p v-if="pageError" class="rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700" role="alert">{{ pageError }}</p>

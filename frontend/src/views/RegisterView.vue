@@ -25,6 +25,30 @@
             Use at least 12 characters. Avoid common, numeric-only, or personal passwords.
           </p>
 
+          <div class="mt-4">
+            <label for="register-consent" class="flex items-start gap-2.5 text-xs text-gray-600 cursor-pointer">
+              <input
+                id="register-consent"
+                v-model="acceptedTerms"
+                type="checkbox"
+                class="mt-0.5 h-4 w-4 rounded border-gray-300 flex-shrink-0"
+                :aria-invalid="Boolean(consentError)"
+                :aria-describedby="consentError ? 'register-consent-error' : undefined"
+                @change="consentError = ''"
+              />
+              <span>
+                I agree to the
+                <RouterLink to="/terms" class="font-semibold text-brand hover:underline">Terms of Service &amp; Billing Policy</RouterLink>
+                and acknowledge the
+                <RouterLink to="/privacy" class="font-semibold text-brand hover:underline">Privacy Policy</RouterLink>
+                (RA 10173 institutional classroom privacy notice).
+              </span>
+            </label>
+            <p v-if="consentError" id="register-consent-error" class="mt-1.5 text-xs text-red-600" role="alert">
+              {{ consentError }}
+            </p>
+          </div>
+
           <p v-if="errorMessage" class="mt-4 text-sm text-red-600" role="alert">
             {{ errorMessage }}
           </p>
@@ -59,6 +83,8 @@ const form = reactive({
   password_confirmation: '',
 })
 const submitting = ref(false)
+const acceptedTerms = ref(false)
+const consentError = ref('')
 const errorMessage = ref('')
 const fieldErrors = ref({})
 
@@ -69,7 +95,13 @@ function errorFor(field) {
 
 async function handleSubmit() {
   if (submitting.value) return
+  if (!acceptedTerms.value) {
+    consentError.value = 'Please agree to the Terms of Service and Privacy Policy before creating your account.'
+    document.getElementById('register-consent')?.focus()
+    return
+  }
   submitting.value = true
+  consentError.value = ''
   errorMessage.value = ''
   fieldErrors.value = {}
   try {

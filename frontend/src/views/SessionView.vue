@@ -1248,7 +1248,7 @@ onUnmounted(() => {
         <h1>Live Session</h1>
         <p>Prepare, upload, and manage your classroom session and presentations.</p>
       </div>
-      <img src="/illustrations/teacher-hero.png" width="1536" height="1024" alt="" aria-hidden="true" class="teacher-session-hero-art">
+      <img src="/illustrations/teacher-hero.webp" width="960" height="640" alt="" aria-hidden="true" class="teacher-session-hero-art">
     </section>
     <div
       v-if="options.subscription_blocked"
@@ -1535,7 +1535,7 @@ onUnmounted(() => {
             <button type="button" class="btn-secondary mt-2" @click="showLessonHistory(null)">Show recent classes</button>
           </div>
           <div v-if="!sessions.length" class="py-6 text-center text-sm text-gray-400" :class="isTeacher ? 'teacher-session-list-empty' : ''">
-            <img v-if="isTeacher" src="/illustrations/teacher-sessions-empty.png" width="1536" height="1024" alt="" aria-hidden="true">
+            <img v-if="isTeacher" src="/illustrations/teacher-sessions-empty.webp" width="960" height="640" loading="lazy" alt="" aria-hidden="true">
             <p>{{ route.query.lesson ? 'No class meetings match this filter.' : 'No sessions recorded yet.' }}</p>
           </div>
           <div v-else class="space-y-3">

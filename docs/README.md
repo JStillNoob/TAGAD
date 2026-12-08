@@ -10,6 +10,7 @@ installation and everyday development commands.
 - [`SUPERADMIN_SETUP.md`](SUPERADMIN_SETUP.md) — create and verify a Django superadmin
 - [`SYSTEM_RELIABILITY_ROADMAP.md`](SYSTEM_RELIABILITY_ROADMAP.md) — completed and planned reliability stages
 - [`SAAS_HYBRID_CLOUD_CHECKLIST.md`](SAAS_HYBRID_CLOUD_CHECKLIST.md) — five-stage roadmap (S0–S5) for multi-tenant Hybrid Edge-Cloud SaaS, billing, and cloud deployment
+- [`LAUNCH_COMPLIANCE_CHECKLIST.md`](LAUNCH_COMPLIANCE_CHECKLIST.md) — five-stage launch readiness & RA 10173 compliance checklist (L1–L5) covering legal pages, consent, image compression, and metadata
 
 ## Computer-vision pipeline
 

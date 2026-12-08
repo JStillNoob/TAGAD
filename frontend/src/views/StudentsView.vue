@@ -641,7 +641,7 @@ onUnmounted(() => clearTimeout(classroomSearchTimer))
           <p>Manage classrooms, subjects, and cameras.</p>
           <button v-if="canManage" type="button" class="btn-primary justify-center disabled:opacity-50" :disabled="lifecycleFilter !== 'active'" @click="openQuickSetup">Quick Setup</button>
         </div>
-        <img src="/illustrations/classes-hero.png" width="1536" height="1024" alt="" aria-hidden="true" class="classes-hero-art">
+        <img src="/illustrations/classes-hero.webp" width="960" height="640" alt="" aria-hidden="true" class="classes-hero-art">
       </section>
 
       <div v-if="canManage && !['schedule', 'stations'].includes(activeSection)" class="classes-toolbar page-card">

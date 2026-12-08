@@ -395,3 +395,67 @@ are never compared with pipeline results.
 These labels describe the quantity and completeness of evidence. They do not
 measure classification accuracy or replace validation against human-labeled
 ground truth.
+
+## Cloud production deployment and rollback (Docker + HTTPS)
+
+The repository includes container packaging for Hybrid Edge-Cloud hosting:
+
+- `backend/Dockerfile` — Python 3.11 + Daphne ASGI + `channels-redis`/`redis` +
+  WhiteNoise + LibreOffice headless (for PPTX slide conversion) + `postgresql-client`.
+- `deploy/frontend.Dockerfile` and `deploy/Caddyfile` — builds Vue `dist/`,
+  serves the SPA over automatic Let's Encrypt HTTPS, and proxies `/api/*`,
+  `/ws/*`, `/admin/*`, and `/static/*` to `backend:8000`.
+- `docker-compose.prod.yml` — runs PostgreSQL 16 (`pgdata`), Redis 7
+  (`redisdata`), Django/Daphne (`media_data`, `backups_data`, `logs_data`), and
+  Caddy (`caddy_data`, `caddy_config`).
+
+### Initial deployment
+
+1. Point your domain's DNS `A`/`AAAA` record to the cloud host (ports `80` and
+   `443` open).
+2. Copy `backend/.env.prod.example` to `backend/.env.prod` (ignored by Git) and
+   fill in strong random secrets (`SECRET_KEY`, `DB_PASSWORD`), your domain
+   (`ALLOWED_HOSTS`, `CSRF_TRUSTED_ORIGINS`, `FRONTEND_URL`), `REDIS_URL=redis://redis:6379/0`,
+   `ALLOW_DIRECT_CAMERA_PROBE=False`, SMTP credentials (`EMAIL_HOST`,
+   `EMAIL_HOST_USER`, `EMAIL_HOST_PASSWORD`), and Stripe keys.
+3. Create a root `.env.prod` (ignored by Git) with `TAGAD_DOMAIN`,
+   `POSTGRES_DB`, `POSTGRES_USER`, and `POSTGRES_PASSWORD`.
+4. Build and start the stack:
+
+```bash
+docker compose -f docker-compose.prod.yml --env-file .env.prod up -d --build
+```
+
+5. Verify deployment security and readiness:
+
+```bash
+docker compose -f docker-compose.prod.yml exec backend python manage.py check --deploy --fail-level WARNING
+curl -fsS https://<your-domain>/api/health/ready/
+```
+
+Confirm `django`, `postgresql`, `cache`, `file_storage`,
+`presentation_converter`, and `websocket` all report `ok`.
+6. Create the initial System Administrator (`manage.py createsuperuser` /
+   `SUPERADMIN_SETUP.md`), register a pilot Organization and Edge Station in
+   **Classes → Stations**, and start the classroom edge laptop in edge-only mode:
+
+```powershell
+$env:TAGAD_STATION_KEY = "<one-time-station-key>"
+.\scripts\tagad.ps1 check -EdgeOnly -BackendUrl https://<your-domain>
+.\scripts\tagad.ps1 start -EdgeOnly -BackendUrl https://<your-domain>
+```
+
+### Cloud backup and rollback
+
+1. Back up PostgreSQL before every release:
+
+```bash
+docker compose -f docker-compose.prod.yml exec backend python manage.py backup_database
+```
+
+2. Run `rehearse_database_recovery` inside the backend container (where the
+   container DB role owns `CREATEDB`) to verify backups restore cleanly.
+3. To roll back a release, check out the previous Git tag/commit, rebuild the
+   app containers (`docker compose -f docker-compose.prod.yml --env-file .env.prod up -d --build`),
+   and restore the pre-release `.dump` into a clean database if a schema rollback
+   is required.

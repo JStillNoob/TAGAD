@@ -1,11 +1,12 @@
-import base64
 from datetime import timedelta
 from decimal import Decimal
 import hashlib
 import hmac
 import json
 import secrets
+import time
 from urllib.error import HTTPError, URLError
+from urllib.parse import urlencode
 from urllib.request import Request, urlopen
 
 from django.conf import settings
@@ -90,7 +91,7 @@ DEFAULT_PLAN_SPECS = (
 )
 
 
-class PayMongoError(Exception):
+class StripeError(Exception):
     pass
 
 
@@ -344,176 +345,154 @@ def apply_paid_payment(
     return record, True
 
 
-def paymongo_configured():
-    return bool(getattr(settings, 'PAYMONGO_SECRET_KEY', '').strip())
+def stripe_configured():
+    return bool(getattr(settings, 'STRIPE_SECRET_KEY', '').strip())
 
 
-def paymongo_mode():
-    key = getattr(settings, 'PAYMONGO_SECRET_KEY', '').strip()
+def stripe_mode():
+    key = getattr(settings, 'STRIPE_SECRET_KEY', '').strip()
     if not key:
         return 'unconfigured'
-    if key.startswith('sk_live_'):
+    if key.startswith('sk_live_') or key.startswith('rk_live_'):
         return 'live'
     return 'test'
 
 
-def paymongo_payment_methods():
-    allowed = {'gcash', 'card', 'paymaya', 'qrph'}
-    configured = getattr(settings, 'PAYMONGO_PAYMENT_METHODS', ['gcash', 'card'])
+def stripe_payment_methods():
+    allowed = {'card'}
+    configured = getattr(settings, 'STRIPE_PAYMENT_METHODS', ['card'])
     cleaned = [item.strip().lower() for item in configured if item.strip().lower() in allowed]
-    return cleaned or ['gcash', 'card']
+    return cleaned or ['card']
 
 
-def _paymongo_auth_header():
-    secret_key = getattr(settings, 'PAYMONGO_SECRET_KEY', '').strip()
+def _stripe_auth_header():
+    secret_key = getattr(settings, 'STRIPE_SECRET_KEY', '').strip()
     if not secret_key:
-        raise PayMongoError('PayMongo is not configured yet. Set PAYMONGO_SECRET_KEY in backend/.env.')
-    token = base64.b64encode(f'{secret_key}:'.encode('utf-8')).decode('ascii')
-    return f'Basic {token}'
+        raise StripeError('Stripe is not configured yet. Set STRIPE_SECRET_KEY in backend/.env.')
+    return f'Bearer {secret_key}'
 
 
-def _paymongo_request(method, path, payload=None):
-    base = getattr(settings, 'PAYMONGO_API_BASE', 'https://api.paymongo.com/v1').rstrip('/')
+def _stripe_request(method, path, form_params=None):
+    base = getattr(settings, 'STRIPE_API_BASE', 'https://api.stripe.com/v1').rstrip('/')
     url = f'{base}/{path.lstrip("/")}'
-    body = json.dumps(payload).encode('utf-8') if payload is not None else None
+    body = urlencode(form_params).encode('utf-8') if form_params is not None else None
     headers = {
-        'Authorization': _paymongo_auth_header(),
+        'Authorization': _stripe_auth_header(),
         'Accept': 'application/json',
         'User-Agent': 'TAGAD-Billing/1.0',
     }
     if body is not None:
-        headers['Content-Type'] = 'application/json'
+        headers['Content-Type'] = 'application/x-www-form-urlencoded'
     request = Request(url, data=body, headers=headers, method=method)
     try:
         with urlopen(request, timeout=15) as response:
             return json.loads(response.read().decode('utf-8'))
     except HTTPError as error:
-        detail = 'PayMongo rejected the checkout request.'
+        detail = 'Stripe rejected the checkout request.'
         try:
             body_data = json.loads(error.read().decode('utf-8'))
-            errors = body_data.get('errors') or []
-            if errors and isinstance(errors[0], dict) and errors[0].get('detail'):
-                detail = errors[0]['detail']
+            err = body_data.get('error') or {}
+            if isinstance(err, dict) and err.get('message'):
+                detail = err['message']
         except Exception:
             pass
-        raise PayMongoError(detail) from error
+        raise StripeError(detail) from error
     except (URLError, TimeoutError, ValueError) as error:
-        raise PayMongoError('Unable to reach PayMongo right now. Try again or use Institutional Invoice.') from error
+        raise StripeError('Unable to reach Stripe right now. Try again or use Institutional Invoice.') from error
 
 
-def create_paymongo_checkout_session(
+def create_stripe_checkout_session(
     payment_record,
     *,
     success_url,
     cancel_url,
     billing_email='',
-    billing_name='',
 ):
     amount_centavos = int((payment_record.amount_php * Decimal('100')).quantize(Decimal('1')))
-    if amount_centavos < 2000:
-        raise PayMongoError('PayMongo checkout requires an amount of at least PHP 20.00.')
-    attributes = {
-        'send_email_receipt': False,
-        'show_description': True,
-        'show_line_items': True,
-        'description': (
-            f'TAGAD {payment_record.plan.name} Monthly Subscription '
-            f'({payment_record.organization.organization_name})'
-        ),
-        'line_items': [
-            {
-                'currency': 'PHP',
-                'amount': amount_centavos,
-                'name': f'TAGAD {payment_record.plan.name} (Monthly)',
-                'quantity': 1,
-                'description': (
-                    f'Up to {payment_record.plan.max_classrooms} classrooms, '
-                    f'{payment_record.plan.max_cameras} cameras, '
-                    f'{payment_record.plan.max_teachers} teachers ({payment_record.plan.duration_days} days)'
-                ),
-            },
-        ],
-        'payment_method_types': paymongo_payment_methods(),
-        'reference_number': payment_record.invoice_number,
-        'success_url': success_url,
-        'cancel_url': cancel_url,
-    }
-    billing = {}
-    if billing_name:
-        billing['name'] = billing_name[:120]
-    if billing_email:
-        billing['email'] = billing_email[:120]
-    if billing:
-        attributes['billing'] = billing
+    if amount_centavos < 3000:
+        raise StripeError('Stripe checkout requires an amount of at least PHP 30.00.')
 
-    data = _paymongo_request('POST', 'checkout_sessions', {'data': {'attributes': attributes}})
-    session_data = data.get('data') or {}
-    session_id = session_data.get('id') or ''
-    checkout_url = (session_data.get('attributes') or {}).get('checkout_url') or ''
+    params = [
+        ('mode', 'payment'),
+        ('success_url', success_url),
+        ('cancel_url', cancel_url),
+        ('client_reference_id', payment_record.invoice_number),
+        ('line_items[0][quantity]', '1'),
+        ('line_items[0][price_data][currency]', 'php'),
+        ('line_items[0][price_data][unit_amount]', str(amount_centavos)),
+        ('line_items[0][price_data][product_data][name]', f'TAGAD {payment_record.plan.name} (Monthly)'),
+        (
+            'line_items[0][price_data][product_data][description]',
+            f'Up to {payment_record.plan.max_classrooms} classrooms, '
+            f'{payment_record.plan.max_cameras} cameras, '
+            f'{payment_record.plan.max_teachers} teachers ({payment_record.plan.duration_days} days)',
+        ),
+        ('metadata[invoice_number]', payment_record.invoice_number),
+        ('metadata[organization_id]', str(payment_record.organization_id)),
+        ('metadata[plan_code]', payment_record.plan.code),
+    ]
+    if billing_email:
+        params.append(('customer_email', billing_email[:120]))
+
+    data = _stripe_request('POST', 'checkout/sessions', params)
+    session_id = data.get('id') or ''
+    checkout_url = data.get('url') or ''
     if not session_id or not checkout_url:
-        raise PayMongoError('PayMongo did not return a checkout URL.')
+        raise StripeError('Stripe did not return a checkout URL.')
     return {'session_id': session_id, 'checkout_url': checkout_url}
 
 
-def retrieve_paymongo_checkout_session(session_id):
-    data = _paymongo_request('GET', f'checkout_sessions/{session_id}')
-    return (data.get('data') or {}).get('attributes') or {}
+def retrieve_stripe_checkout_session(session_id):
+    return _stripe_request('GET', f'checkout/sessions/{session_id}')
 
 
-def map_paymongo_payment_method(raw_method):
-    normalized = (raw_method or '').strip().lower()
-    return {
-        'gcash': PaymentRecord.Method.PAYMONGO_GCASH,
-        'card': PaymentRecord.Method.PAYMONGO_CARD,
-        'paymaya': PaymentRecord.Method.PAYMONGO_MAYA,
-        'maya': PaymentRecord.Method.PAYMONGO_MAYA,
-        'qrph': PaymentRecord.Method.PAYMONGO_QRPH,
-    }.get(normalized, PaymentRecord.Method.PAYMONGO_CHECKOUT)
-
-
-def extract_paymongo_payment_outcome(attributes):
-    payments = attributes.get('payments') or []
-    paid_payment = None
-    for item in payments:
-        item_attrs = item.get('attributes') if isinstance(item, dict) else None
-        if isinstance(item_attrs, dict) and item_attrs.get('status') == 'paid':
-            paid_payment = item
-            break
-    payment_status = (attributes.get('payment_status') or '').lower()
-    is_paid = payment_status == 'paid' or paid_payment is not None
-    provider_payment_id = ''
-    method_type = attributes.get('payment_method_used') or ''
-    if paid_payment:
-        provider_payment_id = paid_payment.get('id') or ''
-        source = (paid_payment.get('attributes') or {}).get('source') or {}
-        if isinstance(source, dict) and source.get('type'):
-            method_type = source['type']
+def extract_stripe_payment_outcome(session_data):
+    payment_status = (session_data.get('payment_status') or '').lower()
+    is_paid = payment_status == 'paid'
+    payment_intent = session_data.get('payment_intent')
+    if isinstance(payment_intent, dict):
+        provider_payment_id = payment_intent.get('id') or ''
+    else:
+        provider_payment_id = str(payment_intent or '')
+    method_types = session_data.get('payment_method_types') or []
+    method = (
+        PaymentRecord.Method.STRIPE_CARD
+        if 'card' in [str(item).lower() for item in method_types]
+        else PaymentRecord.Method.STRIPE_CHECKOUT
+    )
     return {
         'is_paid': is_paid,
         'status': payment_status or ('paid' if is_paid else 'unpaid'),
         'provider_payment_id': provider_payment_id,
-        'method': map_paymongo_payment_method(method_type),
+        'method': method,
     }
 
 
-def verify_paymongo_webhook_signature(raw_body, signature_header):
-    secret = getattr(settings, 'PAYMONGO_WEBHOOK_SECRET', '').strip()
+def verify_stripe_webhook_signature(raw_body, signature_header, *, tolerance_seconds=300):
+    secret = getattr(settings, 'STRIPE_WEBHOOK_SECRET', '').strip()
     if not secret or not signature_header:
         return False
-    parts = {}
+    timestamp = ''
+    v1_signatures = []
     for segment in signature_header.split(','):
         if '=' not in segment:
             continue
         key, value = segment.split('=', 1)
-        parts[key.strip()] = value.strip()
-    timestamp = parts.get('t', '')
-    if not timestamp:
+        key = key.strip()
+        value = value.strip()
+        if key == 't':
+            timestamp = value
+        elif key == 'v1' and value:
+            v1_signatures.append(value)
+    if not timestamp or not v1_signatures:
         return False
-    expected_key = 'li' if paymongo_mode() == 'live' else 'te'
-    provided = parts.get(expected_key) or ''
-    if not provided:
+    try:
+        ts_int = int(timestamp)
+    except ValueError:
+        return False
+    if tolerance_seconds is not None and abs(int(time.time()) - ts_int) > tolerance_seconds:
         return False
     body_text = raw_body.decode('utf-8') if isinstance(raw_body, bytes) else str(raw_body)
     payload = f'{timestamp}.{body_text}'.encode('utf-8')
-    digest = hmac.new(secret.encode('utf-8'), payload, hashlib.sha256).hexdigest()
-    return hmac.compare_digest(digest, provided)
+    expected = hmac.new(secret.encode('utf-8'), payload, hashlib.sha256).hexdigest()
+    return any(hmac.compare_digest(expected, candidate) for candidate in v1_signatures)

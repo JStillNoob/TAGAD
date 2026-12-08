@@ -102,14 +102,14 @@ onMounted(loadDashboard)
         <p>Here is the latest data available to your account.</p>
         <RouterLink to="/session" class="btn-primary"><span class="text-xl leading-none" aria-hidden="true">+</span> Start New Session</RouterLink>
       </div>
-      <img class="teacher-dashboard-hero-art" src="/illustrations/teacher-hero.png" width="1536" height="1024" alt="" aria-hidden="true">
+      <img class="teacher-dashboard-hero-art" src="/illustrations/teacher-hero.webp" width="960" height="640" alt="" aria-hidden="true">
     </div>
     <div v-else class="app-page-hero flex items-center justify-between gap-4 mb-6" :class="isSystemAdmin ? 'platform-hero' : 'dashboard-hero'">
       <div>
         <h1 class="text-xl font-bold text-navy">{{ isSystemAdmin ? 'Platform overview' : `${greeting}, ${displayName}` }}</h1>
         <p class="text-sm text-gray-400 mt-0.5">{{ isSystemAdmin ? 'Create organizations and assign their administrators.' : 'Here is the latest data available to your account.' }}</p>
       </div>
-      <img v-if="isSystemAdmin" class="platform-hero-art" src="/illustrations/platform-hero.png" width="1536" height="1024" alt="" aria-hidden="true">
+      <img v-if="isSystemAdmin" class="platform-hero-art" src="/illustrations/platform-hero.webp" width="960" height="640" alt="" aria-hidden="true">
       <RouterLink :to="isSystemAdmin ? '/organizations' : '/session'" class="btn-primary">{{ isSystemAdmin ? 'Manage Organizations' : 'Start New Session' }}</RouterLink>
     </div>
 
@@ -154,7 +154,7 @@ onMounted(loadDashboard)
           <h3 class="text-base font-semibold text-navy">Organizations</h3>
           <p class="mt-2 text-sm text-gray-500">Add, update, archive, or restore organizations.</p>
           <div class="platform-link-body">
-            <img src="/illustrations/organizations.png" width="1536" height="1024" alt="" aria-hidden="true">
+            <img src="/illustrations/organizations.webp" width="960" height="640" loading="lazy" alt="" aria-hidden="true">
             <ul>
               <li v-for="item in ['Create new organizations', 'Update organization details', 'Archive or restore organizations']" :key="item">
                 <span class="platform-check-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="m5 12 4.5 4.5L19 7" /></svg></span>
@@ -168,7 +168,7 @@ onMounted(loadDashboard)
           <h3 class="text-base font-semibold text-navy">Organization Administrators</h3>
           <p class="mt-2 text-sm text-gray-500">Create the administrator account responsible for each organization’s setup.</p>
           <div class="platform-link-body">
-            <img src="/illustrations/administrators.png" width="1536" height="1024" alt="" aria-hidden="true">
+            <img src="/illustrations/administrators.webp" width="960" height="640" loading="lazy" alt="" aria-hidden="true">
             <ul>
               <li v-for="item in ['Assign organization admins', 'Manage administrator access', 'Maintain setup and permissions']" :key="item">
                 <span class="platform-check-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="m5 12 4.5 4.5L19 7" /></svg></span>
@@ -214,7 +214,7 @@ onMounted(loadDashboard)
             <RouterLink to="/analytics" class="app-action-link text-xs font-semibold text-brand">View all →</RouterLink>
           </div>
           <div v-if="!dashboard.recent_sessions.length" class="px-6 py-12 text-center text-sm text-gray-500">
-            <img v-if="isTeacher" class="teacher-sessions-empty-art" src="/illustrations/teacher-sessions-empty.png" width="1536" height="1024" alt="" aria-hidden="true">
+            <img v-if="isTeacher" class="teacher-sessions-empty-art" src="/illustrations/teacher-sessions-empty.webp" width="960" height="640" loading="lazy" alt="" aria-hidden="true">
             <p>No classroom sessions have been recorded yet.</p>
           </div>
           <table v-else class="app-data-table responsive-data-table w-full min-w-[760px] text-sm" :class="isTeacher ? 'teacher-sessions-table' : ''">
@@ -279,7 +279,7 @@ onMounted(loadDashboard)
               </div>
             </div>
             <div v-else class="teacher-engagement-empty py-8 text-center text-sm text-gray-500">
-              <img v-if="isTeacher" src="/illustrations/teacher-engagement-empty.png" width="1536" height="1024" alt="" aria-hidden="true">
+              <img v-if="isTeacher" src="/illustrations/teacher-engagement-empty.webp" width="960" height="640" loading="lazy" alt="" aria-hidden="true">
               <p>No engagement data has been recorded today.</p>
             </div>
           </div>

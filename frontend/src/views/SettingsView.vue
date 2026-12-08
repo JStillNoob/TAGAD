@@ -271,6 +271,35 @@ onMounted(loadSettings)
           </div>
         </form>
       </section>
+
+      <section class="page-card p-6" aria-labelledby="privacy-deletion-title">
+        <div class="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
+          <div>
+            <h3 id="privacy-deletion-title" class="text-sm font-semibold text-navy">Data Privacy &amp; Deletion (RA 10173)</h3>
+            <p class="mt-1 text-xs text-gray-500">
+              Classroom video is processed only in local edge workstation RAM and never uploaded. Default retention windows are 30 days for failed uploads, 180 days for anonymized engagement summaries and system logs, and 365 days for generated reports.
+            </p>
+          </div>
+          <div class="flex flex-wrap gap-2 flex-shrink-0">
+            <RouterLink to="/privacy" class="btn-secondary min-h-11 px-4 py-2 text-xs">Privacy Policy</RouterLink>
+            <RouterLink to="/terms" class="btn-secondary min-h-11 px-4 py-2 text-xs">Terms &amp; Refund Policy</RouterLink>
+          </div>
+        </div>
+        <div class="mt-4 rounded-xl border border-[var(--border)] bg-[var(--bg)]/60 p-4 text-xs text-gray-600 space-y-1.5">
+          <p class="font-semibold text-gray-900">Account deactivation &amp; data erasure requests</p>
+          <p v-if="user?.role === 'teacher'">
+            To deactivate your account or request deletion of your personal profile under RA 10173, contact your Organization Administrator. Completed classroom analytics remain anonymized and contain no student identities.
+          </p>
+          <p v-else-if="user?.role === 'org_admin'">
+            You can deactivate teacher accounts in User Management or archive classrooms, presentations, and sessions anytime. For full institutional data deletion under RA 10173, email
+            <a href="mailto:support@tagad.edu.ph" class="font-semibold text-[var(--primary-dark)] hover:underline">support@tagad.edu.ph</a>.
+          </p>
+          <p v-else>
+            Platform Administrators can archive organizations in Organizations and process verified institutional data erasure requests sent to
+            <a href="mailto:support@tagad.edu.ph" class="font-semibold text-[var(--primary-dark)] hover:underline">support@tagad.edu.ph</a>.
+          </p>
+        </div>
+      </section>
     </div>
   </AppLayout>
 </template>

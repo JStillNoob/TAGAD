@@ -13,21 +13,21 @@ from rest_framework.response import Response
 from rest_framework.views import APIView
 
 from .billing import (
-    PayMongoError,
+    StripeError,
     apply_paid_payment,
-    create_paymongo_checkout_session,
+    create_stripe_checkout_session,
     days_remaining,
     effective_subscription_status,
     ensure_organization_subscription,
-    extract_paymongo_payment_outcome,
+    extract_stripe_payment_outcome,
     generate_invoice_number,
     grace_days_remaining,
     organization_usage,
-    paymongo_configured,
-    paymongo_mode,
-    paymongo_payment_methods,
-    retrieve_paymongo_checkout_session,
-    verify_paymongo_webhook_signature,
+    retrieve_stripe_checkout_session,
+    stripe_configured,
+    stripe_mode,
+    stripe_payment_methods,
+    verify_stripe_webhook_signature,
 )
 from .models import (
     Organization,
@@ -253,16 +253,16 @@ class OrgBillingOverviewView(APIView):
         payments = (
             PaymentRecord.objects.filter(organization=request.user.organization)
             .select_related('organization', 'plan', 'approved_by')
-            .order_by('-created_at', '-pk')[:50]
+            .order_by('-created_at', '-pk')[:200]
         )
         return Response({
             'subscription': _serialize_subscription(subscription, include_usage=True),
             'plans': [_serialize_plan(plan) for plan in plans],
             'payments': [_serialize_payment(item) for item in payments],
-            'paymongo': {
-                'configured': paymongo_configured(),
-                'mode': paymongo_mode(),
-                'methods': paymongo_payment_methods(),
+            'stripe': {
+                'configured': stripe_configured(),
+                'mode': stripe_mode(),
+                'methods': stripe_payment_methods(),
             },
         })
 
@@ -309,11 +309,11 @@ class OrgBillingCheckoutCreateView(APIView):
     permission_classes = [IsOrganizationAdmin]
 
     def post(self, request):
-        if not paymongo_configured():
+        if not stripe_configured():
             raise serializers.ValidationError({
                 'detail': (
-                    'Online PayMongo checkout is not configured on this server yet. '
-                    'Use Institutional Invoice / PO instead or configure PAYMONGO_SECRET_KEY.'
+                    'Online Stripe checkout is not configured on this server yet. '
+                    'Use Institutional Invoice / PO instead or configure STRIPE_SECRET_KEY.'
                 ),
             })
         serializer = OrgCheckoutRequestSerializer(data=request.data)
@@ -325,9 +325,9 @@ class OrgBillingCheckoutCreateView(APIView):
         ).first()
         if plan is None:
             raise serializers.ValidationError({'plan_id': 'Select an active monthly subscription plan.'})
-        if plan.price_php < Decimal('20.00'):
+        if plan.price_php < Decimal('30.00'):
             raise serializers.ValidationError({
-                'plan_id': 'PayMongo checkout requires a paid plan of at least PHP 20.00.',
+                'plan_id': 'Stripe checkout requires a paid plan of at least PHP 30.00.',
             })
 
         subscription = ensure_organization_subscription(request.user.organization)
@@ -339,7 +339,7 @@ class OrgBillingCheckoutCreateView(APIView):
             invoice_number=invoice_number,
             amount_php=plan.price_php,
             currency='PHP',
-            method=PaymentRecord.Method.PAYMONGO_CHECKOUT,
+            method=PaymentRecord.Method.STRIPE_CHECKOUT,
             status=PaymentRecord.Status.PENDING,
             reference_number=invoice_number,
             created_by=request.user,
@@ -349,17 +349,15 @@ class OrgBillingCheckoutCreateView(APIView):
         success_url = f'{frontend_base}/billing?checkout=success&invoice={invoice_number}'
         cancel_url = f'{frontend_base}/billing?checkout=cancelled&invoice={invoice_number}'
         billing_email = request.user.organization.contact_email or request.user.email
-        billing_name = request.user.organization.organization_name
 
         try:
-            checkout = create_paymongo_checkout_session(
+            checkout = create_stripe_checkout_session(
                 record,
                 success_url=success_url,
                 cancel_url=cancel_url,
                 billing_email=billing_email,
-                billing_name=billing_name,
             )
-        except PayMongoError as error:
+        except StripeError as error:
             record.status = PaymentRecord.Status.FAILED
             record.notes = str(error)[:500]
             record.save(update_fields=['status', 'notes', 'updated_at'])
@@ -371,7 +369,7 @@ class OrgBillingCheckoutCreateView(APIView):
         record = PaymentRecord.objects.select_related('organization', 'plan', 'approved_by').get(pk=record.pk)
         _log_billing(
             request,
-            f'Started PayMongo checkout {record.invoice_number} for {plan.name} (PHP {plan.price_php:.2f}).',
+            f'Started Stripe checkout {record.invoice_number} for {plan.name} (PHP {plan.price_php:.2f}).',
         )
         return Response(
             {
@@ -403,15 +401,15 @@ class OrgBillingCheckoutVerifyView(APIView):
             })
         if not record.provider_session_id:
             raise serializers.ValidationError({
-                'detail': 'This invoice is not linked to a PayMongo checkout session.',
+                'detail': 'This invoice is not linked to a Stripe checkout session.',
             })
 
         try:
-            attributes = retrieve_paymongo_checkout_session(record.provider_session_id)
-        except PayMongoError as error:
+            session_data = retrieve_stripe_checkout_session(record.provider_session_id)
+        except StripeError as error:
             raise serializers.ValidationError({'detail': str(error)}) from error
 
-        outcome = extract_paymongo_payment_outcome(attributes)
+        outcome = extract_stripe_payment_outcome(session_data)
         if outcome['is_paid']:
             record, applied = apply_paid_payment(
                 record,
@@ -421,7 +419,7 @@ class OrgBillingCheckoutVerifyView(APIView):
             if applied:
                 _log_billing(
                     request,
-                    f'Confirmed PayMongo payment {record.invoice_number} for {record.plan.name}.',
+                    f'Confirmed Stripe payment {record.invoice_number} for {record.plan.name}.',
                 )
         subscription = ensure_organization_subscription(request.user.organization)
         record = PaymentRecord.objects.select_related('organization', 'plan', 'approved_by').get(pk=record.pk)
@@ -433,13 +431,13 @@ class OrgBillingCheckoutVerifyView(APIView):
         })
 
 
-class PayMongoWebhookView(APIView):
+class StripeWebhookView(APIView):
     authentication_classes = []
     permission_classes = [AllowAny]
 
     def post(self, request):
-        signature = request.headers.get('Paymongo-Signature', '')
-        if not verify_paymongo_webhook_signature(request.body, signature):
+        signature = request.headers.get('Stripe-Signature', '')
+        if not verify_stripe_webhook_signature(request.body, signature):
             return Response(
                 {'detail': 'Invalid webhook signature.'},
                 status=status.HTTP_403_FORBIDDEN,
@@ -449,13 +447,12 @@ class PayMongoWebhookView(APIView):
         except ValueError:
             return Response({'detail': 'Invalid JSON payload.'}, status=status.HTTP_400_BAD_REQUEST)
 
-        event_attrs = ((payload.get('data') or {}).get('attributes') or {})
-        event_type = event_attrs.get('type') or ''
-        if event_type != 'checkout_session.payment.paid':
+        event_type = payload.get('type') or ''
+        if event_type not in ('checkout.session.completed', 'checkout.session.async_payment_succeeded'):
             return Response({'received': True, 'ignored': True})
 
-        checkout_data = event_attrs.get('data') or {}
-        session_id = checkout_data.get('id') or ''
+        session_obj = (payload.get('data') or {}).get('object') or {}
+        session_id = session_obj.get('id') or ''
         if not session_id:
             return Response({'received': True, 'ignored': True})
 
@@ -467,7 +464,10 @@ class PayMongoWebhookView(APIView):
         if record is None:
             return Response({'received': True, 'matched': False})
 
-        outcome = extract_paymongo_payment_outcome(checkout_data.get('attributes') or {})
+        outcome = extract_stripe_payment_outcome(session_obj)
+        if not outcome['is_paid']:
+            return Response({'received': True, 'matched': True, 'applied': False})
+
         record, applied = apply_paid_payment(
             record,
             provider_payment_id=outcome['provider_payment_id'],

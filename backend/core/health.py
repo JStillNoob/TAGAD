@@ -4,6 +4,7 @@ from uuid import uuid4
 
 from asgiref.sync import async_to_sync
 from channels.layers import get_channel_layer
+from django.core.cache import cache
 from django.core.files.base import ContentFile
 from django.core.files.storage import default_storage
 from django.db import connection
@@ -52,6 +53,16 @@ async def _websocket_round_trip():
     return received == message
 
 
+def check_cache():
+    key = f'tagad:health:{uuid4().hex}'
+    token = uuid4().hex
+    try:
+        cache.set(key, token, timeout=10)
+        return cache.get(key) == token
+    finally:
+        cache.delete(key)
+
+
 def check_websocket():
     return async_to_sync(_websocket_round_trip)()
 
@@ -62,6 +73,7 @@ def run_readiness_checks(logger):
     }
     dependencies = (
         ('postgresql', check_database),
+        ('cache', check_cache),
         ('file_storage', check_storage),
         ('presentation_converter', check_presentation_converter),
         ('websocket', check_websocket),

@@ -1,6 +1,8 @@
 from unittest.mock import patch
 
-from django.test import TestCase
+from django.test import TestCase, override_settings
+
+from core.health import check_cache
 
 
 class OperationalHealthTests(TestCase):
@@ -14,6 +16,7 @@ class OperationalHealthTests(TestCase):
     @patch('core.health.check_websocket', return_value=True)
     @patch('core.health.check_presentation_converter', return_value=True)
     @patch('core.health.check_storage', return_value=True)
+    @patch('core.health.check_cache', return_value=True)
     @patch('core.health.check_database', return_value=True)
     def test_readiness_reports_each_required_component(self, *_checks):
         response = self.client.get('/api/health/ready/')
@@ -23,6 +26,7 @@ class OperationalHealthTests(TestCase):
         self.assertEqual(response.json()['checks'], {
             'django': {'status': 'ok'},
             'postgresql': {'status': 'ok'},
+            'cache': {'status': 'ok'},
             'file_storage': {'status': 'ok'},
             'presentation_converter': {'status': 'ok'},
             'websocket': {'status': 'ok'},
@@ -31,6 +35,7 @@ class OperationalHealthTests(TestCase):
     @patch('core.health.check_websocket', return_value=True)
     @patch('core.health.check_presentation_converter', return_value=True)
     @patch('core.health.check_storage', side_effect=RuntimeError('password=do-not-log'))
+    @patch('core.health.check_cache', return_value=True)
     @patch('core.health.check_database', return_value=True)
     def test_readiness_identifies_failure_without_exposing_exception(self, *_checks):
         response = self.client.get('/api/health/ready/')
@@ -39,6 +44,12 @@ class OperationalHealthTests(TestCase):
         self.assertEqual(response.json()['status'], 'unavailable')
         self.assertEqual(response.json()['checks']['file_storage'], {'status': 'failed'})
         self.assertNotIn('do-not-log', response.content.decode())
+
+    @override_settings(
+        CACHES={'default': {'BACKEND': 'django.core.cache.backends.locmem.LocMemCache'}},
+    )
+    def test_cache_health_round_trip_succeeds(self):
+        self.assertTrue(check_cache())
 
     def test_invalid_caller_request_id_is_replaced(self):
         response = self.client.get(

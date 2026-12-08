@@ -351,7 +351,7 @@ onMounted(loadAll)
             <button type="button" class="btn-secondary" @click="openCreatePlan">Add Plan</button>
           </div>
         </div>
-        <img src="/illustrations/platform-hero.png" width="1536" height="1024" alt="" aria-hidden="true" class="platform-management-hero-art">
+        <img src="/illustrations/platform-hero.webp" width="960" height="640" alt="" aria-hidden="true" class="platform-management-hero-art">
       </section>
 
       <p v-if="pageError" class="rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700" role="alert">{{ pageError }}</p>
@@ -414,6 +414,7 @@ onMounted(loadAll)
           <label class="platform-filter-field">
             <span>Search</span>
             <span class="platform-search-field">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="11" cy="11" r="7" /><path d="m16 16 4 4" /></svg>
               <input v-model="subSearch" type="search" placeholder="School name, code, or plan…" />
             </span>
           </label>
@@ -485,6 +486,7 @@ onMounted(loadAll)
           <label class="platform-filter-field">
             <span>Search</span>
             <span class="platform-search-field">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="11" cy="11" r="7" /><path d="m16 16 4 4" /></svg>
               <input v-model="paymentSearch" type="search" placeholder="Invoice #, reference, or school…" />
             </span>
           </label>

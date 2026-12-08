@@ -3,6 +3,7 @@ from decimal import Decimal
 import hashlib
 import hmac
 import json
+import time
 from unittest.mock import patch
 
 from django.test import override_settings
@@ -344,10 +345,10 @@ class BillingAndQuotaTests(APITestCase):
         self.assertEqual(analytics_resp.status_code, 200)
 
     @override_settings(
-        PAYMONGO_SECRET_KEY='',
-        PAYMONGO_WEBHOOK_SECRET='',
+        STRIPE_SECRET_KEY='',
+        STRIPE_WEBHOOK_SECRET='',
     )
-    def test_paymongo_unconfigured_returns_actionable_error(self):
+    def test_stripe_unconfigured_returns_actionable_error(self):
         self.client.force_authenticate(self.org_admin_a)
         resp = self.client.post(
             reverse('org-billing-checkout'),
@@ -358,32 +359,26 @@ class BillingAndQuotaTests(APITestCase):
         self.assertIn('not configured', str(resp.data))
 
     @override_settings(
-        PAYMONGO_SECRET_KEY='sk_test_dummy_key',
-        PAYMONGO_WEBHOOK_SECRET='whsk_test_secret_123',
+        STRIPE_SECRET_KEY='sk_test_dummy_key',
+        STRIPE_WEBHOOK_SECRET='whsec_test_secret_123',
         FRONTEND_URL='http://localhost:5173',
     )
-    @patch('core.billing_views.retrieve_paymongo_checkout_session')
-    @patch('core.billing_views.create_paymongo_checkout_session')
-    def test_paymongo_checkout_verify_and_signed_webhook_idempotency(
+    @patch('core.billing_views.retrieve_stripe_checkout_session')
+    @patch('core.billing_views.create_stripe_checkout_session')
+    def test_stripe_checkout_verify_and_signed_webhook_idempotency(
         self,
         mock_create_checkout,
         mock_retrieve_checkout,
     ):
         mock_create_checkout.return_value = {
             'session_id': 'cs_test_abc123',
-            'checkout_url': 'https://checkout.paymongo.com/cs_test_abc123',
+            'checkout_url': 'https://checkout.stripe.com/c/pay/cs_test_abc123',
         }
         mock_retrieve_checkout.return_value = {
+            'id': 'cs_test_abc123',
             'payment_status': 'paid',
-            'payments': [
-                {
-                    'id': 'pay_test_999',
-                    'attributes': {
-                        'status': 'paid',
-                        'source': {'type': 'gcash'},
-                    },
-                },
-            ],
+            'payment_intent': 'pi_test_999',
+            'payment_method_types': ['card'],
         }
 
         self.client.force_authenticate(self.org_admin_a)
@@ -394,48 +389,44 @@ class BillingAndQuotaTests(APITestCase):
         )
         self.assertEqual(checkout_resp.status_code, 201)
         invoice_number = checkout_resp.data['payment']['invoice_number']
-        self.assertEqual(checkout_resp.data['checkout_url'], 'https://checkout.paymongo.com/cs_test_abc123')
+        self.assertEqual(checkout_resp.data['checkout_url'], 'https://checkout.stripe.com/c/pay/cs_test_abc123')
 
         # Webhook with bad signature fails closed (403)
         webhook_payload = json.dumps({
+            'type': 'checkout.session.completed',
             'data': {
-                'attributes': {
-                    'type': 'checkout_session.payment.paid',
-                    'data': {
-                        'id': 'cs_test_abc123',
-                        'attributes': mock_retrieve_checkout.return_value,
-                    },
-                },
+                'object': mock_retrieve_checkout.return_value,
             },
         }).encode('utf-8')
+        ts = str(int(time.time()))
         self.client.force_authenticate(None)
         bad_sig = self.client.post(
-            reverse('paymongo-webhook'),
+            reverse('stripe-webhook'),
             data=webhook_payload,
             content_type='application/json',
-            HTTP_PAYMONGO_SIGNATURE='t=1700000000,te=deadbeef',
+            HTTP_STRIPE_SIGNATURE=f't={ts},v1=deadbeef',
         )
         self.assertEqual(bad_sig.status_code, 403)
 
-        # Valid signed webhook activates subscription and maps GCash method
-        ts = '1700000000'
+        # Valid signed Stripe webhook activates subscription and maps Card method
         sig = hmac.new(
-            b'whsk_test_secret_123',
+            b'whsec_test_secret_123',
             f'{ts}.{webhook_payload.decode("utf-8")}'.encode('utf-8'),
             hashlib.sha256,
         ).hexdigest()
         good_webhook = self.client.post(
-            reverse('paymongo-webhook'),
+            reverse('stripe-webhook'),
             data=webhook_payload,
             content_type='application/json',
-            HTTP_PAYMONGO_SIGNATURE=f't={ts},te={sig}',
+            HTTP_STRIPE_SIGNATURE=f't={ts},v1={sig}',
         )
         self.assertEqual(good_webhook.status_code, 200)
         self.assertTrue(good_webhook.data['applied'])
 
         record = PaymentRecord.objects.get(invoice_number=invoice_number)
         self.assertEqual(record.status, PaymentRecord.Status.PAID)
-        self.assertEqual(record.method, PaymentRecord.Method.PAYMONGO_GCASH)
+        self.assertEqual(record.method, PaymentRecord.Method.STRIPE_CARD)
+        self.assertEqual(record.provider_payment_id, 'pi_test_999')
         self.sub_a.refresh_from_db()
         self.assertEqual(self.sub_a.plan.code, 'standard')
         period_end_after_webhook = self.sub_a.current_period_end

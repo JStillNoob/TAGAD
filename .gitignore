@@ -17,6 +17,7 @@ frontend/.vite/
 **/.env.*
 !.env.example
 !**/.env.example
+!**/.env.prod.example
 
 # Python / Django
 backend/venv/

@@ -16,6 +16,8 @@ const OrgBillingView = () => import('../views/OrgBillingView.vue')
 const PlatformBillingView = () => import('../views/PlatformBillingView.vue')
 const ForgotPasswordView = () => import('../views/ForgotPasswordView.vue')
 const ResetPasswordView = () => import('../views/ResetPasswordView.vue')
+const PrivacyPolicyView = () => import('../views/PrivacyPolicyView.vue')
+const TermsView = () => import('../views/TermsView.vue')
 const NotFoundView = () => import('../views/NotFoundView.vue')
 
 export const router = createRouter({
@@ -25,6 +27,8 @@ export const router = createRouter({
     { path: '/register',   component: RegisterView, meta: { public: true } },
     { path: '/forgot-password', component: ForgotPasswordView, meta: { public: true } },
     { path: '/reset-password/:uid/:token', component: ResetPasswordView, meta: { public: true, allowAuthenticated: true } },
+    { path: '/privacy', component: PrivacyPolicyView, meta: { public: true, allowAuthenticated: true } },
+    { path: '/terms', component: TermsView, meta: { public: true, allowAuthenticated: true } },
     { path: '/dashboard',  component: DashboardView },
     { path: '/session',    component: SessionView, meta: { roles: ['org_admin', 'teacher'] } },
     { path: '/analytics',  component: AnalyticsView, meta: { roles: ['org_admin', 'teacher'] } },

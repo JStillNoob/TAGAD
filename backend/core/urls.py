@@ -101,7 +101,7 @@ from .billing_views import (
     OrgBillingCheckoutVerifyView,
     OrgBillingInvoiceCreateView,
     OrgBillingOverviewView,
-    PayMongoWebhookView,
+    StripeWebhookView,
 )
 
 
@@ -158,7 +158,7 @@ urlpatterns = [
     path('billing/invoice/', OrgBillingInvoiceCreateView.as_view(), name='org-billing-invoice'),
     path('billing/checkout/', OrgBillingCheckoutCreateView.as_view(), name='org-billing-checkout'),
     path('billing/checkout/verify/', OrgBillingCheckoutVerifyView.as_view(), name='org-billing-checkout-verify'),
-    path('billing/webhook/paymongo/', PayMongoWebhookView.as_view(), name='paymongo-webhook'),
+    path('billing/webhook/stripe/', StripeWebhookView.as_view(), name='stripe-webhook'),
     path('admin/billing/plans/', AdminSubscriptionPlanListCreateView.as_view(), name='admin-billing-plans'),
     path('admin/billing/plans/<int:pk>/', AdminSubscriptionPlanDetailView.as_view(), name='admin-billing-plan-detail'),
     path('admin/billing/subscriptions/', AdminOrganizationSubscriptionListView.as_view(), name='admin-billing-subscriptions'),

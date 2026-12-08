@@ -174,7 +174,7 @@ test('dashboard report action opens reports and unknown routes have a 404 page',
 
 test('class management exposes one-step room, camera, and subject setup', () => {
   assert.match(classManagementSource, /class-management\/quick-setup\//)
-  assert.match(classesSource, /src="\/illustrations\/classes-hero\.png"/)
+  assert.match(classesSource, /src="\/illustrations\/classes-hero\.webp"/)
   assert.match(classesSource, /class="app-page-hero classes-hero page-card"/)
   assert.match(stylesSource, /\.classes-hero/)
   assert.match(classesSource, />Quick Setup</)

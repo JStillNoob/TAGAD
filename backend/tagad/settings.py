@@ -26,7 +26,11 @@ SECRET_KEY = config('SECRET_KEY')
 # SECURITY WARNING: don't run with debug turned on in production!
 DEBUG = config('DJANGO_DEBUG', default=False, cast=bool)
 
-ALLOWED_HOSTS = []
+ALLOWED_HOSTS = config(
+    'ALLOWED_HOSTS',
+    default='localhost,127.0.0.1' if DEBUG else '',
+    cast=Csv(),
+)
 
 
 # Application definition
@@ -73,9 +77,27 @@ CSRF_TRUSTED_ORIGINS = config(
     ) if DEBUG else '',
     cast=Csv(),
 )
+SECURE_SSL_REDIRECT = config('SECURE_SSL_REDIRECT', default=not DEBUG, cast=bool)
+SECURE_HSTS_SECONDS = config(
+    'SECURE_HSTS_SECONDS',
+    default=31536000 if not DEBUG else 0,
+    cast=int,
+)
+SECURE_HSTS_INCLUDE_SUBDOMAINS = config(
+    'SECURE_HSTS_INCLUDE_SUBDOMAINS',
+    default=not DEBUG,
+    cast=bool,
+)
+SECURE_HSTS_PRELOAD = config('SECURE_HSTS_PRELOAD', default=not DEBUG, cast=bool)
+SECURE_CONTENT_TYPE_NOSNIFF = True
+SECURE_REFERRER_POLICY = 'same-origin'
+X_FRAME_OPTIONS = 'DENY'
+if config('USE_X_FORWARDED_PROTO', default=not DEBUG, cast=bool):
+    SECURE_PROXY_SSL_HEADER = ('HTTP_X_FORWARDED_PROTO', 'https')
 
 MIDDLEWARE = [
     'django.middleware.security.SecurityMiddleware',
+    'whitenoise.middleware.WhiteNoiseMiddleware',
     'core.middleware.RequestIdMiddleware',
     'django.contrib.sessions.middleware.SessionMiddleware',
     'django.middleware.common.CommonMiddleware',
@@ -106,11 +128,29 @@ TEMPLATES = [
 WSGI_APPLICATION = 'tagad.wsgi.application'
 ASGI_APPLICATION = 'tagad.asgi.application'
 
-CHANNEL_LAYERS = {
-    'default': {
-        'BACKEND': 'channels.layers.InMemoryChannelLayer',
-    },
-}
+REDIS_URL = config('REDIS_URL', default='').strip()
+
+if REDIS_URL:
+    CACHES = {
+        'default': {
+            'BACKEND': 'django.core.cache.backends.redis.RedisCache',
+            'LOCATION': REDIS_URL,
+        },
+    }
+    CHANNEL_LAYERS = {
+        'default': {
+            'BACKEND': 'channels_redis.core.RedisChannelLayer',
+            'CONFIG': {
+                'hosts': [REDIS_URL],
+            },
+        },
+    }
+else:
+    CHANNEL_LAYERS = {
+        'default': {
+            'BACKEND': 'channels.layers.InMemoryChannelLayer',
+        },
+    }
 
 ENABLE_PIPELINE_SIMULATOR = config('ENABLE_PIPELINE_SIMULATOR', default=False, cast=bool)
 TAGAD_RECORD_SESSIONS = config('TAGAD_RECORD_SESSIONS', default=False, cast=bool)
@@ -128,12 +168,12 @@ EDGE_AVAILABILITY_TIMEOUT_SECONDS = config(
 ALLOW_DIRECT_CAMERA_PROBE = config(
     'ALLOW_DIRECT_CAMERA_PROBE', default=DEBUG, cast=bool,
 )
-PAYMONGO_SECRET_KEY = config('PAYMONGO_SECRET_KEY', default='')
-PAYMONGO_WEBHOOK_SECRET = config('PAYMONGO_WEBHOOK_SECRET', default='')
-PAYMONGO_API_BASE = config('PAYMONGO_API_BASE', default='https://api.paymongo.com/v1')
-PAYMONGO_PAYMENT_METHODS = config(
-    'PAYMONGO_PAYMENT_METHODS',
-    default='gcash,card,paymaya,qrph',
+STRIPE_SECRET_KEY = config('STRIPE_SECRET_KEY', default='')
+STRIPE_WEBHOOK_SECRET = config('STRIPE_WEBHOOK_SECRET', default='')
+STRIPE_API_BASE = config('STRIPE_API_BASE', default='https://api.stripe.com/v1')
+STRIPE_PAYMENT_METHODS = config(
+    'STRIPE_PAYMENT_METHODS',
+    default='card',
     cast=Csv(),
 )
 SUBSCRIPTION_DEFAULT_GRACE_DAYS = config(
@@ -251,8 +291,9 @@ USE_TZ = True
 # https://docs.djangoproject.com/en/5.2/howto/static-files/
 
 STATIC_URL = 'static/'
+STATIC_ROOT = Path(config('STATIC_ROOT', default=str(BASE_DIR / 'staticfiles')))
 
-MEDIA_ROOT = BASE_DIR / 'media'
+MEDIA_ROOT = Path(config('MEDIA_ROOT', default=str(BASE_DIR / 'media')))
 MEDIA_URL = '/media/'
 PRESENTATION_MAX_UPLOAD_BYTES = config(
     'PRESENTATION_MAX_UPLOAD_BYTES',

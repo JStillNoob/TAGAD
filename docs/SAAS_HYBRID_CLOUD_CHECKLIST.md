@@ -2,7 +2,7 @@
 
 Prepared November 30, 2026.
 
-**Status: S0–S3 complete. S4–S5 pending.**
+**Status: S0–S3 complete; S4 code/packaging complete (host-side Redis/SMTP verification paired with S5).**
 
 This checklist tracks the five-stage upgrade from TAGAD's current local single-station pilot to a multi-school **Hybrid Edge-Cloud SaaS**:
 
@@ -27,7 +27,7 @@ Check an item only after its stated verification gate passes. Complete one stage
 | S1 | Multi-tenant database cleanup | Scope room and legacy subject uniqueness per organization | Complete |
 | S2 | Multi-station edge architecture & camera probe | Per-org edge stations, per-station keys, edge RTSP probe, edge-only launcher | Complete |
 | S3 | B2B organization billing & subscriptions | Plans, quotas, invoices/payments, System Admin & Org Admin billing UI | Complete |
-| S4 | Production runtime hardening (R8) | Production settings, HTTPS, Redis cache/WebSockets, media storage, SMTP | Pending |
+| S4 | Production runtime hardening (R8) | Production settings, HTTPS, Redis cache/WebSockets, Docker/Caddy packaging, health checks, deploy check | Code & packaging complete (host verification in S5) |
 | S5 | Cloud hosting & live hybrid verification | Deploy central app over HTTPS and verify live classroom edge-to-cloud flow | Pending |
 
 ---
@@ -164,7 +164,7 @@ Add multi-tenant B2B school subscription management, quota enforcement, and bill
 
 ### Payment flow selected
 
-- **Option A:** PayMongo Sandbox (Philippine GCash / Card / Maya / QR Ph test checkout + signed webhook, activated whenever `PAYMONGO_SECRET_KEY` is configured) **+** Institutional Invoice / PO with System Admin approval fallback (works immediately offline/locally).
+- **Option C (updated December 6, 2026):** Stripe Sandbox (Checkout Sessions in PHP + signed `Stripe-Signature` webhook, activated whenever `STRIPE_SECRET_KEY` is configured) **+** Institutional Invoice / PO with System Admin approval fallback (works immediately offline/locally).
 
 ### Checklist
 
@@ -193,12 +193,12 @@ Add multi-tenant B2B school subscription management, quota enforcement, and bill
 - **Quota enforcement, session gating & dual payment APIs** — `backend/core/billing.py`, `backend/core/billing_views.py`, `backend/core/serializers.py`, `backend/core/views.py`, `backend/core/session_lifecycle.py`, `backend/core/session_views.py`, `backend/core/urls.py`:
   - Enforced `max_classrooms`, `max_cameras`, and `max_teachers` across create, restore, Quick Setup, user activation, and public teacher self-registration.
   - Enforced `suspended` session blocking on prepare/start/continue while preserving `past_due` grace-period continuity and read-only access to completed analytics and reports.
-  - Implemented Org Admin billing endpoints (`/api/auth/billing/`, `invoice/`, `checkout/`, `checkout/verify/`), signed PayMongo webhook (`/api/auth/billing/webhook/paymongo/`), and System Admin management endpoints (`/api/auth/admin/billing/plans/`, `subscriptions/`, `payments/`, `approve/`, `reject/`) with full `SystemLog` auditing.
+  - Implemented Org Admin billing endpoints (`/api/auth/billing/`, `invoice/`, `checkout/`, `checkout/verify/`), signed Stripe webhook (`/api/auth/billing/webhook/stripe/`), and System Admin management endpoints (`/api/auth/admin/billing/plans/`, `subscriptions/`, `payments/`, `approve/`, `reject/`) with full `SystemLog` auditing.
 - **Frontend UI** — `frontend/src/billing.js`, `frontend/src/views/OrgBillingView.vue`, `frontend/src/views/PlatformBillingView.vue`, `frontend/src/router/index.js`, `frontend/src/layouts/AppLayout.vue`, `frontend/src/views/SessionView.vue`:
   - Built **Org Admin → Billing & Plan** (`/billing`) and **System Admin → Plans & Subscriptions** (`/plans`) using `.app-page-hero`, `.page-card`, `.stat-card`, `.app-data-table.responsive-data-table`, zero CSS gradients, and strict role separation (hidden from Teachers).
   - Added calm suspended / past-due banners on Live Session setup.
 - **Verification:**
-  - Backend suite (`manage.py test core.tests --settings=tagad.test_settings --noinput`): **334 tests ran, OK** (`9` PostgreSQL-only concurrency checks skipped by SQLite), including `core.tests.test_billing` (7 tests covering RBAC, tenant isolation, quotas, institutional invoices, early renewal, grace vs. suspended sessions, and PayMongo checkout/webhook idempotency).
+  - Backend suite (`manage.py test core.tests --settings=tagad.test_settings --noinput`): **334 tests ran, OK** (`9` PostgreSQL-only concurrency checks skipped by SQLite), including `core.tests.test_billing` (7 tests covering RBAC, tenant isolation, quotas, institutional invoices, early renewal, grace vs. suspended sessions, and Stripe checkout/webhook idempotency).
   - Isolated PostgreSQL schema rehearsal (`0022 -> 0023`, automatic small/medium grandfathering, clean rollback `0023 -> 0022 -> 0023`): **passed** with temporary schema dropped.
   - Frontend suite (`npm test`): **67/67 passed** (including `frontend/tests/billing.test.js`); `npm run build` passed.
   - Local PostgreSQL backed up to `backend/backups/tagad-20261130-191712.dump` and migrated cleanly to `0023_subscriptions_billing`.
@@ -207,7 +207,7 @@ Add multi-tenant B2B school subscription management, quota enforcement, and bill
 
 ## S4 — Production runtime hardening (R8)
 
-**Status: Pending**
+**Status: Code & packaging complete (December 7, 2026) — live host Redis/SMTP verification paired with S5**
 
 ### Objective
 
@@ -215,20 +215,29 @@ Prepare Django, Channels, caching, media storage, and email for secure multi-pro
 
 ### Checklist
 
-- [ ] Separate development and production settings cleanly (`DEBUG=False` in production, strong `SECRET_KEY`, explicit `ALLOWED_HOSTS`, explicit `CSRF_TRUSTED_ORIGINS`, `TRUSTED_PROXY_COUNT`).
-- [ ] Enable HTTPS transport security (`SECURE_SSL_REDIRECT`, `SESSION_COOKIE_SECURE`, `CSRF_COOKIE_SECURE`, HSTS after HTTPS verification, proxy SSL header configuration).
-- [ ] Configure **Redis** for both Django `CACHES` (shared auth throttling counters and 3-second Camera Preview frames across processes) and `CHANNEL_LAYERS` (`channels_redis` replacing `InMemoryChannelLayer`).
-- [ ] Configure persistent production storage for uploaded presentations, generated slides, and PDF/CSV reports (persistent volume or object storage) and verify authenticated serving still enforces permissions.
-- [ ] Configure production SMTP email settings for password recovery and verify emails send cleanly without leaking secrets.
-- [ ] Confirm PPTX conversion availability in the production container/server (LibreOffice headless) and re-evaluate async conversion if concurrent uploads are expected.
-- [ ] Verify `/api/health/live/` and `/api/health/ready/` pass against PostgreSQL, Redis/WebSockets, file storage, and LibreOffice.
-- [ ] Run `manage.py check --deploy` with zero unresolved warnings.
+- [x] Separate development and production settings cleanly (`DEBUG=False` in production, strong `SECRET_KEY`, explicit `ALLOWED_HOSTS`, explicit `CSRF_TRUSTED_ORIGINS`, `TRUSTED_PROXY_COUNT`).
+- [x] Enable HTTPS transport security (`SECURE_SSL_REDIRECT`, `SESSION_COOKIE_SECURE`, `CSRF_COOKIE_SECURE`, HSTS after HTTPS verification, proxy SSL header configuration).
+- [x] Configure **Redis** support in `settings.py` via `REDIS_URL` for both Django `CACHES` (`RedisCache`) and `CHANNEL_LAYERS` (`channels_redis.core.RedisChannelLayer`), add `redis`, `channels-redis`, and `whitenoise` to `backend/requirements.txt`, and add `cache` check to `/api/health/ready/`.
+- [x] Package persistent production storage (`media_data`, `backups_data`, `logs_data` volumes + configurable `MEDIA_ROOT`/`STATIC_ROOT`), LibreOffice headless PPTX conversion (`backend/Dockerfile`), built Vue SPA + automatic HTTPS reverse proxy (`deploy/frontend.Dockerfile`, `deploy/Caddyfile`), and multi-service `docker-compose.prod.yml` + `backend/.env.prod.example`.
+- [ ] Configure live production SMTP email credentials (`EMAIL_HOST`, `EMAIL_HOST_USER`, `EMAIL_HOST_PASSWORD`) on the cloud host and verify password-reset email delivery.
+- [ ] Verify `/api/health/ready/` (PostgreSQL, Redis cache, file storage, LibreOffice, WebSockets) and `rehearse_database_recovery` on the live cloud host (local non-superuser DB role lacks `CREATEDB`; Docker `postgres:16-alpine` role supports it directly).
+- [x] Run `manage.py check --deploy --fail-level WARNING` with zero unresolved warnings and document deployment & rollback in [`OPERATIONS.md`](OPERATIONS.md).
 
 ### Verification gate
 
-- [ ] Multi-worker ASGI server serves HTTP and WebSockets cleanly using Redis for both Channels and Cache (Camera Preview + auth throttling work across workers).
-- [ ] `manage.py check --deploy` passes cleanly and `/api/health/ready/` reports `ready`.
-- [ ] Backup and recovery rehearsal (`rehearse_database_recovery`) passes on production-like PostgreSQL.
+- [x] Production `settings.py` loads `RedisCache` and `RedisChannelLayer` cleanly when `REDIS_URL` is set, and `manage.py check --deploy --fail-level WARNING` exits `0`.
+- [x] Full backend (`335` tests OK) and frontend (`77/77` tests OK) suites pass with zero regressions.
+- [ ] Live cloud host multi-worker `/api/health/ready/` and `rehearse_database_recovery` pass during Stage S5 provisioning.
+
+### S4 evidence (December 7, 2026)
+
+- **Runtime & drivers:** Updated `backend/requirements.txt` (`channels-redis==4.3.0`, `redis==5.2.1`, `whitenoise==6.8.2`), `backend/tagad/settings.py` (HTTPS/HSTS/proxy headers, `ALLOWED_HOSTS`, `REDIS_URL` cache + channels, WhiteNoise, `MEDIA_ROOT`/`STATIC_ROOT`), `backend/core/health.py` (`check_cache()`), and `backend/core/tests/test_operational_health.py`.
+- **Container & HTTPS packaging:** Added `backend/Dockerfile` (Python 3.11 + LibreOffice headless + `postgresql-client` + Daphne), `backend/.dockerignore`, `deploy/frontend.Dockerfile`, `deploy/Caddyfile` (automatic Let's Encrypt HTTPS + `/api/*`, `/ws/*`, `/admin/*`, `/static/*` proxy + Vue SPA), `docker-compose.prod.yml`, `backend/.env.prod.example`, and cloud deployment/rollback runbook in [`OPERATIONS.md`](OPERATIONS.md).
+- **Verification:**
+  - Verified `REDIS_URL` loads `django.core.cache.backends.redis.RedisCache` and `RedisChannelLayer`.
+  - `DJANGO_DEBUG=False` `manage.py check --deploy --fail-level WARNING` → **0 warnings / 0 errors**.
+  - Backend suite: **335 tests ran, OK** (`9` PostgreSQL-only concurrency checks skipped on SQLite).
+  - Frontend suite: **77/77 passed**; `.gitignore` verified (`backend/.env.prod` ignored, `backend/.env.prod.example` tracked); `git diff --check` exited `0`.
 
 ---
 

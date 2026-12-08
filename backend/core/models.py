@@ -804,11 +804,8 @@ class OrganizationSubscription(models.Model):
 
 class PaymentRecord(models.Model):
     class Method(models.TextChoices):
-        PAYMONGO_CHECKOUT = 'paymongo_checkout', 'PayMongo Online'
-        PAYMONGO_GCASH = 'paymongo_gcash', 'GCash (PayMongo)'
-        PAYMONGO_CARD = 'paymongo_card', 'Card (PayMongo)'
-        PAYMONGO_MAYA = 'paymongo_maya', 'Maya (PayMongo)'
-        PAYMONGO_QRPH = 'paymongo_qrph', 'QR Ph (PayMongo)'
+        STRIPE_CHECKOUT = 'stripe_checkout', 'Stripe Online'
+        STRIPE_CARD = 'stripe_card', 'Card (Stripe)'
         INSTITUTIONAL_INVOICE = 'institutional_invoice', 'Institutional Invoice / PO'
         ADMIN_GRANT = 'admin_grant', 'System Admin Grant'
 

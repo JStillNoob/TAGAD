@@ -1,0 +1,14 @@
+venv/
+.venv/
+.env
+.env.*
+!.env.example
+!.env.prod.example
+__pycache__/
+*.py[cod]
+*.dump
+backups/
+media/
+logs/
+staticfiles/
+.pytest_cache/

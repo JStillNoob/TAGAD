@@ -52,14 +52,14 @@ export function requestInstitutionalInvoice(payload) {
   })
 }
 
-export function createPayMongoCheckout(planId) {
+export function createStripeCheckout(planId) {
   return apiRequest('/api/auth/billing/checkout/', {
     method: 'POST',
     body: JSON.stringify({ plan_id: planId }),
   })
 }
 
-export function verifyPayMongoCheckout(invoiceNumber) {
+export function verifyStripeCheckout(invoiceNumber) {
   return apiRequest('/api/auth/billing/checkout/verify/', {
     method: 'POST',
     body: JSON.stringify({ invoice_number: invoiceNumber }),

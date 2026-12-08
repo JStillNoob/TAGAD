@@ -14,7 +14,7 @@ defineProps({
     <div class="login-frame">
       <section class="login-brand-panel" aria-labelledby="auth-brand-title">
         <div class="login-brand-content">
-          <img src="/illustrations/login-classroom.png" width="1536" height="1024" alt="" aria-hidden="true" class="login-illustration">
+          <img src="/illustrations/login-classroom.webp" width="960" height="640" alt="" aria-hidden="true" class="login-illustration">
           <h1 id="auth-brand-title" class="login-brand-title">TAGAD</h1>
           <p class="login-brand-accent">{{ accent }}</p>
           <p class="login-brand-copy">{{ description }}</p>
