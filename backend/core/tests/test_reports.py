@@ -141,8 +141,10 @@ class ReportTests(TestCase):
             content = report_file.read()
         self.assertTrue(content.startswith(b'%PDF-'))
         document = pymupdf.open(stream=content, filetype='pdf')
+        page_count = len(document)
         text = ''.join(page.get_text() for page in document)
         document.close()
+        self.assertEqual(page_count, 2)
         self.assertIn('TAGAD', text)
         self.assertIn('Post-Lesson Engagement Report', text)
         self.assertIn('IT-301 - Data Structures', text)
@@ -155,6 +157,7 @@ class ReportTests(TestCase):
         self.assertIn('one camera sample', text)
         self.assertIn('CLASSIFIED COVERAGE', text)
         self.assertIn('INSIGHTS WITHHELD', text)
+        self.assertNotIn('Teaching Recommendations', text)
         self.assertTrue(SystemLog.objects.filter(
             user=self.teacher,
             activity=f'Generated PDF report for classroom session {self.session.pk}.',
@@ -270,3 +273,171 @@ class ReportTests(TestCase):
         self.assertIn(list_response.status_code, (401, 403))
         self.assertIn(options_response.status_code, (401, 403))
         self.assertIn(create_response.status_code, (401, 403))
+
+    def test_pdf_includes_teaching_recommendations_section_when_quality_is_sufficient(self):
+        presentation = Presentation.objects.create(
+            user=self.teacher,
+            title='Trees Deep Dive',
+            file_name='trees-deep-dive.pdf',
+            processing_status=Presentation.ProcessingStatus.READY,
+            total_slides=3,
+        )
+        slide_one = PresentationSlide.objects.create(
+            presentation=presentation,
+            slide_number=1,
+            slide_title='Live Tree Demo',
+        )
+        slide_two = PresentationSlide.objects.create(
+            presentation=presentation,
+            slide_number=2,
+            slide_title='AVL Rotations',
+        )
+        slide_three = PresentationSlide.objects.create(
+            presentation=presentation,
+            slide_number=3,
+            slide_title='Balancing Recap',
+        )
+        started = timezone.now().replace(microsecond=0) - timedelta(minutes=30)
+        sufficient_session = ClassroomSession.objects.create(
+            user=self.teacher,
+            subject=self.subject,
+            presentation=presentation,
+            session_date=timezone.localdate(started),
+            started_at=started,
+            ended_at=started + timedelta(minutes=14),
+        )
+        event_one = SlideEvent.objects.create(
+            session=sufficient_session,
+            slide=slide_one,
+            entered_at=started,
+        )
+        event_two = SlideEvent.objects.create(
+            session=sufficient_session,
+            slide=slide_two,
+            entered_at=started + timedelta(minutes=3),
+        )
+        event_three = SlideEvent.objects.create(
+            session=sufficient_session,
+            slide=slide_three,
+            entered_at=started + timedelta(minutes=10),
+        )
+        for _ in range(2):
+            EngagementSummary.objects.create(
+                event=event_one,
+                engaged_count=7,
+                attentive_count=2,
+                confused_count=1,
+                total_detected=10,
+                average_confidence='90.00',
+                pipeline_version='pipeline-pdf-1',
+            )
+            EngagementSummary.objects.create(
+                event=event_two,
+                engaged_count=2,
+                attentive_count=1,
+                confused_count=6,
+                bored_count=1,
+                total_detected=10,
+                average_confidence='85.00',
+                pipeline_version='pipeline-pdf-1',
+            )
+            EngagementSummary.objects.create(
+                event=event_three,
+                engaged_count=3,
+                attentive_count=2,
+                confused_count=1,
+                disengaged_count=4,
+                total_detected=10,
+                average_confidence='84.00',
+                pipeline_version='pipeline-pdf-1',
+            )
+
+        self.client.force_login(self.teacher)
+        response = self.generate(session=sufficient_session, report_type='pdf')
+
+        self.assertEqual(response.status_code, 201)
+        report = Report.objects.get(pk=response.json()['id'])
+        with default_storage.open(report.report_path, 'rb') as report_file:
+            document = pymupdf.open(stream=report_file.read(), filetype='pdf')
+        pages = [page.get_text() for page in document]
+        document.close()
+
+        self.assertEqual(len(pages), 3)
+        self.assertIn('KEY INSIGHTS', pages[0])
+        self.assertIn('Slide 2 (AVL Rotations) had 60.0% confusion.', pages[0])
+
+        rec_page = ' '.join(pages[1].split())
+        self.assertIn('Teaching Recommendations', rec_page)
+        self.assertIn('SLIDE 2 | CLARIFY CONCEPT | 60.0% confused · 7m', rec_page)
+        self.assertIn('Slide 2 (AVL Rotations) had 60.0% confusion.', rec_page)
+        self.assertIn(
+            'Next session: Break the concept into a step-by-step worked example and pause for a quick comprehension check.',
+            rec_page,
+        )
+        self.assertIn('SLIDE 3 | RESET ATTENTION | 40.0% disengaged · 4m', rec_page)
+        self.assertIn('SLIDE 2 | SPLIT SLIDE | 7m · 30.0% positive focus', rec_page)
+        self.assertIn('SLIDE 1 | KEEP DOING | 90.0% positive focus', rec_page)
+        self.assertIn('Slide-by-Slide Breakdown', pages[2])
+
+    def test_report_filters_summary_options_search_and_inline_pdf_preview(self):
+        older_subject = Subject.objects.create(
+            classroom=self.classroom,
+            teacher=self.teacher,
+            subject_code='IT-309',
+            subject_name='Operating Systems',
+        )
+        older_session = self.create_session(self.teacher, older_subject)
+        older_date = timezone.localdate() - timedelta(days=10)
+        ClassroomSession.objects.filter(pk=older_session.pk).update(session_date=older_date)
+        older_session.refresh_from_db()
+
+        self.client.force_login(self.teacher)
+        pdf_created = self.generate(session=self.session, report_type='pdf').json()
+        csv_created = self.generate(session=older_session, report_type='csv').json()
+
+        summary_response = self.client.get(reverse('report-summary'))
+        self.assertEqual(summary_response.status_code, 200)
+        self.assertEqual(summary_response.json(), {
+            'total': 2,
+            'pdf_count': 1,
+            'csv_count': 1,
+            'latest_session_date': self.session.session_date.isoformat(),
+        })
+
+        only_pdf = self.client.get(reverse('report-list-create'), {'report_type': 'pdf'}).json()
+        self.assertEqual([item['id'] for item in only_pdf['results']], [pdf_created['id']])
+
+        by_search = self.client.get(reverse('report-list-create'), {'search': 'Operating'}).json()
+        self.assertEqual([item['id'] for item in by_search['results']], [csv_created['id']])
+
+        by_date = self.client.get(
+            reverse('report-list-create'),
+            {'date_from': older_date.isoformat(), 'date_to': older_date.isoformat()},
+        ).json()
+        self.assertEqual([item['id'] for item in by_date['results']], [csv_created['id']])
+
+        self.assertEqual(
+            self.client.get(reverse('report-list-create'), {'report_type': 'docx'}).status_code,
+            400,
+        )
+        self.assertEqual(
+            self.client.get(reverse('report-list-create'), {'date_from': 'bad-date'}).status_code,
+            400,
+        )
+
+        options_search = self.client.get(reverse('report-options'), {'search': 'IT-309'}).json()
+        self.assertEqual([item['id'] for item in options_search['results']], [older_session.pk])
+
+        inline_pdf = self.client.get(reverse('report-download', args=[pdf_created['id']]), {'inline': '1'})
+        self.assertEqual(inline_pdf.status_code, 200)
+        self.assertEqual(inline_pdf['Content-Type'], 'application/pdf')
+        self.assertTrue(inline_pdf['Content-Disposition'].startswith('inline;'))
+        inline_pdf.close()
+
+        default_pdf = self.client.get(reverse('report-download', args=[pdf_created['id']]))
+        self.assertTrue(default_pdf['Content-Disposition'].startswith('attachment;'))
+        default_pdf.close()
+
+        inline_csv = self.client.get(reverse('report-download', args=[csv_created['id']]), {'inline': '1'})
+        self.assertTrue(inline_csv['Content-Disposition'].startswith('attachment;'))
+        inline_csv.close()

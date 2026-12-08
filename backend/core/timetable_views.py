@@ -281,6 +281,120 @@ class MyScheduleView(APIView):
         return Response(payload)
 
 
+class TeacherTimetableView(APIView):
+    permission_classes = [IsOrganizationUser]
+
+    def get(self, request):
+        if request.user.role != User.Role.TEACHER:
+            return Response({
+                'terms': [],
+                'selected_term': None,
+                'slots': [],
+                'week_start': None,
+                'week_dates': [],
+            })
+
+        terms = list(
+            AcademicTerm.objects.filter(
+                organization_id=request.user.organization_id,
+                status=AcademicTerm.Status.ACTIVE,
+            ).order_by('-start_date', 'pk')
+        )
+        if not terms:
+            return Response({
+                'terms': [],
+                'selected_term': None,
+                'slots': [],
+                'week_start': None,
+                'week_dates': [],
+            })
+
+        term_param = request.query_params.get('term', '').strip()
+        if term_param:
+            if not term_param.isdigit():
+                raise serializers.ValidationError({'term': 'Select a valid academic term.'})
+            selected_term = next((item for item in terms if item.pk == int(term_param)), None)
+            if selected_term is None:
+                return Response({'detail': 'Not found.'}, status=status.HTTP_404_NOT_FOUND)
+        else:
+            now = timezone.now()
+            assigned_term_ids = set(
+                Subject.objects.filter(
+                    teacher=request.user,
+                    archived_at__isnull=True,
+                    academic_term__in=terms,
+                ).values_list('academic_term_id', flat=True)
+            )
+            selected_term = (
+                next(
+                    (
+                        item for item in terms
+                        if item.pk in assigned_term_ids
+                        and item.end_date >= now.astimezone(ZoneInfo(item.timezone)).date()
+                    ),
+                    None,
+                )
+                or next((item for item in terms if item.pk in assigned_term_ids), None)
+                or terms[0]
+            )
+
+        start_param = request.query_params.get('start', '').strip()
+        if start_param:
+            week_input = ScheduleWeekInput(data={'start': start_param})
+            week_input.is_valid(raise_exception=True)
+            week_start = week_input.validated_data['start']
+        else:
+            local_today = timezone.now().astimezone(ZoneInfo(selected_term.timezone)).date()
+            week_start = local_today - timedelta(days=local_today.weekday())
+
+        slot_rows = ClassSchedule.objects.filter(
+            subject__academic_term=selected_term,
+            subject__teacher=request.user,
+            subject__archived_at__isnull=True,
+            removed=False,
+            dirty=False,
+        ).select_related(
+            'subject__academic_term', 'subject__classroom', 'subject__teacher',
+        ).order_by('weekday', 'start_time', 'pk')
+
+        meetings = {
+            meeting.occurrence_id: meeting
+            for meeting in ClassroomSession.objects.filter(
+                user=request.user,
+                occurrence__isnull=False,
+            ).order_by('pk')
+        }
+        week_rows = published_dates(
+            ScheduledOccurrence.objects.filter(
+                subject__academic_term=selected_term,
+                subject__teacher=request.user,
+                subject__archived_at__isnull=True,
+                local_date__range=(week_start, week_start + timedelta(days=6)),
+            )
+        )
+        week_dates = []
+        for row in week_rows:
+            meeting = meetings.get(row.pk)
+            week_dates.append({
+                **date_data(row, can_manage=False),
+                'meeting_id': meeting.pk if meeting else None,
+                'meeting_status': (
+                    'ended' if meeting.ended_at else 'live' if meeting.started_at else 'preparing'
+                ) if meeting else None,
+            })
+
+        return Response({
+            'terms': AcademicTermSerializer(terms, many=True).data,
+            'selected_term': AcademicTermSerializer(selected_term).data,
+            'slots': [
+                {**SlotInput(slot).data, 'id': slot.pk, 'subject': class_data(slot.subject)}
+                for slot in slot_rows
+            ],
+            'week_start': week_start.isoformat(),
+            'week_dates': week_dates,
+        })
+
+
 class SchedulePilotView(APIView):
     permission_classes = [IsOrganizationUser]
 

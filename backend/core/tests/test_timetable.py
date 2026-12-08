@@ -165,6 +165,31 @@ class ScheduleTests(ScheduleFixtures, TestCase):
         self.assertEqual([row['subject']['id'] for row in dates], [first['subject_id']])
         self.assertFalse(dates[0]['can_cancel'])
 
+    def test_teacher_timetable_returns_only_own_published_slots_and_week_dates(self):
+        own = self.draft('IT23', '08:00', '09:00', teacher=self.teacher, room=self.room)
+        self.draft('MATH', '10:00', '11:00', teacher=self.second_teacher, room=self.second_room, section='B')
+        self.assertEqual(self.publish_term().status_code, 200)
+        self.draft('UNPUB', '13:00', '14:00', teacher=self.teacher, room=self.room, section='C')
+
+        self.client.force_login(self.teacher)
+        url = reverse('teacher-timetable')
+        response = self.client.get(url, {'start': self.monday.isoformat()})
+        self.assertEqual(response.status_code, 200)
+        payload = response.json()
+        self.assertEqual(payload['selected_term']['id'], self.term.pk)
+        self.assertEqual(payload['week_start'], self.monday.isoformat())
+        self.assertEqual([slot['subject']['id'] for slot in payload['slots']], [own['subject_id']])
+        self.assertEqual([row['subject']['id'] for row in payload['week_dates']], [own['subject_id']])
+        self.assertFalse(payload['week_dates'][0]['can_cancel'])
+
+        self.assertEqual(self.client.get(url, {'start': 'invalid-date'}).status_code, 400)
+        self.assertEqual(self.client.get(url, {'term': '99999'}).status_code, 404)
+
+        self.client.force_login(self.admin)
+        admin_payload = self.client.get(url).json()
+        self.assertEqual(admin_payload['slots'], [])
+        self.assertEqual(admin_payload['week_dates'], [])
+
 
 @skipUnless(connection.vendor == 'postgresql', 'Requires PostgreSQL row locks.')
 class SchedulePublicationRaceTests(ScheduleFixtures, TransactionTestCase):

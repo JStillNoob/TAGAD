@@ -1,5 +1,5 @@
-import { apiRequest } from './api'
-import { paginationQuery } from './pagination'
+import { apiRequest } from './api.js'
+import { paginationQuery } from './pagination.js'
 
 export function fetchClassrooms(parameters = {}) {
   return apiRequest(`/api/auth/classrooms/${paginationQuery(parameters)}`)
@@ -88,4 +88,48 @@ export function deleteCamera(id) {
 
 export function restoreCamera(id) {
   return apiRequest(`/api/auth/cameras/${id}/restore/`, { method: 'POST' })
+}
+
+export function classroomReadiness(classroom) {
+  if (!classroom) return { key: 'setup', label: 'Needs setup', badgeClass: 'badge-disengaged' }
+  if (classroom.is_archived) return { key: 'archived', label: 'Archived', badgeClass: 'classes-readiness-archived' }
+  const hasCameras = Number(classroom.camera_count || 0) > 0
+  const hasSubjects = Number(classroom.subject_count || 0) > 0
+  if (hasCameras && hasSubjects) return { key: 'ready', label: 'Ready', badgeClass: 'badge-attentive' }
+  if (!hasCameras && !hasSubjects) return { key: 'setup', label: 'Needs setup', badgeClass: 'badge-disengaged' }
+  if (!hasCameras) return { key: 'camera', label: 'Needs camera', badgeClass: 'badge-confused' }
+  return { key: 'subject', label: 'Needs subject', badgeClass: 'badge-bored' }
+}
+
+export function orderedClassSections({ canManage = false, canSchedule = false, counts = {} } = {}) {
+  const classrooms = { id: 'classrooms', label: 'Classrooms', count: counts.classrooms }
+  const cameras = { id: 'cameras', label: 'Cameras', count: counts.cameras }
+  const subjects = { id: 'subjects', label: canManage ? 'Subjects' : 'My Subjects', count: counts.subjects }
+  if (!canManage) {
+    return [
+      subjects,
+      { id: 'my_schedule', label: 'My Schedule' },
+    ]
+  }
+  return [
+    classrooms,
+    cameras,
+    subjects,
+    ...(canSchedule
+      ? [
+          { id: 'schedule', label: 'Schedule' },
+          { id: 'stations', label: 'Edge Stations' },
+        ]
+      : []),
+  ]
+}
+
+export function fetchTeacherTimetable(parameters = {}) {
+  return apiRequest(`/api/auth/my-schedule/timetable/${paginationQuery(parameters)}`)
+}
+
+export function defaultClassSection({ canManage = false, canSchedule = false, requestedSection = '' } = {}) {
+  const allowed = orderedClassSections({ canManage, canSchedule }).map((section) => section.id)
+  if (requestedSection && allowed.includes(requestedSection)) return requestedSection
+  return canManage ? 'classrooms' : 'subjects'
 }

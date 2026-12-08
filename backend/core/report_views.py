@@ -1,8 +1,9 @@
 from django.core.files.base import ContentFile
 from django.core.files.storage import default_storage
-from django.db.models import Q
+from django.db.models import Count, Max, Q
 from django.http import FileResponse, Http404
 from django.shortcuts import get_object_or_404
+from django.utils.dateparse import parse_date
 from rest_framework import serializers, status
 from rest_framework.response import Response
 from rest_framework.views import APIView
@@ -79,6 +80,16 @@ class ReportOptionsView(APIView):
             ended_at__isnull=False,
             archived_at__isnull=True,
         ).order_by('-started_at')
+        search = request.query_params.get('search', '').strip()
+        if search:
+            sessions = sessions.filter(
+                Q(subject__subject_code__icontains=search)
+                | Q(subject__subject_name__icontains=search)
+                | Q(subject__classroom__room_code__icontains=search)
+                | Q(user__username__icontains=search)
+                | Q(user__first_name__icontains=search)
+                | Q(user__last_name__icontains=search)
+            )
         return paginated_response(request, sessions, lambda page: [
             {
                 **meeting_context(session),
@@ -95,6 +106,25 @@ class ReportOptionsView(APIView):
         ])
 
 
+class ReportSummaryView(APIView):
+    permission_classes = [IsOrganizationUser]
+
+    def get(self, request):
+        summary_data = _reports_for_user(request.user).aggregate(
+            total=Count('id'),
+            pdf_count=Count('id', filter=Q(report_type='pdf')),
+            csv_count=Count('id', filter=Q(report_type='csv')),
+            latest_session_date=Max('session__session_date'),
+        )
+        latest = summary_data['latest_session_date']
+        return Response({
+            'total': summary_data['total'],
+            'pdf_count': summary_data['pdf_count'],
+            'csv_count': summary_data['csv_count'],
+            'latest_session_date': latest.isoformat() if latest else None,
+        })
+
+
 class ReportListCreateView(APIView):
     permission_classes = [IsOrganizationUser]
 
@@ -107,10 +137,27 @@ class ReportListCreateView(APIView):
                 | Q(session__subject__subject_name__icontains=search)
                 | Q(session__subject__classroom__room_code__icontains=search)
                 | Q(generated_by__username__icontains=search)
+                | Q(generated_by__first_name__icontains=search)
+                | Q(generated_by__last_name__icontains=search)
             )
-        report_type = request.query_params.get('report_type', '').strip()
+        report_type = request.query_params.get('report_type', '').strip().lower()
         if report_type:
+            valid_types = {choice for choice, _ in REPORT_TYPES}
+            if report_type not in valid_types:
+                raise serializers.ValidationError({'report_type': 'Select pdf or csv.'})
             reports = reports.filter(report_type=report_type)
+
+        for parameter, lookup in (
+            ('date_from', 'session__session_date__gte'),
+            ('date_to', 'session__session_date__lte'),
+        ):
+            value = request.query_params.get(parameter, '').strip()
+            if value:
+                parsed = parse_date(value)
+                if parsed is None:
+                    raise serializers.ValidationError({parameter: 'Use YYYY-MM-DD format.'})
+                reports = reports.filter(**{lookup: parsed})
+
         return paginated_response(
             request,
             reports,
@@ -152,10 +199,14 @@ class ReportDownloadView(APIView):
         if not default_storage.exists(report.report_path):
             raise Http404
         content_type = 'application/pdf' if report.report_type == 'pdf' else 'text/csv'
+        inline = (
+            report.report_type == 'pdf'
+            and request.query_params.get('inline', '').strip().lower() in {'1', 'true', 'yes'}
+        )
         return FileResponse(
             default_storage.open(report.report_path, 'rb'),
             content_type=content_type,
-            as_attachment=True,
+            as_attachment=not inline,
             filename=_download_name(report),
         )
 

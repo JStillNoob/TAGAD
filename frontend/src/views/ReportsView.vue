@@ -1,10 +1,21 @@
 <script setup>
-import { computed, onMounted, ref } from 'vue'
+import { computed, onMounted, onUnmounted, reactive, ref, watch } from 'vue'
 import AppLayout from '../layouts/AppLayout.vue'
 import AppConfirmDialog from '../components/AppConfirmDialog.vue'
 import PaginationControls from '../components/PaginationControls.vue'
 import SessionTiming from '../components/SessionTiming.vue'
-import { deleteReport, fetchReportOptions, fetchReports, generateReport } from '../reports'
+import {
+  REPORT_DATE_PRESETS,
+  REPORT_FORMAT_OPTIONS,
+  deleteReport,
+  fetchReportOptions,
+  fetchReportSummary,
+  fetchReports,
+  generateReport,
+  reportDatePresetRange,
+  reportPreviewUrl,
+  resolveReportSummary,
+} from '../reports'
 import { lessonState, meetingOutcome } from '../sessionLabels'
 import { useConfirmation } from '../useConfirmation'
 
@@ -12,24 +23,39 @@ const reports = ref([])
 const reportCount = ref(0)
 const reportPage = ref(1)
 const pageSize = 20
+const summary = ref({ total: 0, pdf_count: 0, csv_count: 0, latest_session_date: null })
 const sessions = ref([])
 const optionCount = ref(0)
 const optionPage = ref(1)
+const optionSearch = ref('')
 const selectedSessionId = ref('')
 const loading = ref(true)
+const optionsLoading = ref(false)
 const generating = ref('')
 const error = ref('')
+const filterError = ref('')
 const success = ref('')
+const createdReport = ref(null)
+const activePreset = ref('all')
+const filters = reactive({
+  search: '',
+  report_type: '',
+  date_from: '',
+  date_to: '',
+})
+let reportSearchTimer = null
+let optionSearchTimer = null
+let resettingFilters = false
 const { confirmation, requestConfirmation, acceptConfirmation, cancelConfirmation } = useConfirmation()
 
-const pdfCount = computed(() => reports.value.filter(report => report.report_type === 'pdf').length)
-const csvCount = computed(() => reports.value.filter(report => report.report_type === 'csv').length)
-const latestSession = computed(() => reports.value[0]?.session_date || null)
+const hasActiveFilters = computed(() => (
+  Boolean(filters.search.trim() || filters.report_type || filters.date_from || filters.date_to)
+))
 const summaryCards = computed(() => [
-  { label: 'Total Reports', value: reportCount.value, icon: 'M4 6h16M4 12h16M4 18h10' },
-  { label: 'Polished PDFs', value: pdfCount.value, icon: 'M6 3h8l4 4v14H6z M14 3v5h4 M9 12h6m-6 4h6' },
-  { label: 'Raw CSV Exports', value: csvCount.value, icon: 'M12 3v12m-4-4 4 4 4-4M4 16v4h16v-4' },
-  { label: 'Latest Reported Session', value: formatDate(latestSession.value), date: true, icon: 'M5 5h14v15H5z M8 3v4m8-4v4M5 10h14m-9 4h4' },
+  { label: 'Total Reports', value: summary.value.total, icon: 'M4 6h16M4 12h16M4 18h10' },
+  { label: 'Polished PDFs', value: summary.value.pdf_count, icon: 'M6 3h8l4 4v14H6z M14 3v5h4 M9 12h6m-6 4h6' },
+  { label: 'Raw CSV Exports', value: summary.value.csv_count, icon: 'M12 3v12m-4-4 4 4 4-4M4 16v4h16v-4' },
+  { label: 'Latest Reported Session', value: formatDate(summary.value.latest_session_date), date: true, icon: 'M5 5h14v15H5z M8 3v4m8-4v4M5 10h14m-9 4h4' },
 ])
 
 function formatDate(value) {
@@ -57,17 +83,71 @@ function fieldError(requestError) {
   return first || requestError.message || 'Unable to generate the report.'
 }
 
-async function loadReports(page = reportPage.value) {
+function currentReportQuery(page = reportPage.value) {
+  return {
+    page,
+    search: filters.search.trim(),
+    report_type: filters.report_type,
+    date_from: filters.date_from,
+    date_to: filters.date_to,
+  }
+}
+
+async function fetchFilteredReports(page = reportPage.value, { refreshSummary = false } = {}) {
+  if (filters.date_from && filters.date_to && filters.date_from > filters.date_to) {
+    filterError.value = 'The start date cannot be after the end date.'
+    return
+  }
   loading.value = true
-  error.value = ''
+  filterError.value = ''
   try {
-    const [reportData, sessionData] = await Promise.all([
-      fetchReports({ page }),
-      fetchReportOptions({ page: optionPage.value }),
+    const [reportData, summaryData] = await Promise.all([
+      fetchReports(currentReportQuery(page)),
+      refreshSummary ? fetchReportSummary().catch(() => null) : Promise.resolve(null),
     ])
     reports.value = reportData.results
     reportCount.value = reportData.count
     reportPage.value = page
+    if (summaryData) summary.value = resolveReportSummary(summaryData)
+    else if (refreshSummary) summary.value = resolveReportSummary(reportData)
+  } catch (requestError) {
+    filterError.value = requestError.message || 'Unable to load reports.'
+  } finally {
+    loading.value = false
+  }
+}
+
+async function loadOptions(page = optionPage.value) {
+  optionsLoading.value = true
+  try {
+    const data = await fetchReportOptions({ page, search: optionSearch.value.trim() })
+    optionPage.value = page
+    optionCount.value = data.count
+    sessions.value = data.results
+    if (!sessions.value.some((item) => String(item.id) === selectedSessionId.value)) {
+      selectedSessionId.value = sessions.value.length ? String(sessions.value[0].id) : ''
+    }
+  } catch (requestError) {
+    error.value = requestError.message || 'Unable to load completed sessions.'
+  } finally {
+    optionsLoading.value = false
+  }
+}
+
+async function loadPage(page = reportPage.value) {
+  loading.value = true
+  error.value = ''
+  filterError.value = ''
+  try {
+    const [reportData, sessionData, summaryData] = await Promise.all([
+      fetchReports(currentReportQuery(page)),
+      fetchReportOptions({ page: optionPage.value, search: optionSearch.value.trim() }),
+      fetchReportSummary().catch(() => null),
+    ])
+    reports.value = reportData.results
+    reportCount.value = reportData.count
+    reportPage.value = page
+    summary.value = resolveReportSummary(summaryData || reportData)
     sessions.value = sessionData.results
     optionCount.value = sessionData.count
     if (!selectedSessionId.value && sessions.value.length) selectedSessionId.value = String(sessions.value[0].id)
@@ -78,17 +158,29 @@ async function loadReports(page = reportPage.value) {
   }
 }
 
-async function changeOptionPage(page) {
-  error.value = ''
-  try {
-    const data = await fetchReportOptions({ page })
-    optionPage.value = page
-    optionCount.value = data.count
-    sessions.value = data.results
-    selectedSessionId.value = data.results.length ? String(data.results[0].id) : ''
-  } catch (requestError) {
-    error.value = requestError.message || 'Unable to load completed sessions.'
-  }
+function selectPreset(presetId) {
+  activePreset.value = presetId
+  const range = reportDatePresetRange(presetId)
+  filters.date_from = range.date_from
+  filters.date_to = range.date_to
+  fetchFilteredReports(1)
+}
+
+function onCustomDateChange() {
+  activePreset.value = 'custom'
+  fetchFilteredReports(1)
+}
+
+function resetFilters() {
+  clearTimeout(reportSearchTimer)
+  resettingFilters = true
+  filters.search = ''
+  filters.report_type = ''
+  filters.date_from = ''
+  filters.date_to = ''
+  activePreset.value = 'all'
+  resettingFilters = false
+  fetchFilteredReports(1)
 }
 
 async function createReport(reportType) {
@@ -96,10 +188,12 @@ async function createReport(reportType) {
   generating.value = reportType
   error.value = ''
   success.value = ''
+  createdReport.value = null
   try {
-    await generateReport(Number(selectedSessionId.value), reportType)
+    const created = await generateReport(Number(selectedSessionId.value), reportType)
+    createdReport.value = created
     reportPage.value = 1
-    await loadReports(1)
+    await fetchFilteredReports(1, { refreshSummary: true })
     success.value = reportType === 'pdf'
       ? 'Polished PDF report generated successfully.'
       : 'Raw CSV data generated successfully.'
@@ -118,100 +212,236 @@ async function removeReport(report) {
   })
   if (!confirmed) return
   error.value = ''
+  filterError.value = ''
   try {
     await deleteReport(report.id)
+    if (createdReport.value?.id === report.id) createdReport.value = null
     const remaining = Math.max(0, reportCount.value - 1)
     const finalPage = Math.max(1, Math.ceil(remaining / pageSize))
-    await loadReports(Math.min(reportPage.value, finalPage))
+    await fetchFilteredReports(Math.min(reportPage.value, finalPage), { refreshSummary: true })
     success.value = 'Generated report deleted. The classroom session and analytics were preserved.'
   } catch (requestError) {
     error.value = requestError.message || 'Unable to delete the report.'
   }
 }
 
-onMounted(loadReports)
+watch(() => filters.search, () => {
+  if (resettingFilters) return
+  clearTimeout(reportSearchTimer)
+  reportSearchTimer = setTimeout(() => {
+    fetchFilteredReports(1)
+  }, 300)
+})
+
+watch(() => filters.report_type, () => {
+  if (resettingFilters) return
+  fetchFilteredReports(1)
+})
+
+watch(optionSearch, () => {
+  clearTimeout(optionSearchTimer)
+  optionSearchTimer = setTimeout(() => {
+    loadOptions(1)
+  }, 300)
+})
+
+onMounted(() => loadPage(1))
+onUnmounted(() => {
+  clearTimeout(reportSearchTimer)
+  clearTimeout(optionSearchTimer)
+})
 </script>
 
 <template>
   <AppLayout page-title="Reports">
-    <section class="page-card p-6 mb-6">
-      <div class="flex flex-col xl:flex-row xl:items-end justify-between gap-5">
-        <div class="max-w-2xl">
-          <p class="text-xs font-semibold uppercase tracking-widest text-brand">Post-lesson reporting</p>
-          <h1 class="text-xl font-bold text-navy mt-1">Create a report for each class meeting</h1>
-          <p class="text-sm text-gray-500 mt-2">The PDF is the presentation-ready report for teachers and administrators. CSV is a secondary export for Excel, statistics, and research.</p>
-          <p class="text-sm text-gray-500 mt-2">Each report covers one closed meeting, including classes saved for later. Continued lessons keep a separate report for each meeting.</p>
+    <div class="reports-page max-w-7xl mx-auto space-y-6">
+      <section class="page-card p-6">
+        <div class="flex flex-col xl:flex-row xl:items-end justify-between gap-5">
+          <div class="max-w-2xl">
+            <p class="text-xs font-semibold uppercase tracking-widest text-brand">Post-lesson reporting</p>
+            <h1 class="text-xl font-semibold text-navy mt-1">Create a report for each class meeting</h1>
+            <p class="text-sm text-gray-500 mt-2">The polished PDF includes the Session Summary, Slide-by-Slide Breakdown, and Teaching Recommendations for your next session. CSV exports raw engagement metrics for Excel or research.</p>
+            <p class="text-sm text-gray-500 mt-2">Each report covers one closed meeting, including classes saved for later. Continued lessons keep a separate report for each meeting.</p>
+          </div>
+          <div class="w-full xl:w-[440px] space-y-3">
+            <label class="reports-picker-label">
+              Find closed class meeting
+              <input
+                v-model="optionSearch"
+                type="search"
+                placeholder="Search subject, room, or teacher…"
+                :disabled="Boolean(generating)"
+              >
+            </label>
+            <label class="reports-picker-label">
+              Closed class meeting
+              <select
+                v-model="selectedSessionId"
+                :disabled="loading || optionsLoading || !sessions.length || Boolean(generating)"
+              >
+                <option v-if="!sessions.length" value="">
+                  {{ optionSearch.trim() ? 'No closed meetings match your search' : 'No closed class meetings available' }}
+                </option>
+                <option v-for="session in sessions" :key="session.id" :value="String(session.id)">{{ sessionLabel(session) }}</option>
+              </select>
+            </label>
+          </div>
         </div>
-        <label class="block w-full xl:w-[430px] text-xs font-semibold text-gray-600">
-          Closed class meeting
-          <select
-            v-model="selectedSessionId"
-            class="mt-1.5 w-full rounded-xl border border-gray-200 bg-white px-4 py-2.5 text-sm text-navy outline-none focus:border-brand disabled:bg-gray-50"
-            :disabled="loading || !sessions.length || Boolean(generating)"
-          >
-            <option v-if="!sessions.length" value="">No closed class meetings available</option>
-            <option v-for="session in sessions" :key="session.id" :value="String(session.id)">{{ sessionLabel(session) }}</option>
-          </select>
-        </label>
-      </div>
 
-      <PaginationControls class="mt-4 rounded-xl border border-gray-100" :page="optionPage" :count="optionCount" :page-size="pageSize" :disabled="loading || Boolean(generating)" @change="changeOptionPage" />
+        <PaginationControls class="mt-4 rounded-xl border border-gray-100" :page="optionPage" :count="optionCount" :page-size="pageSize" :disabled="loading || optionsLoading || Boolean(generating)" @change="loadOptions" />
 
-      <div class="flex flex-col sm:flex-row gap-3 mt-5">
-        <button class="btn-primary justify-center disabled:opacity-50" :disabled="!selectedSessionId || Boolean(generating)" @click="createReport('pdf')">
-          <svg xmlns="http://www.w3.org/2000/svg" class="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><path stroke-linecap="round" stroke-linejoin="round" d="M19.5 14.25v-2.625a3.375 3.375 0 0 0-3.375-3.375h-1.5A1.125 1.125 0 0 1 13.5 7.125v-1.5a3.375 3.375 0 0 0-3.375-3.375H8.25m0 12.75h7.5m-7.5 3H12M10.5 2.25H5.625c-.621 0-1.125.504-1.125 1.125v17.25c0 .621.504 1.125 1.125 1.125h12.75c.621 0 1.125-.504 1.125-1.125V11.25a9 9 0 0 0-9-9Z" /></svg>
-          {{ generating === 'pdf' ? 'Building PDF…' : 'Generate polished PDF' }}
-        </button>
-        <button class="inline-flex items-center justify-center gap-2 rounded-lg border border-gray-200 px-4 py-2.5 text-sm font-medium text-gray-600 hover:bg-gray-50 disabled:opacity-50" :disabled="!selectedSessionId || Boolean(generating)" @click="createReport('csv')">
-          <svg xmlns="http://www.w3.org/2000/svg" class="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><path stroke-linecap="round" stroke-linejoin="round" d="M3 16.5v2.25A2.25 2.25 0 0 0 5.25 21h13.5A2.25 2.25 0 0 0 21 18.75V16.5M16.5 12 12 16.5m0 0L7.5 12m4.5 4.5V3" /></svg>
-          {{ generating === 'csv' ? 'Building CSV…' : 'Export raw CSV' }}
-        </button>
-      </div>
-      <p v-if="error" class="mt-4 text-sm text-red-600" role="alert">{{ error }}</p>
-      <p v-if="success" class="mt-4 text-sm text-emerald-600" role="status">{{ success }}</p>
-    </section>
-
-    <section aria-label="Report summary" class="classes-stats grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 mb-6">
-      <div v-for="card in summaryCards" :key="card.label" class="stat-card classes-stat-card report-summary-card">
-        <span class="classes-stat-icon self-center" aria-hidden="true">
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path :d="card.icon" /></svg>
-        </span>
-        <div>
-          <p>{{ card.label }}</p>
-          <strong class="text-right"><span :class="{ 'report-summary-date': card.date }">{{ card.value }}</span></strong>
+        <div class="flex flex-col sm:flex-row gap-3 mt-5">
+          <button type="button" class="btn-primary justify-center disabled:opacity-50" :disabled="!selectedSessionId || Boolean(generating)" @click="createReport('pdf')">
+            <svg xmlns="http://www.w3.org/2000/svg" class="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><path stroke-linecap="round" stroke-linejoin="round" d="M19.5 14.25v-2.625a3.375 3.375 0 0 0-3.375-3.375h-1.5A1.125 1.125 0 0 1 13.5 7.125v-1.5a3.375 3.375 0 0 0-3.375-3.375H8.25m0 12.75h7.5m-7.5 3H12M10.5 2.25H5.625c-.621 0-1.125.504-1.125 1.125v17.25c0 .621.504 1.125 1.125 1.125h12.75c.621 0 1.125-.504 1.125-1.125V11.25a9 9 0 0 0-9-9Z" /></svg>
+            {{ generating === 'pdf' ? 'Building PDF…' : 'Generate polished PDF' }}
+          </button>
+          <button type="button" class="btn-secondary justify-center disabled:opacity-50" :disabled="!selectedSessionId || Boolean(generating)" @click="createReport('csv')">
+            <svg xmlns="http://www.w3.org/2000/svg" class="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><path stroke-linecap="round" stroke-linejoin="round" d="M3 16.5v2.25A2.25 2.25 0 0 0 5.25 21h13.5A2.25 2.25 0 0 0 21 18.75V16.5M16.5 12 12 16.5m0 0L7.5 12m4.5 4.5V3" /></svg>
+            {{ generating === 'csv' ? 'Building CSV…' : 'Export raw CSV' }}
+          </button>
         </div>
-      </div>
-    </section>
 
-    <section class="page-card">
-      <div class="px-6 py-5 border-b border-gray-50">
-        <h3 class="text-sm font-semibold text-navy">Generated Reports</h3>
-        <p class="text-xs text-gray-400 mt-0.5">Only sessions available to your account are shown</p>
-      </div>
-      <div v-if="loading" class="p-12 text-center text-sm text-gray-400">Loading reports…</div>
-      <div v-else-if="error && !reports.length" class="p-12 text-center">
-        <p class="text-sm text-red-600">{{ error }}</p>
-        <button class="btn-secondary mt-4" @click="loadReports()">Try again</button>
-      </div>
-      <div v-else-if="!reports.length" class="p-12 text-center">
-        <h3 class="font-semibold text-navy">No reports generated yet</h3>
-        <p class="text-sm text-gray-400 mt-2">Choose a completed session above and generate your first polished PDF.</p>
-      </div>
-      <div v-else class="overflow-x-auto responsive-data-scroll">
-        <table class="app-data-table responsive-data-table w-full text-sm">
-          <thead><tr class="border-b border-gray-50"><th v-for="heading in ['Report', 'Class', 'Generated', 'Actions']" :key="heading" class="text-left px-6 py-3 text-xs font-semibold text-gray-400 uppercase tracking-wide">{{ heading }}</th></tr></thead>
-          <tbody class="divide-y divide-gray-50">
-            <tr v-for="report in reports" :key="report.id" class="hover:bg-gray-50/50 transition-colors">
-              <td class="px-6 py-3.5" data-label="Report" data-primary><p class="font-medium text-navy">{{ report.report_name }}</p><span class="inline-block mt-1 px-1.5 py-0.5 rounded text-xs font-semibold" :style="{ background: formatStyle(report.format).bg, color: formatStyle(report.format).color }">{{ report.format }}</span><p class="mt-1 break-all font-mono text-xs text-gray-400">{{ report.file_name }}</p></td>
-              <td class="px-6 py-3.5" data-label="Class"><p class="font-medium text-navy">{{ report.subject_code }} <span class="font-normal text-gray-400">— {{ report.subject_name }}</span></p><p class="text-xs text-gray-400 mt-0.5">{{ report.classroom }} · {{ formatDate(report.session_date) }} · Class #{{ report.session }}</p><p class="mt-1 text-xs text-gray-500">{{ meetingOutcome(report) }}<template v-if="report.lesson_id"> · Lesson {{ lessonState(report) }}</template></p><SessionTiming :session="report" /><RouterLink v-if="report.lesson_id" class="app-action-link text-xs font-semibold text-brand underline" :to="{ path: '/session', query: { lesson: report.lesson_id } }">Lesson history</RouterLink></td>
-              <td class="px-6 py-3.5 text-gray-500" data-label="Generated"><span class="block">{{ report.generated_by }}</span><span class="mt-1 block text-xs text-gray-400">{{ formatDateTime(report.generated_at) }}</span></td>
-              <td class="px-6 py-3.5 text-right" data-label="Actions" data-actions><div class="flex justify-end gap-2"><a :href="report.download_url" download class="inline-flex min-h-11 items-center gap-2 rounded-lg px-3 py-2 text-sm font-medium text-brand hover:bg-brand-light"><svg xmlns="http://www.w3.org/2000/svg" class="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><path stroke-linecap="round" stroke-linejoin="round" d="M3 16.5v2.25A2.25 2.25 0 0 0 5.25 21h13.5A2.25 2.25 0 0 0 21 18.75V16.5M16.5 12 12 16.5m0 0L7.5 12m4.5 4.5V3" /></svg>Download</a><button type="button" class="rounded-lg px-3 py-2 text-sm font-medium text-red-600 hover:bg-red-50" @click="removeReport(report)">Delete</button></div></td>
-            </tr>
-          </tbody>
-        </table>
-      </div>
-      <PaginationControls :page="reportPage" :count="reportCount" :page-size="pageSize" :disabled="loading" @change="loadReports" />
-    </section>
+        <p v-if="error" class="mt-4 rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700" role="alert">{{ error }}</p>
+        <div v-if="success" class="reports-success-banner mt-4" role="status">
+          <div>
+            <p class="text-sm font-semibold">{{ success }}</p>
+            <p v-if="createdReport" class="mt-0.5 text-xs">{{ createdReport.subject_code }} · {{ createdReport.file_name }}</p>
+          </div>
+          <div v-if="createdReport" class="flex flex-wrap gap-2">
+            <a v-if="reportPreviewUrl(createdReport)" :href="reportPreviewUrl(createdReport)" target="_blank" rel="noopener" class="btn-secondary">Preview PDF</a>
+            <a :href="createdReport.download_url" download class="btn-primary">Download now</a>
+            <RouterLink class="btn-secondary" :to="{ path: '/analytics', query: { session: createdReport.session } }">View Analytics</RouterLink>
+          </div>
+        </div>
+      </section>
+
+      <section aria-label="Report summary" class="classes-stats grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4">
+        <div v-for="card in summaryCards" :key="card.label" class="stat-card classes-stat-card report-summary-card">
+          <span class="classes-stat-icon self-center" aria-hidden="true">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path :d="card.icon" /></svg>
+          </span>
+          <div>
+            <p>{{ card.label }}</p>
+            <strong class="text-right"><span :class="{ 'report-summary-date': card.date }">{{ card.value }}</span></strong>
+          </div>
+        </div>
+      </section>
+
+      <section class="page-card overflow-hidden">
+        <div class="logs-header px-6 py-5 border-b">
+          <div class="logs-header-row">
+            <div>
+              <h2 class="logs-title">Generated Reports</h2>
+              <p class="logs-subtitle">Filter by class date, format, or keyword. Only sessions available to your account are shown.</p>
+            </div>
+            <div class="logs-header-actions">
+              <button type="button" class="btn-secondary" :disabled="loading" @click="fetchFilteredReports(reportPage, { refreshSummary: true })">Refresh</button>
+            </div>
+          </div>
+
+          <div class="logs-presets" role="group" aria-label="Quick session date ranges">
+            <button
+              v-for="preset in REPORT_DATE_PRESETS"
+              :key="preset.id"
+              type="button"
+              class="logs-preset-btn"
+              :class="{ active: activePreset === preset.id }"
+              :aria-pressed="activePreset === preset.id"
+              :disabled="loading"
+              @click="selectPreset(preset.id)"
+            >
+              {{ preset.label }}
+            </button>
+          </div>
+
+          <form class="logs-filters" @submit.prevent="fetchFilteredReports(1)">
+            <label class="logs-filter-field logs-filter-search">
+              Search
+              <input
+                v-model="filters.search"
+                type="search"
+                placeholder="Search subject, room, or generated by…"
+              >
+            </label>
+            <label class="logs-filter-field">
+              Format
+              <select v-model="filters.report_type" aria-label="Filter by format">
+                <option v-for="option in REPORT_FORMAT_OPTIONS" :key="option.value || 'all'" :value="option.value">
+                  {{ option.label }}
+                </option>
+              </select>
+            </label>
+            <label class="logs-filter-field">
+              Class From
+              <input v-model="filters.date_from" type="date" @change="onCustomDateChange">
+            </label>
+            <label class="logs-filter-field">
+              Class To
+              <input v-model="filters.date_to" type="date" @change="onCustomDateChange">
+            </label>
+            <div class="logs-filter-reset">
+              <button type="button" class="btn-secondary w-full justify-center" :disabled="loading || !hasActiveFilters" @click="resetFilters">
+                Reset
+              </button>
+            </div>
+          </form>
+
+          <p v-if="filterError" class="mt-4 rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700" role="alert">{{ filterError }}</p>
+        </div>
+
+        <div v-if="loading" class="p-12 text-center text-sm text-gray-400" role="status">Loading reports…</div>
+        <div v-else-if="filterError && !reports.length" class="p-12 text-center">
+          <p class="text-sm text-red-600">{{ filterError }}</p>
+          <button type="button" class="btn-secondary mt-4" @click="fetchFilteredReports(1)">Try again</button>
+        </div>
+        <div v-else-if="!reports.length" class="p-12 text-center">
+          <h3 class="font-semibold text-navy">{{ hasActiveFilters ? 'No reports match these filters' : 'No reports generated yet' }}</h3>
+          <p class="text-sm text-gray-400 mt-2">
+            {{ hasActiveFilters ? 'Try widening the class date range or resetting your search and format filters.' : 'Choose a completed session above and generate your first polished PDF.' }}
+          </p>
+          <button v-if="hasActiveFilters" type="button" class="btn-secondary mt-4" @click="resetFilters">Reset filters</button>
+        </div>
+        <div v-else class="overflow-x-auto responsive-data-scroll">
+          <table class="app-data-table responsive-data-table logs-table w-full text-sm">
+            <thead>
+              <tr>
+                <th v-for="heading in ['Report', 'Class', 'Generated', 'Actions']" :key="heading" class="text-left px-6 py-3 text-xs font-semibold uppercase tracking-wide">{{ heading }}</th>
+              </tr>
+            </thead>
+            <tbody class="divide-y divide-gray-50">
+              <tr v-for="report in reports" :key="report.id" class="transition-colors">
+                <td class="px-6 py-3.5" data-label="Report" data-primary>
+                  <p class="font-semibold text-navy">{{ report.report_name }}</p>
+                  <span class="inline-block mt-1 px-2 py-0.5 rounded-full text-xs font-semibold" :style="{ background: formatStyle(report.format).bg, color: formatStyle(report.format).color }">{{ report.format }}</span>
+                  <p class="mt-1 break-all font-mono text-xs text-gray-400">{{ report.file_name }}</p>
+                </td>
+                <td class="px-6 py-3.5" data-label="Class">
+                  <p class="font-semibold text-navy">{{ report.subject_code }} <span class="font-normal text-gray-400">— {{ report.subject_name }}</span></p>
+                  <p class="text-xs text-gray-400 mt-0.5">{{ report.classroom }} · {{ formatDate(report.session_date) }} · Class #{{ report.session }}</p>
+                  <p class="mt-1 text-xs text-gray-500">{{ meetingOutcome(report) }}<template v-if="report.lesson_id"> · Lesson {{ lessonState(report) }}</template></p>
+                  <SessionTiming :session="report" />
+                  <RouterLink v-if="report.lesson_id" class="app-action-link text-xs font-semibold text-brand underline" :to="{ path: '/session', query: { lesson: report.lesson_id } }">Lesson history</RouterLink>
+                </td>
+                <td class="px-6 py-3.5 text-gray-500" data-label="Generated">
+                  <span class="block text-navy">{{ report.generated_by }}</span>
+                  <span class="mt-1 block text-xs text-gray-400">{{ formatDateTime(report.generated_at) }}</span>
+                </td>
+                <td class="px-6 py-3.5 text-right" data-label="Actions" data-actions>
+                  <div class="reports-row-actions">
+                    <a v-if="reportPreviewUrl(report)" :href="reportPreviewUrl(report)" target="_blank" rel="noopener" class="reports-action-btn">Preview</a>
+                    <a :href="report.download_url" download class="reports-action-btn reports-action-primary">Download</a>
+                    <RouterLink :to="{ path: '/analytics', query: { session: report.session } }" class="reports-action-btn">Analytics</RouterLink>
+                    <button type="button" class="reports-action-btn reports-action-danger" @click="removeReport(report)">Delete</button>
+                  </div>
+                </td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+        <PaginationControls :page="reportPage" :count="reportCount" :page-size="pageSize" :disabled="loading" @change="fetchFilteredReports" />
+      </section>
+    </div>
+
     <AppConfirmDialog
       :open="Boolean(confirmation)"
       v-bind="confirmation || {}"

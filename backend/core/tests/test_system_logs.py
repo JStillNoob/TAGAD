@@ -170,3 +170,79 @@ class SystemLogTests(TestCase):
         self.assertEqual(logout_response.status_code, 204)
         self.assertTrue(SystemLog.objects.filter(user=self.teacher, activity='Logged in.').exists())
         self.assertTrue(SystemLog.objects.filter(user=self.teacher, activity='Logged out.').exists())
+
+    def test_category_classification_and_filtering_match_without_overlap(self):
+        report_log = SystemLog.objects.create(
+            user=self.teacher,
+            activity='Generated PDF report for classroom session 9.',
+        )
+        session_log = SystemLog.objects.create(
+            user=self.teacher,
+            activity='Started classroom session 9.',
+        )
+        class_log = SystemLog.objects.create(
+            user=self.org_admin,
+            activity='Created classroom 4 (ROOM-101).',
+        )
+        billing_log = SystemLog.objects.create(
+            user=self.org_admin,
+            activity='Initiated Stripe checkout for Starter plan.',
+        )
+        auth_log = SystemLog.objects.create(
+            user=self.teacher,
+            activity='Logged in.',
+        )
+        general_log = SystemLog.objects.create(
+            user=self.org_admin,
+            activity='Performed manual audit check.',
+        )
+
+        self.client.force_login(self.org_admin)
+        expected = {
+            'reports': {report_log.pk},
+            'sessions': {session_log.pk, self.teacher_log.pk},
+            'classes': {class_log.pk},
+            'billing': {billing_log.pk},
+            'auth': {auth_log.pk},
+            'accounts': {self.org_log.pk},
+            'general': {general_log.pk},
+        }
+        for category, ids in expected.items():
+            response = self.client.get(self.url, {'category': category})
+            self.assertEqual(response.status_code, 200, category)
+            results = response.json()['results']
+            self.assertEqual({item['id'] for item in results}, ids, category)
+            for item in results:
+                self.assertEqual(item['category'], category)
+
+        invalid = self.client.get(self.url, {'category': 'not-a-category'})
+        self.assertEqual(invalid.status_code, 400)
+        self.assertIn('category', invalid.json())
+
+    def test_csv_export_respects_role_scope_filters_and_escapes_formulas(self):
+        csv_url = reverse('system-log-csv')
+        SystemLog.objects.create(
+            user=self.teacher,
+            activity='=SUM(1,2) formula payload',
+            ip_address='10.0.0.9',
+        )
+
+        anonymous = self.client.get(csv_url)
+        self.assertIn(anonymous.status_code, (401, 403))
+
+        self.client.force_login(self.system_admin)
+        self.assertEqual(self.client.get(csv_url).status_code, 403)
+
+        self.client.force_login(self.org_admin)
+        org_csv = self.client.get(csv_url, {'category': 'general'})
+        self.assertEqual(org_csv.status_code, 200)
+        self.assertIn('text/csv', org_csv['Content-Type'])
+        content = org_csv.content.decode('utf-8')
+        self.assertIn('Logged At,Category,User,Username,Organization,Activity,IP Address', content)
+        self.assertIn("'=SUM(1,2) formula payload", content)
+        self.assertNotIn('Started another session.', content)
+
+        self.client.force_login(self.teacher)
+        teacher_csv = self.client.get(csv_url).content.decode('utf-8')
+        self.assertIn('Uploaded a presentation.', teacher_csv)
+        self.assertNotIn('Created a teacher account.', teacher_csv)

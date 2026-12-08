@@ -1,9 +1,11 @@
 <script setup>
-import { onMounted, reactive, ref } from 'vue'
+import { computed, onMounted, reactive, ref } from 'vue'
 import AppConfirmDialog from './AppConfirmDialog.vue'
 import AppDialog from './AppDialog.vue'
+import { fetchConfigurationOptions } from '../configurationOptions'
 import {
   createEdgeStation,
+  edgeStationLaunchCommand,
   fetchEdgeStations,
   revokeEdgeStation,
   rotateEdgeStationKey,
@@ -16,6 +18,7 @@ const props = defineProps({
 })
 
 const stations = ref([])
+const activeClassrooms = ref([])
 const loading = ref(true)
 const saving = ref(false)
 const pageError = ref('')
@@ -23,9 +26,24 @@ const formError = ref('')
 const fieldErrors = ref({})
 const revealedKey = ref(null)
 const copied = ref(false)
+const copiedCommand = ref(false)
 const modalOpen = ref(false)
 const editingStation = ref(null)
 const { confirmation, requestConfirmation, acceptConfirmation, cancelConfirmation } = useConfirmation()
+
+const selectableClassrooms = computed(() => (
+  activeClassrooms.value.length
+    ? activeClassrooms.value
+    : props.classrooms.filter((room) => !room.is_archived)
+))
+const launchCommand = computed(() => (
+  revealedKey.value?.key
+    ? edgeStationLaunchCommand(
+        revealedKey.value.key,
+        typeof window !== 'undefined' ? window.location.origin : '',
+      )
+    : ''
+))
 
 const form = reactive({
   name: '',
@@ -52,6 +70,20 @@ function formatSeen(value) {
 function firstError(field) {
   const value = fieldErrors.value[field]
   return Array.isArray(value) ? value[0] : value
+}
+
+async function loadActiveClassrooms() {
+  const result = []
+  try {
+    for (let page = 1; ; page += 1) {
+      const data = await fetchConfigurationOptions('classrooms', { page })
+      result.push(...(data.results || []))
+      if (!data.next) break
+    }
+    activeClassrooms.value = result
+  } catch {
+    activeClassrooms.value = []
+  }
 }
 
 async function loadStations() {
@@ -117,6 +149,7 @@ async function submitForm() {
       const created = await createEdgeStation(payload)
       revealedKey.value = { name: created.name, key: created.station_key }
       copied.value = false
+      copiedCommand.value = false
     }
     modalOpen.value = false
     editingStation.value = null
@@ -141,6 +174,7 @@ async function handleRotateKey(station) {
     const updated = await rotateEdgeStationKey(station.id)
     revealedKey.value = { name: updated.name, key: updated.station_key }
     copied.value = false
+    copiedCommand.value = false
     await loadStations()
   } catch (error) {
     pageError.value = error.message
@@ -175,35 +209,53 @@ async function copyKey() {
   }
 }
 
-onMounted(loadStations)
+async function copyCommand() {
+  if (!launchCommand.value || !navigator?.clipboard) return
+  try {
+    await navigator.clipboard.writeText(launchCommand.value)
+    copiedCommand.value = true
+  } catch {
+    copiedCommand.value = false
+  }
+}
+
+onMounted(() => {
+  loadStations()
+  loadActiveClassrooms()
+})
 </script>
 
 <template>
   <section id="stations-panel" class="page-card classes-panel overflow-hidden" role="tabpanel" aria-labelledby="stations-tab stations-title">
     <div class="classes-panel-heading flex flex-col gap-3 border-b border-gray-200 p-5 sm:flex-row sm:items-center sm:justify-between">
       <div>
-        <h2 id="stations-title" class="font-bold text-gray-900">Processing Stations</h2>
-        <p class="mt-1 text-xs text-gray-500">Register classroom edge laptops so each station authenticates only for your organization and reports local camera availability.</p>
+        <h2 id="stations-title" class="font-bold text-gray-900">Edge Stations</h2>
+        <p class="mt-1 text-xs text-gray-500">An Edge Station is a classroom laptop running TAGAD’s local camera AI. Only needed when connecting classroom laptops to a cloud TAGAD server (not required for single-laptop local testing).</p>
       </div>
-      <button type="button" class="btn-primary justify-center" @click="openCreate">Register Station</button>
+      <button type="button" class="btn-primary justify-center" @click="openCreate">Register Edge Station</button>
     </div>
 
     <div v-if="pageError" class="mx-5 mt-4 rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700" role="alert">{{ pageError }}</div>
 
-    <div v-if="revealedKey" class="mx-5 mt-4 rounded-xl border border-indigo-200 bg-indigo-50/70 p-4 space-y-2" role="status">
+    <div v-if="revealedKey" class="mx-5 mt-4 rounded-xl border border-indigo-200 bg-indigo-50/70 p-4 space-y-3" role="status">
       <div class="flex flex-wrap items-center justify-between gap-2">
         <p class="text-sm font-semibold text-gray-900">One-time station key for {{ revealedKey.name }}</p>
-        <div class="flex gap-2">
-          <button type="button" class="btn-secondary min-h-11 px-3 py-1.5 text-xs" @click="copyKey">{{ copied ? 'Copied' : 'Copy key' }}</button>
+        <div class="flex flex-wrap gap-2">
+          <button type="button" class="btn-secondary min-h-11 px-3 py-1.5 text-xs" @click="copyKey">{{ copied ? 'Key copied' : 'Copy key' }}</button>
+          <button type="button" class="btn-secondary min-h-11 px-3 py-1.5 text-xs" @click="copyCommand">{{ copiedCommand ? 'Command copied' : 'Copy command' }}</button>
           <button type="button" class="btn-secondary min-h-11 px-3 py-1.5 text-xs" @click="revealedKey = null">Dismiss</button>
         </div>
       </div>
       <code class="block overflow-x-auto rounded-lg border border-indigo-200 bg-white px-3 py-2 text-xs font-mono text-gray-900">{{ revealedKey.key }}</code>
-      <p class="text-xs text-gray-600">Save this key on the classroom laptop as <code>TAGAD_STATION_KEY</code>. For security, it will not be shown again.</p>
+      <div class="space-y-1">
+        <p class="text-xs font-semibold text-gray-700">Run this PowerShell command on the classroom laptop:</p>
+        <code class="block overflow-x-auto rounded-lg border border-indigo-200 bg-white px-3 py-2 text-xs font-mono text-gray-900">{{ launchCommand }}</code>
+      </div>
+      <p class="text-xs text-gray-600">For security, this key will not be shown again once dismissed.</p>
     </div>
 
-    <div v-if="loading" class="p-10 text-center text-sm text-gray-500">Loading processing stations…</div>
-    <div v-else-if="!stations.length" class="p-10 text-center text-sm text-gray-500">No processing stations registered yet. Register a station to connect a classroom edge laptop.</div>
+    <div v-if="loading" class="p-10 text-center text-sm text-gray-500">Loading edge stations…</div>
+    <div v-else-if="!stations.length" class="p-10 text-center text-sm text-gray-500">No edge stations registered yet. Register one when you are ready to connect a classroom laptop to a cloud TAGAD server.</div>
     <div v-else class="responsive-data-scroll overflow-x-auto">
       <table class="app-data-table responsive-data-table classes-data-table w-full text-left text-sm">
         <thead class="bg-gray-50 text-xs uppercase text-gray-500">
@@ -274,13 +326,13 @@ onMounted(loadStations)
         <fieldset class="space-y-2">
           <legend class="text-sm font-medium text-gray-700">Assigned classrooms (optional)</legend>
           <p class="text-xs text-gray-500">Leave unchecked to let this station serve all classrooms in your organization.</p>
-          <div v-if="props.classrooms.length" class="grid grid-cols-2 gap-2 pt-1">
-            <label v-for="room in props.classrooms.filter((r) => !r.is_archived)" :key="room.id" class="flex min-h-11 items-center gap-2 rounded-lg border border-gray-200 px-3 py-2 text-sm">
+          <div v-if="selectableClassrooms.length" class="grid grid-cols-2 gap-2 pt-1">
+            <label v-for="room in selectableClassrooms" :key="room.id" class="flex min-h-11 items-center gap-2 rounded-lg border border-gray-200 px-3 py-2 text-sm">
               <input type="checkbox" :checked="form.classrooms.includes(room.id)" @change="toggleClassroom(room.id)">
               <span>{{ room.room_code }}</span>
             </label>
           </div>
-          <p v-else class="text-xs text-gray-500">No active classrooms loaded yet.</p>
+          <p v-else class="text-xs text-gray-500">No active classrooms found yet. Add a classroom first, or leave unchecked to serve all future classrooms.</p>
         </fieldset>
 
         <label class="flex min-h-11 items-center gap-2 text-sm font-medium text-gray-700">

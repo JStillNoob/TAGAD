@@ -9,6 +9,19 @@ from .session_access import meeting_context
 
 
 CATEGORIES = ('engaged', 'attentive', 'confused', 'bored', 'disengaged')
+CONFUSION_THRESHOLD = 15.0
+HIGH_CONFUSION_THRESHOLD = 25.0
+BOREDOM_THRESHOLD = 25.0
+HIGH_BOREDOM_THRESHOLD = 35.0
+DISENGAGEMENT_THRESHOLD = 25.0
+HIGH_DISENGAGEMENT_THRESHOLD = 35.0
+LONG_SLIDE_DURATION_SECONDS = 300
+LOW_POSITIVE_FOCUS_THRESHOLD = 50.0
+STRONG_POSITIVE_FOCUS_THRESHOLD = 50.0
+TREND_CHANGE_THRESHOLD = 3.0
+MAX_RECOMMENDATIONS = 4
+_SEVERITY_ORDER = {'high': 0, 'medium': 1, 'positive': 2, 'neutral': 3}
+_CATEGORY_ORDER = {'confusion': 0, 'disengagement': 1, 'boredom': 2, 'pacing': 3}
 
 
 def _percentage(count, total):
@@ -33,6 +46,264 @@ def _insight(row, field):
         'title': row['title'],
         'percentage': row[field],
     }
+
+
+def _positive_focus(row):
+    return round((row['engaged'] or 0) + (row['attentive'] or 0), 1)
+
+
+def _format_duration(seconds):
+    total = max(0, int(seconds or 0))
+    hours, remainder = divmod(total, 3600)
+    minutes, secs = divmod(remainder, 60)
+    if hours:
+        return f'{hours}h {minutes}m' if minutes else f'{hours}h'
+    if minutes:
+        return f'{minutes}m {secs}s' if secs else f'{minutes}m'
+    return f'{secs}s'
+
+
+def _slide_label(row):
+    fallback = f"Slide {row['slide_number']}"
+    title = (row['title'] or '').strip()
+    if not title or title.lower() == fallback.lower():
+        return fallback
+    return f'{fallback} ({title})'
+
+
+def _slide_metric(primary_label, duration_seconds):
+    if duration_seconds and duration_seconds > 0:
+        return f'{primary_label} · {_format_duration(duration_seconds)}'
+    return primary_label
+
+
+def _recommendation_item(
+    *,
+    category,
+    severity,
+    focus_label,
+    metric_label,
+    summary,
+    action,
+    row=None,
+):
+    return {
+        'category': category,
+        'severity': severity,
+        'focus_label': focus_label,
+        'slide_number': row['slide_number'] if row is not None else None,
+        'slide_title': row['title'] if row is not None else None,
+        'metric_label': metric_label,
+        'summary': summary,
+        'action': action,
+    }
+
+
+def _build_recommendations(data_rows, engagement_change=None):
+    issue_items = []
+    flagged_slide_numbers = set()
+
+    confused = max(data_rows, key=lambda row: (row['confused'], -row['slide_number']))
+    if confused['confused'] >= CONFUSION_THRESHOLD:
+        flagged_slide_numbers.add(confused['slide_number'])
+        issue_items.append(_recommendation_item(
+            category='confusion',
+            severity='high' if confused['confused'] >= HIGH_CONFUSION_THRESHOLD else 'medium',
+            focus_label='Clarify concept',
+            row=confused,
+            metric_label=_slide_metric(
+                f"{confused['confused']}% confused",
+                confused['duration_seconds'],
+            ),
+            summary=f"{_slide_label(confused)} had {confused['confused']}% confusion.",
+            action=(
+                'Break the concept into a step-by-step worked example '
+                'and pause for a quick comprehension check.'
+            ),
+        ))
+
+    disengaged = max(data_rows, key=lambda row: (row['disengaged'], -row['slide_number']))
+    if disengaged['disengaged'] >= DISENGAGEMENT_THRESHOLD:
+        flagged_slide_numbers.add(disengaged['slide_number'])
+        issue_items.append(_recommendation_item(
+            category='disengagement',
+            severity='high' if disengaged['disengaged'] >= HIGH_DISENGAGEMENT_THRESHOLD else 'medium',
+            focus_label='Reset attention',
+            row=disengaged,
+            metric_label=_slide_metric(
+                f"{disengaged['disengaged']}% disengaged",
+                disengaged['duration_seconds'],
+            ),
+            summary=f"{_slide_label(disengaged)} reached {disengaged['disengaged']}% disengagement.",
+            action=(
+                'Add an attention reset such as a quick poll, '
+                'cold-call question, or 2-minute pair activity.'
+            ),
+        ))
+
+    bored = max(data_rows, key=lambda row: (row['bored'], -row['slide_number']))
+    if bored['bored'] >= BOREDOM_THRESHOLD:
+        flagged_slide_numbers.add(bored['slide_number'])
+        issue_items.append(_recommendation_item(
+            category='boredom',
+            severity='high' if bored['bored'] >= HIGH_BOREDOM_THRESHOLD else 'medium',
+            focus_label='Tighten pacing',
+            row=bored,
+            metric_label=_slide_metric(
+                f"{bored['bored']}% bored",
+                bored['duration_seconds'],
+            ),
+            summary=f"{_slide_label(bored)} showed {bored['bored']}% boredom.",
+            action=(
+                'Tighten pacing, trim dense bullet points, '
+                'or connect the topic to a real-world example.'
+            ),
+        ))
+
+    pacing_candidates = [
+        row for row in data_rows
+        if row['duration_seconds'] >= LONG_SLIDE_DURATION_SECONDS
+        and _positive_focus(row) < LOW_POSITIVE_FOCUS_THRESHOLD
+    ]
+    if pacing_candidates:
+        unflagged_pacing = [
+            row for row in pacing_candidates
+            if row['slide_number'] not in flagged_slide_numbers
+        ]
+        pacing_pool = unflagged_pacing or pacing_candidates
+        pacing = max(
+            pacing_pool,
+            key=lambda row: (row['duration_seconds'], -_positive_focus(row), -row['slide_number']),
+        )
+        focus = _positive_focus(pacing)
+        flagged_slide_numbers.add(pacing['slide_number'])
+        issue_items.append(_recommendation_item(
+            category='pacing',
+            severity='medium',
+            focus_label='Split slide',
+            row=pacing,
+            metric_label=f"{_format_duration(pacing['duration_seconds'])} · {focus}% positive focus",
+            summary=(
+                f"{_slide_label(pacing)} ran for {_format_duration(pacing['duration_seconds'])} "
+                f"with {focus}% positive focus."
+            ),
+            action='Split the slide into shorter segments or add a midpoint comprehension check.',
+        ))
+
+    issue_items.sort(
+        key=lambda item: (
+            _SEVERITY_ORDER[item['severity']],
+            _CATEGORY_ORDER[item['category']],
+        ),
+    )
+
+    unflagged_slides = [
+        row for row in data_rows
+        if row['slide_number'] not in flagged_slide_numbers
+    ]
+    strength_item = None
+    if unflagged_slides:
+        strongest = max(
+            unflagged_slides,
+            key=lambda row: (_positive_focus(row), row['engaged'], -row['slide_number']),
+        )
+        strongest_focus = _positive_focus(strongest)
+        if strongest_focus >= STRONG_POSITIVE_FOCUS_THRESHOLD:
+            strength_item = _recommendation_item(
+                category='strength',
+                severity='positive',
+                focus_label='Keep doing',
+                row=strongest,
+                metric_label=f'{strongest_focus}% positive focus',
+                summary=f"{_slide_label(strongest)} achieved {strongest_focus}% positive focus.",
+                action='Reuse this delivery style on lower-scoring slides in the next session.',
+            )
+
+    trend_item = None
+    if engagement_change is not None:
+        if engagement_change >= TREND_CHANGE_THRESHOLD:
+            trend_item = _recommendation_item(
+                category='trend',
+                severity='positive',
+                focus_label='Session trend',
+                metric_label=f'+{engagement_change}% vs previous session',
+                summary=(
+                    f'Overall engagement improved by {engagement_change}% '
+                    'compared with the previous session.'
+                ),
+                action='Keep the teaching adjustments you applied and reuse them in upcoming classes.',
+            )
+        elif engagement_change <= -TREND_CHANGE_THRESHOLD:
+            trend_item = _recommendation_item(
+                category='trend',
+                severity='medium',
+                focus_label='Session trend',
+                metric_label=f'{engagement_change}% vs previous session',
+                summary=(
+                    f'Overall engagement dipped by {abs(engagement_change)}% '
+                    'compared with the previous session.'
+                ),
+                action=(
+                    'Prioritize the flagged slides above and add earlier interactive check-ins next session.'
+                    if issue_items
+                    else 'Review what made the previous session more interactive and bring back those checkpoints.'
+                ),
+            )
+        else:
+            sign = '+' if engagement_change > 0 else ''
+            trend_item = _recommendation_item(
+                category='trend',
+                severity='neutral',
+                focus_label='Session trend',
+                metric_label=f'{sign}{engagement_change}% vs previous session',
+                summary=(
+                    f'Overall engagement remained steady ({sign}{engagement_change}%) '
+                    'compared with the previous session.'
+                ),
+                action=(
+                    'Target one flagged slide with an interactive prompt next session to test whether engagement rises.'
+                    if issue_items
+                    else 'Keep your current delivery structure and test one new interactive check-in next session.'
+                ),
+            )
+
+    if issue_items:
+        selected = list(issue_items)
+    else:
+        selected = [
+            _recommendation_item(
+                category='steady',
+                severity='positive',
+                focus_label='Maintain pace',
+                metric_label='All slides within target range',
+                summary='No slide crossed confusion, boredom, disengagement, or pacing warning thresholds.',
+                action='Maintain your current delivery pace and keep using active check-ins in the next session.',
+            ),
+        ]
+
+    context_items = []
+    if trend_item is not None and trend_item['severity'] == 'medium':
+        context_items.append(trend_item)
+        if strength_item is not None:
+            context_items.append(strength_item)
+    else:
+        if strength_item is not None:
+            context_items.append(strength_item)
+        if trend_item is not None:
+            context_items.append(trend_item)
+
+    if len(selected) >= MAX_RECOMMENDATIONS:
+        if context_items:
+            selected = selected[:MAX_RECOMMENDATIONS - 1] + [context_items[0]]
+        else:
+            selected = selected[:MAX_RECOMMENDATIONS]
+    else:
+        for item in context_items:
+            if len(selected) >= MAX_RECOMMENDATIONS:
+                break
+            selected.append(item)
+
+    return selected
 
 
 def _data_source(pipeline_versions):
@@ -219,14 +490,17 @@ def build_session_analytics(session, previous_session=None):
         highest = max(data_rows, key=lambda row: row['engaged'])
         confused = max(data_rows, key=lambda row: row['confused'])
         disengaged = max(data_rows, key=lambda row: row['disengaged'])
+        recommendations = _build_recommendations(
+            data_rows,
+            engagement_change=engagement_change,
+        )
+        lead = recommendations[0]
         insights = {
             'highest_engagement': _insight(highest, 'engaged'),
             'most_confusion': _insight(confused, 'confused'),
             'most_disengaged': _insight(disengaged, 'disengaged'),
-            'recommendation': (
-                f"Review Slide {confused['slide_number']} ({confused['title']}), "
-                'where confusion was highest.'
-            ),
+            'recommendation': f"{lead['summary']} {lead['action']}",
+            'recommendations': recommendations,
         }
 
     return {

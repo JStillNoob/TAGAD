@@ -1056,3 +1056,42 @@ class ClassManagementTests(TestCase):
         self.client.force_login(self.teacher)
         sessions_a = self.client.get(reverse('session-list')).json()['results']
         self.assertEqual([item['id'] for item in sessions_a], [start_a.json()['id']])
+
+    def test_camera_list_supports_search_within_organization_scope(self):
+        second_room = Classroom.objects.create(
+            organization=self.organization,
+            room_code='LAB-305',
+            building='Science Wing',
+        )
+        cam_front = Camera.objects.create(
+            classroom=self.classroom,
+            camera_name='Main Board Front',
+            ip_address='192.168.10.60',
+            position=Camera.Position.FRONT,
+            status=Camera.Status.ACTIVE,
+        )
+        cam_left = Camera.objects.create(
+            classroom=second_room,
+            camera_name='Side Wall Left',
+            ip_address='192.168.10.61',
+            position=Camera.Position.LEFT,
+            status=Camera.Status.ACTIVE,
+        )
+        Camera.objects.create(
+            classroom=self.other_classroom,
+            camera_name='Main Board Front',
+            ip_address='192.168.10.60',
+            position=Camera.Position.FRONT,
+            status=Camera.Status.ACTIVE,
+        )
+
+        self.client.force_login(self.org_admin)
+        by_name = self.client.get(reverse('camera-list'), {'search': 'Main Board'}).json()['results']
+        by_ip = self.client.get(reverse('camera-list'), {'search': '10.61'}).json()['results']
+        by_room = self.client.get(reverse('camera-list'), {'search': 'LAB-305'}).json()['results']
+        by_position = self.client.get(reverse('camera-list'), {'search': 'left'}).json()['results']
+
+        self.assertEqual([item['id'] for item in by_name], [cam_front.pk])
+        self.assertEqual([item['id'] for item in by_ip], [cam_left.pk])
+        self.assertEqual([item['id'] for item in by_room], [cam_left.pk])
+        self.assertEqual([item['id'] for item in by_position], [cam_left.pk])

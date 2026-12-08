@@ -494,3 +494,45 @@ class BillingAndQuotaTests(APITestCase):
         self.assertEqual(reactivate_resp.data['status'], 'active')
         self.assertEqual(reactivate_resp.data['plan']['code'], 'district')
         self.assertTrue(reactivate_resp.data['can_start_sessions'])
+
+    def test_admin_payment_method_filter_and_subscription_summary_totals(self):
+        sub_a = ensure_organization_subscription(self.org_a)
+        PaymentRecord.objects.create(
+            organization=self.org_a,
+            subscription=sub_a,
+            plan=self.plans['starter'],
+            invoice_number='INV-METH-STRIPE',
+            amount_php=Decimal('2499.00'),
+            method=PaymentRecord.Method.STRIPE_CARD,
+            status=PaymentRecord.Status.PAID,
+            paid_at=timezone.now(),
+        )
+        PaymentRecord.objects.create(
+            organization=self.org_a,
+            subscription=sub_a,
+            plan=self.plans['standard'],
+            invoice_number='INV-METH-PO',
+            amount_php=Decimal('5999.00'),
+            method=PaymentRecord.Method.INSTITUTIONAL_INVOICE,
+            status=PaymentRecord.Status.PENDING,
+        )
+        self.client.force_authenticate(self.system_admin)
+
+        stripe_only = self.client.get(
+            reverse('admin-billing-payments'),
+            {'method': 'stripe'},
+        ).json()['results']
+        po_only = self.client.get(
+            reverse('admin-billing-payments'),
+            {'method': 'institutional_invoice'},
+        ).json()['results']
+        subs = self.client.get(
+            reverse('admin-billing-subscriptions'),
+            {'status': 'at_risk'},
+        ).json()
+
+        self.assertEqual([item['invoice_number'] for item in stripe_only], ['INV-METH-STRIPE'])
+        self.assertEqual([item['invoice_number'] for item in po_only], ['INV-METH-PO'])
+        self.assertEqual(subs['summary']['pending_invoices'], 1)
+        self.assertEqual(subs['summary']['collected_total_php'], '2499.00')
+        self.assertGreaterEqual(subs['summary']['total'], 2)

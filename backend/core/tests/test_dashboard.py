@@ -13,10 +13,13 @@ from ..models import (
     EngagementAlert,
     EngagementSummary,
     Organization,
+    OrganizationSubscription,
+    PaymentRecord,
     Presentation,
     PresentationSlide,
     SlideEvent,
     Subject,
+    SubscriptionPlan,
 )
 
 
@@ -140,12 +143,57 @@ class DashboardTests(TestCase):
         response = self.client.get(self.url)
 
         self.assertEqual(response.status_code, 200)
-        self.assertEqual(response.json(), {'platform': {
+        payload = response.json()
+        self.assertEqual(set(payload), {'platform', 'billing'})
+        self.assertEqual(payload['platform'], {
             'organizations': 2,
             'active_organizations': 2,
             'organization_admins': 1,
             'organizations_without_admin': 1,
-        }})
+        })
+        self.assertEqual(payload['billing'], {
+            'active_subscriptions': 0,
+            'trial_subscriptions': 0,
+            'past_due_subscriptions': 0,
+            'suspended_subscriptions': 0,
+            'pending_invoices': 0,
+            'collected_this_month_php': '0.00',
+        })
+
+    def test_system_admin_dashboard_reports_live_billing_metrics(self):
+        starter = SubscriptionPlan.objects.get(code='starter')
+        sub = OrganizationSubscription.objects.create(
+            organization=self.organization,
+            plan=starter,
+            status=OrganizationSubscription.Status.ACTIVE,
+            current_period_start=self.now - timedelta(days=5),
+            current_period_end=self.now + timedelta(days=25),
+        )
+        PaymentRecord.objects.create(
+            organization=self.organization,
+            subscription=sub,
+            plan=starter,
+            invoice_number='INV-DASH-PENDING',
+            amount_php=Decimal('2499.00'),
+            method=PaymentRecord.Method.INSTITUTIONAL_INVOICE,
+            status=PaymentRecord.Status.PENDING,
+        )
+        PaymentRecord.objects.create(
+            organization=self.organization,
+            subscription=sub,
+            plan=starter,
+            invoice_number='INV-DASH-PAID',
+            amount_php=Decimal('2499.00'),
+            method=PaymentRecord.Method.STRIPE_CARD,
+            status=PaymentRecord.Status.PAID,
+            paid_at=self.now,
+        )
+
+        self.client.force_login(self.system_admin)
+        billing = self.client.get(self.url).json()['billing']
+        self.assertEqual(billing['active_subscriptions'], 1)
+        self.assertEqual(billing['pending_invoices'], 1)
+        self.assertEqual(billing['collected_this_month_php'], '2499.00')
 
     def test_organization_admin_dashboard_is_limited_to_organization(self):
         self.client.force_login(self.org_admin)

@@ -1,6 +1,7 @@
 from django.contrib.auth import authenticate, login, logout, update_session_auth_hash
 from django.db import transaction
 from django.db.models import Case, Count, IntegerField, Q, Sum, Value, When
+from django.http import HttpResponse
 from django.utils.dateparse import parse_date
 from django.utils.decorators import method_decorator
 from django.utils import timezone
@@ -18,11 +19,13 @@ from .models import (
     EngagementAlert,
     EngagementSummary,
     Organization,
+    OrganizationSubscription,
+    PaymentRecord,
     Subject,
     SystemLog,
     User,
 )
-from .billing import check_organization_quota, ensure_organization_subscription
+from .billing import check_organization_quota, effective_subscription_status, ensure_organization_subscription
 from .lifecycle import (
     archive_record,
     filter_lifecycle,
@@ -33,6 +36,7 @@ from .lifecycle import (
 from .permissions import CanAccessClassManagement, CanManageUsers, IsOrganizationAdmin, IsOrganizationUser
 from .pagination import StandardResultsSetPagination, paginated_response
 from .session_access import meeting_context, sessions_for_user
+from .system_logs import LOG_CATEGORIES, filter_logs_by_category, system_logs_csv_content
 from .auth_throttling import (
     clear_login_failures,
     login_throttle_state,
@@ -225,12 +229,10 @@ def _log_activity(request, activity):
     )
 
 
-class SystemLogListView(generics.ListAPIView):
+class SystemLogMixin:
     permission_classes = [IsOrganizationUser]
-    serializer_class = SystemLogSerializer
-    pagination_class = StandardResultsSetPagination
 
-    def get_queryset(self):
+    def get_filtered_logs(self):
         logs = SystemLog.objects.select_related(
             'user', 'user__organization',
         ).order_by('-logged_at', '-id')
@@ -250,6 +252,12 @@ class SystemLogListView(generics.ListAPIView):
                 | Q(ip_address__icontains=search)
             )
 
+        category = self.request.query_params.get('category', '').strip().lower()
+        if category:
+            if category not in LOG_CATEGORIES:
+                raise serializers.ValidationError({'category': 'Select a valid log category.'})
+            logs = filter_logs_by_category(logs, category)
+
         for parameter, lookup in (
             ('date_from', 'logged_at__date__gte'),
             ('date_to', 'logged_at__date__lte'),
@@ -262,6 +270,26 @@ class SystemLogListView(generics.ListAPIView):
                 logs = logs.filter(**{lookup: parsed})
 
         return logs
+
+
+class SystemLogListView(SystemLogMixin, generics.ListAPIView):
+    serializer_class = SystemLogSerializer
+    pagination_class = StandardResultsSetPagination
+
+    def get_queryset(self):
+        return self.get_filtered_logs()
+
+
+class SystemLogCsvView(SystemLogMixin, APIView):
+    def get(self, request):
+        logs = self.get_filtered_logs()[:5000]
+        response = HttpResponse(
+            system_logs_csv_content(logs),
+            content_type='text/csv; charset=utf-8',
+        )
+        today = timezone.localdate().isoformat()
+        response['Content-Disposition'] = f'attachment; filename="tagad-system-logs-{today}.csv"'
+        return response
 
 
 class UserManagementMixin:
@@ -984,6 +1012,15 @@ class CameraMixin:
                     classroom__organization__archived_at__isnull=True,
                     classroom__organization__status=Organization.Status.ACTIVE,
                 )
+            search = self.request.query_params.get('search', '').strip()
+            if search:
+                cameras = cameras.filter(
+                    Q(camera_name__icontains=search)
+                    | Q(ip_address__icontains=search)
+                    | Q(position__icontains=search)
+                    | Q(classroom__room_code__icontains=search)
+                    | Q(classroom__building__icontains=search)
+                )
         return cameras
 
 
@@ -1091,6 +1128,26 @@ class DashboardSummaryView(APIView):
                 is_active=True,
                 organization__in=active_organizations,
             )
+            subs = list(
+                OrganizationSubscription.objects.filter(
+                    organization__archived_at__isnull=True,
+                ).select_related('organization', 'plan')
+            )
+            statuses = [effective_subscription_status(sub) for sub in subs]
+            local_today = timezone.localdate()
+            month_start = local_today.replace(day=1)
+            collected_month = (
+                PaymentRecord.objects.filter(
+                    status=PaymentRecord.Status.PAID,
+                    organization__archived_at__isnull=True,
+                    paid_at__date__gte=month_start,
+                ).aggregate(total=Sum('amount_php'))['total']
+                or 0
+            )
+            pending_invoices = PaymentRecord.objects.filter(
+                status=PaymentRecord.Status.PENDING,
+                organization__archived_at__isnull=True,
+            ).count()
             return Response({
                 'platform': {
                     'organizations': organizations.count(),
@@ -1099,6 +1156,14 @@ class DashboardSummaryView(APIView):
                     'organizations_without_admin': active_organizations.exclude(
                         users__in=active_org_admins,
                     ).count(),
+                },
+                'billing': {
+                    'active_subscriptions': sum(1 for item in statuses if item == 'active'),
+                    'trial_subscriptions': sum(1 for item in statuses if item == 'trial'),
+                    'past_due_subscriptions': sum(1 for item in statuses if item == 'past_due'),
+                    'suspended_subscriptions': sum(1 for item in statuses if item == 'suspended'),
+                    'pending_invoices': pending_invoices,
+                    'collected_this_month_php': f'{collected_month:.2f}',
                 },
             })
 

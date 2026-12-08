@@ -260,6 +260,9 @@ class AnalyticsTests(TestCase):
         self.assertEqual(slides[2]['confused'], 60.0)
         self.assertEqual(payload['insights']['highest_engagement']['slide_number'], 1)
         self.assertEqual(payload['insights']['most_confusion']['slide_number'], 2)
+        self.assertIn('Slide 2 (Binary Search Trees) had 60.0% confusion.', payload['insights']['recommendation'])
+        categories = [item['category'] for item in payload['insights']['recommendations']]
+        self.assertEqual(categories, ['confusion', 'pacing', 'strength', 'trend'])
 
     def test_session_without_engagement_returns_truthful_no_data_payload(self):
         empty_session = self.create_session(self.teacher, self.subject)
@@ -376,3 +379,324 @@ class AnalyticsTests(TestCase):
         self.assertIn(list_response.status_code, (401, 403))
         self.assertIn(detail_response.status_code, (401, 403))
         self.assertIn(csv_response.status_code, (401, 403))
+
+
+class RecommendationEngineTests(TestCase):
+    def setUp(self):
+        self.organization = Organization.objects.create(
+            organization_name='Tagad University',
+            organization_code='TAGAD-REC',
+        )
+        self.teacher = User.objects.create_user(
+            username='rec.teacher',
+            organization=self.organization,
+            role=User.Role.TEACHER,
+        )
+        self.classroom = Classroom.objects.create(
+            organization=self.organization,
+            room_code='REC-101',
+        )
+        self.subject = Subject.objects.create(
+            classroom=self.classroom,
+            teacher=self.teacher,
+            subject_code='CS-201',
+            subject_name='Algorithms',
+        )
+        self.client.force_login(self.teacher)
+
+    def create_monitored_session(
+        self,
+        slide_specs,
+        *,
+        minutes_ago=60,
+        windows_per_slide=5,
+        unclassified_per_window=0,
+    ):
+        presentation = Presentation.objects.create(
+            user=self.teacher,
+            title='Algorithms Deck',
+            file_name='algorithms.pdf',
+            processing_status=Presentation.ProcessingStatus.READY,
+            total_slides=len(slide_specs),
+        )
+        started = timezone.now().replace(microsecond=0) - timedelta(minutes=minutes_ago)
+        total_seconds = sum(spec.get('duration_seconds', 120) for spec in slide_specs)
+        session = ClassroomSession.objects.create(
+            user=self.teacher,
+            subject=self.subject,
+            presentation=presentation,
+            session_date=timezone.localdate(started),
+            started_at=started,
+            ended_at=started + timedelta(seconds=total_seconds),
+        )
+        cursor = started
+        for index, spec in enumerate(slide_specs, start=1):
+            slide = PresentationSlide.objects.create(
+                presentation=presentation,
+                slide_number=index,
+                slide_title=spec.get('title', f'Topic {index}'),
+            )
+            event = SlideEvent.objects.create(
+                session=session,
+                slide=slide,
+                entered_at=cursor,
+            )
+            cursor += timedelta(seconds=spec.get('duration_seconds', 120))
+            counts = spec['counts']
+            classified_total = sum(counts.values())
+            for _ in range(spec.get('windows', windows_per_slide)):
+                EngagementSummary.objects.create(
+                    event=event,
+                    engaged_count=counts.get('engaged', 0),
+                    attentive_count=counts.get('attentive', 0),
+                    confused_count=counts.get('confused', 0),
+                    bored_count=counts.get('bored', 0),
+                    disengaged_count=counts.get('disengaged', 0),
+                    unclassified_count=unclassified_per_window,
+                    total_detected=classified_total + unclassified_per_window,
+                    average_confidence='85.00',
+                    pipeline_version='pipeline-test-1',
+                )
+        return session
+
+    def fetch_insights(self, session):
+        response = self.client.get(reverse('session-analytics', args=[session.pk]))
+        self.assertEqual(response.status_code, 200)
+        return response.json()['insights']
+
+    def test_confusion_boredom_and_disengagement_rules_trigger_with_expected_metadata(self):
+        session = self.create_monitored_session([
+            {
+                'title': 'Warmup Demo',
+                'duration_seconds': 180,
+                'counts': {'engaged': 70, 'attentive': 20, 'confused': 5, 'bored': 5},
+            },
+            {
+                'title': 'Dynamic Programming',
+                'duration_seconds': 240,
+                'counts': {'engaged': 35, 'attentive': 25, 'confused': 28, 'bored': 6, 'disengaged': 6},
+            },
+            {
+                'title': 'Proof Derivation',
+                'duration_seconds': 180,
+                'counts': {'engaged': 30, 'attentive': 25, 'confused': 5, 'bored': 30, 'disengaged': 10},
+            },
+            {
+                'title': 'Recurrence Summary',
+                'duration_seconds': 180,
+                'counts': {'engaged': 25, 'attentive': 25, 'confused': 5, 'bored': 5, 'disengaged': 40},
+            },
+        ])
+
+        insights = self.fetch_insights(session)
+        recs = insights['recommendations']
+
+        self.assertEqual(len(recs), 4)
+        self.assertEqual(
+            [item['category'] for item in recs],
+            ['confusion', 'disengagement', 'boredom', 'strength'],
+        )
+        self.assertEqual(recs[0]['severity'], 'high')
+        self.assertEqual(recs[0]['focus_label'], 'Clarify concept')
+        self.assertEqual(recs[0]['slide_number'], 2)
+        self.assertEqual(recs[0]['slide_title'], 'Dynamic Programming')
+        self.assertEqual(recs[0]['metric_label'], '28.0% confused · 4m')
+
+        self.assertEqual(recs[1]['severity'], 'high')
+        self.assertEqual(recs[1]['focus_label'], 'Reset attention')
+        self.assertEqual(recs[1]['slide_number'], 4)
+        self.assertEqual(recs[1]['metric_label'], '40.0% disengaged · 3m')
+
+        self.assertEqual(recs[2]['severity'], 'medium')
+        self.assertEqual(recs[2]['focus_label'], 'Tighten pacing')
+        self.assertEqual(recs[2]['slide_number'], 3)
+        self.assertEqual(recs[2]['metric_label'], '30.0% bored · 3m')
+
+        self.assertEqual(recs[3]['severity'], 'positive')
+        self.assertEqual(recs[3]['focus_label'], 'Keep doing')
+        self.assertEqual(recs[3]['slide_number'], 1)
+        self.assertEqual(recs[3]['metric_label'], '90.0% positive focus')
+
+        self.assertEqual(
+            insights['recommendation'],
+            f"{recs[0]['summary']} {recs[0]['action']}",
+        )
+
+    def test_values_just_below_warning_thresholds_return_steady_fallback(self):
+        session = self.create_monitored_session([
+            {
+                'title': 'Overview',
+                'duration_seconds': 360,
+                'counts': {'engaged': 36, 'attentive': 20, 'confused': 14, 'bored': 15, 'disengaged': 15},
+            },
+            {
+                'title': 'Examples',
+                'duration_seconds': 240,
+                'counts': {'engaged': 40, 'attentive': 22, 'confused': 10, 'bored': 24, 'disengaged': 4},
+            },
+            {
+                'title': 'Practice',
+                'duration_seconds': 240,
+                'counts': {'engaged': 40, 'attentive': 22, 'confused': 10, 'bored': 4, 'disengaged': 24},
+            },
+        ])
+
+        insights = self.fetch_insights(session)
+        recs = insights['recommendations']
+
+        self.assertEqual([item['category'] for item in recs], ['steady', 'strength'])
+        self.assertEqual(recs[0]['focus_label'], 'Maintain pace')
+        self.assertIsNone(recs[0]['slide_number'])
+        self.assertEqual(recs[1]['slide_number'], 2)
+        self.assertNotIn('confusion was highest', insights['recommendation'].lower())
+
+    def test_long_low_focus_slide_triggers_pacing_rule_without_other_thresholds(self):
+        session = self.create_monitored_session([
+            {
+                'title': 'Long Well-Engaged Demo',
+                'duration_seconds': 420,
+                'counts': {'engaged': 55, 'attentive': 20, 'confused': 10, 'bored': 10, 'disengaged': 5},
+            },
+            {
+                'title': 'Dense Reading Block',
+                'duration_seconds': 380,
+                'counts': {'engaged': 22, 'attentive': 20, 'confused': 14, 'bored': 22, 'disengaged': 22},
+            },
+        ])
+
+        insights = self.fetch_insights(session)
+        recs = insights['recommendations']
+
+        self.assertEqual([item['category'] for item in recs], ['pacing', 'strength'])
+        self.assertEqual(recs[0]['severity'], 'medium')
+        self.assertEqual(recs[0]['focus_label'], 'Split slide')
+        self.assertEqual(recs[0]['slide_number'], 2)
+        self.assertEqual(recs[0]['metric_label'], '6m 20s · 42.0% positive focus')
+        self.assertEqual(recs[1]['slide_number'], 1)
+
+    def test_session_trend_handles_improvement_decline_and_steady_changes(self):
+        self.create_monitored_session(
+            [{
+                'title': 'Baseline',
+                'duration_seconds': 180,
+                'counts': {'engaged': 50, 'attentive': 30, 'confused': 10, 'bored': 5, 'disengaged': 5},
+            }],
+            minutes_ago=240,
+        )
+        improved = self.create_monitored_session(
+            [{
+                'title': 'Improved',
+                'duration_seconds': 180,
+                'counts': {'engaged': 62, 'attentive': 23, 'confused': 5, 'bored': 5, 'disengaged': 5},
+            }],
+            minutes_ago=180,
+        )
+        steady = self.create_monitored_session(
+            [{
+                'title': 'Steady',
+                'duration_seconds': 180,
+                'counts': {'engaged': 63, 'attentive': 22, 'confused': 5, 'bored': 5, 'disengaged': 5},
+            }],
+            minutes_ago=120,
+        )
+        declined = self.create_monitored_session(
+            [{
+                'title': 'Declined',
+                'duration_seconds': 180,
+                'counts': {'engaged': 52, 'attentive': 33, 'confused': 5, 'bored': 5, 'disengaged': 5},
+            }],
+            minutes_ago=60,
+        )
+
+        improved_trend = [r for r in self.fetch_insights(improved)['recommendations'] if r['category'] == 'trend'][0]
+        steady_trend = [r for r in self.fetch_insights(steady)['recommendations'] if r['category'] == 'trend'][0]
+        declined_trend = [r for r in self.fetch_insights(declined)['recommendations'] if r['category'] == 'trend'][0]
+
+        self.assertEqual(improved_trend['severity'], 'positive')
+        self.assertEqual(improved_trend['metric_label'], '+12.0% vs previous session')
+        self.assertEqual(steady_trend['severity'], 'neutral')
+        self.assertEqual(steady_trend['metric_label'], '+1.0% vs previous session')
+        self.assertEqual(declined_trend['severity'], 'medium')
+        self.assertEqual(declined_trend['metric_label'], '-11.0% vs previous session')
+        self.assertNotIn('flagged slides above', declined_trend['action'])
+
+    def test_flagged_slide_is_not_labeled_as_strength_and_list_caps_at_four(self):
+        single_flagged = self.create_monitored_session([
+            {
+                'title': '',
+                'duration_seconds': 180,
+                'counts': {'engaged': 55, 'attentive': 15, 'confused': 30},
+            },
+        ])
+        single_insights = self.fetch_insights(single_flagged)
+        self.assertEqual([r['category'] for r in single_insights['recommendations']], ['confusion'])
+        self.assertTrue(single_insights['recommendations'][0]['summary'].startswith('Slide 1 had 30.0% confusion.'))
+
+        self.create_monitored_session(
+            [{
+                'title': 'Earlier Baseline',
+                'duration_seconds': 120,
+                'counts': {'engaged': 80, 'attentive': 10, 'confused': 5, 'bored': 5},
+            }],
+            minutes_ago=120,
+        )
+        overloaded = self.create_monitored_session(
+            [
+                {
+                    'title': 'Confusing Concept',
+                    'duration_seconds': 180,
+                    'counts': {'engaged': 30, 'attentive': 20, 'confused': 35, 'bored': 10, 'disengaged': 5},
+                },
+                {
+                    'title': 'Boring Lecture',
+                    'duration_seconds': 180,
+                    'counts': {'engaged': 25, 'attentive': 20, 'confused': 5, 'bored': 40, 'disengaged': 10},
+                },
+                {
+                    'title': 'Disengaged Activity',
+                    'duration_seconds': 180,
+                    'counts': {'engaged': 20, 'attentive': 20, 'confused': 5, 'bored': 15, 'disengaged': 40},
+                },
+                {
+                    'title': 'Long Slow Slide',
+                    'duration_seconds': 420,
+                    'counts': {'engaged': 20, 'attentive': 20, 'confused': 10, 'bored': 25, 'disengaged': 25},
+                },
+                {
+                    'title': 'Best Demo',
+                    'duration_seconds': 120,
+                    'counts': {'engaged': 75, 'attentive': 15, 'confused': 5, 'bored': 5},
+                },
+            ],
+            minutes_ago=30,
+        )
+        overloaded_insights = self.fetch_insights(overloaded)
+        self.assertEqual(len(overloaded_insights['recommendations']), 4)
+        self.assertEqual(
+            [r['category'] for r in overloaded_insights['recommendations']],
+            ['confusion', 'disengagement', 'boredom', 'trend'],
+        )
+
+    def test_insufficient_data_quality_withholds_recommendations(self):
+        few_windows = self.create_monitored_session(
+            [{
+                'title': 'Short Sample',
+                'duration_seconds': 120,
+                'counts': {'engaged': 10, 'confused': 90},
+                'windows': 4,
+            }],
+            minutes_ago=90,
+        )
+        low_coverage = self.create_monitored_session(
+            [{
+                'title': 'Low Coverage',
+                'duration_seconds': 120,
+                'counts': {'engaged': 1, 'confused': 3},
+                'windows': 5,
+            }],
+            minutes_ago=45,
+            unclassified_per_window=10,
+        )
+
+        self.assertIsNone(self.fetch_insights(few_windows))
+        self.assertIsNone(self.fetch_insights(low_coverage))

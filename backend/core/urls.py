@@ -3,7 +3,7 @@ from django.urls import path
 from .timetable_views import (
     AcademicTermCloseView, AcademicTermCopyView, AcademicTermExtendView,
     CancelScheduledDateView, MyScheduleView, PublishScheduleView, ScheduledDatesView,
-    SchedulePilotView, ScheduledWeekView, SlotDetailView, TermScheduleView,
+    SchedulePilotView, ScheduledWeekView, SlotDetailView, TeacherTimetableView, TermScheduleView,
 )
 
 from .views import (
@@ -34,6 +34,7 @@ from .views import (
     SubjectDetailView,
     SubjectRestoreView,
     SubjectListCreateView,
+    SystemLogCsvView,
     SystemLogListView,
     UserDetailView,
     UserListCreateView,
@@ -64,7 +65,13 @@ from .analytics_views import (
     SessionAnalyticsView,
 )
 from .lesson_views import LessonContinueView, LessonDetailView, LessonFinishView, LessonListView, SessionDetailView
-from .report_views import ReportDetailView, ReportDownloadView, ReportListCreateView, ReportOptionsView
+from .report_views import (
+    ReportDetailView,
+    ReportDownloadView,
+    ReportListCreateView,
+    ReportOptionsView,
+    ReportSummaryView,
+)
 from .password_reset_views import (
     PasswordResetConfirmView,
     PasswordResetRequestView,
@@ -141,6 +148,7 @@ urlpatterns = [
     path('academic-terms/<int:pk>/schedule/classes/<int:subject_pk>/dates/', ScheduledDatesView.as_view(), name='term-schedule-dates'),
     path('academic-terms/<int:pk>/schedule/dates/<int:date_pk>/cancel/', CancelScheduledDateView.as_view(), name='term-schedule-cancel'),
     path('my-schedule/', MyScheduleView.as_view(), name='my-schedule'),
+    path('my-schedule/timetable/', TeacherTimetableView.as_view(), name='teacher-timetable'),
     path('schedule-pilot/', SchedulePilotView.as_view(), name='schedule-pilot'),
     path('subjects/', SubjectListCreateView.as_view(), name='subject-list'),
     path('subjects/<int:pk>/', SubjectDetailView.as_view(), name='subject-detail'),
@@ -168,8 +176,10 @@ urlpatterns = [
     path('admin/billing/payments/<int:pk>/reject/', AdminPaymentRejectView.as_view(), name='admin-billing-payment-reject'),
     path('dashboard/', DashboardSummaryView.as_view(), name='dashboard-summary'),
     path('logs/', SystemLogListView.as_view(), name='system-log-list'),
+    path('logs/csv/', SystemLogCsvView.as_view(), name='system-log-csv'),
     path('reports/', ReportListCreateView.as_view(), name='report-list-create'),
     path('reports/options/', ReportOptionsView.as_view(), name='report-options'),
+    path('reports/summary/', ReportSummaryView.as_view(), name='report-summary'),
     path('reports/<int:pk>/download/', ReportDownloadView.as_view(), name='report-download'),
     path('reports/<int:pk>/', ReportDetailView.as_view(), name='report-detail'),
     path('presentations/', PresentationListCreateView.as_view(), name='presentation-list'),

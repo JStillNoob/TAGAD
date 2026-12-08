@@ -4,7 +4,7 @@ import json
 
 from django.conf import settings
 from django.db import IntegrityError, transaction
-from django.db.models import Q
+from django.db.models import Q, Sum
 from django.shortcuts import get_object_or_404
 from django.utils import timezone
 from rest_framework import serializers, status
@@ -533,30 +533,47 @@ class AdminOrganizationSubscriptionListView(APIView):
         for org in organizations:
             ensure_organization_subscription(org)
 
-        subscriptions = (
+        all_subscriptions = (
             OrganizationSubscription.objects.select_related('organization', 'plan')
             .filter(organization__archived_at__isnull=True)
             .order_by('organization__organization_name', 'pk')
         )
-        search = request.query_params.get('search', '').strip()
+        all_rows = [_serialize_subscription(sub, include_usage=True) for sub in all_subscriptions]
+        rows = list(all_rows)
+        search = request.query_params.get('search', '').strip().lower()
         if search:
-            subscriptions = subscriptions.filter(
-                Q(organization__organization_name__icontains=search)
-                | Q(organization__organization_code__icontains=search)
-                | Q(plan__name__icontains=search)
-            )
+            rows = [
+                row for row in rows
+                if search in row['organization_name'].lower()
+                or search in row['organization_code'].lower()
+                or search in row['plan']['name'].lower()
+            ]
         status_filter = request.query_params.get('status', '').strip()
-        rows = [_serialize_subscription(sub, include_usage=True) for sub in subscriptions]
-        if status_filter and status_filter != 'all':
+        if status_filter == 'at_risk':
+            rows = [row for row in rows if row['status'] in ('past_due', 'suspended')]
+        elif status_filter and status_filter != 'all':
             rows = [row for row in rows if row['status'] == status_filter]
+        pending_invoices = PaymentRecord.objects.filter(
+            status=PaymentRecord.Status.PENDING,
+            organization__archived_at__isnull=True,
+        ).count()
+        collected_total = (
+            PaymentRecord.objects.filter(
+                status=PaymentRecord.Status.PAID,
+                organization__archived_at__isnull=True,
+            ).aggregate(total=Sum('amount_php'))['total']
+            or Decimal('0.00')
+        )
         return Response({
             'results': rows,
             'summary': {
-                'total': len(rows),
-                'active': sum(1 for row in rows if row['status'] == 'active'),
-                'trial': sum(1 for row in rows if row['status'] == 'trial'),
-                'past_due': sum(1 for row in rows if row['status'] == 'past_due'),
-                'suspended': sum(1 for row in rows if row['status'] == 'suspended'),
+                'total': len(all_rows),
+                'active': sum(1 for row in all_rows if row['status'] == 'active'),
+                'trial': sum(1 for row in all_rows if row['status'] == 'trial'),
+                'past_due': sum(1 for row in all_rows if row['status'] == 'past_due'),
+                'suspended': sum(1 for row in all_rows if row['status'] == 'suspended'),
+                'pending_invoices': pending_invoices,
+                'collected_total_php': f'{collected_total:.2f}',
             },
         })
 
@@ -635,6 +652,16 @@ class AdminPaymentRecordListCreateView(APIView):
         status_filter = request.query_params.get('status', '').strip()
         if status_filter and status_filter != 'all':
             records = records.filter(status=status_filter)
+        method_filter = request.query_params.get('method', '').strip()
+        if method_filter == 'stripe':
+            records = records.filter(
+                method__in=(
+                    PaymentRecord.Method.STRIPE_CHECKOUT,
+                    PaymentRecord.Method.STRIPE_CARD,
+                ),
+            )
+        elif method_filter and method_filter != 'all':
+            records = records.filter(method=method_filter)
         search = request.query_params.get('search', '').strip()
         if search:
             records = records.filter(

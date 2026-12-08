@@ -1,4 +1,4 @@
-import { apiRequest } from './api'
+import { apiRequest } from './api.js'
 
 export function fetchEdgeStations() {
   return apiRequest('/api/auth/edge-stations/')
@@ -28,4 +28,10 @@ export function revokeEdgeStation(id) {
   return apiRequest(`/api/auth/edge-stations/${id}/revoke/`, {
     method: 'POST',
   })
+}
+
+export function edgeStationLaunchCommand(stationKey, backendUrl = '') {
+  const safeKey = String(stationKey || '').trim()
+  const base = String(backendUrl || '').trim().replace(/\/+$/, '') || 'https://your-tagad-host'
+  return `$env:TAGAD_STATION_KEY="${safeKey}"; .\\scripts\\tagad.ps1 start -EdgeOnly -BackendUrl ${base}`
 }

@@ -2,6 +2,7 @@
 import { lessonState, meetingOutcome } from '../sessionLabels'
 import { computed, onMounted, ref } from 'vue'
 import { currentUser } from '../auth'
+import { formatPhp } from '../billing'
 import { fetchDashboardSummary } from '../dashboard'
 import AppLayout from '../layouts/AppLayout.vue'
 
@@ -11,6 +12,14 @@ const dashboard = ref({
     active_organizations: 0,
     organization_admins: 0,
     organizations_without_admin: 0,
+  },
+  billing: {
+    active_subscriptions: 0,
+    trial_subscriptions: 0,
+    past_due_subscriptions: 0,
+    suspended_subscriptions: 0,
+    pending_invoices: 0,
+    collected_this_month_php: '0.00',
   },
   counts: { classrooms: 0, subjects: 0, cameras: 0, sessions_today: 0 },
   recent_sessions: [],
@@ -48,11 +57,46 @@ const statCards = computed(() => [
   { icon: 'calendar', label: 'Sessions Today', value: dashboard.value.counts.sessions_today, hint: 'Recorded today' },
 ])
 
+const platformBilling = computed(() => dashboard.value.billing || {
+  active_subscriptions: 0,
+  trial_subscriptions: 0,
+  past_due_subscriptions: 0,
+  suspended_subscriptions: 0,
+  pending_invoices: 0,
+  collected_this_month_php: '0.00',
+})
+const atRiskSubscriptions = computed(() => (
+  (platformBilling.value.past_due_subscriptions || 0)
+  + (platformBilling.value.suspended_subscriptions || 0)
+))
+const platformAttentionItems = computed(() => {
+  const items = []
+  if (platformBilling.value.pending_invoices > 0) {
+    items.push({
+      label: `${platformBilling.value.pending_invoices} pending invoice${platformBilling.value.pending_invoices === 1 ? '' : 's'}`,
+      to: { path: '/plans', query: { tab: 'payments', status: 'pending' } },
+    })
+  }
+  if (atRiskSubscriptions.value > 0) {
+    items.push({
+      label: `${atRiskSubscriptions.value} past due / suspended`,
+      to: { path: '/plans', query: { tab: 'subscriptions', status: 'at_risk' } },
+    })
+  }
+  if (dashboard.value.platform?.organizations_without_admin > 0) {
+    items.push({
+      label: `${dashboard.value.platform.organizations_without_admin} org${dashboard.value.platform.organizations_without_admin === 1 ? '' : 's'} without admin`,
+      to: '/users',
+    })
+  }
+  return items
+})
+
 const platformCards = computed(() => [
-  { icon: 'building', label: 'Organizations', value: dashboard.value.platform.organizations, hint: 'Organizations not archived', to: '/organizations' },
-  { icon: 'layers', label: 'Active Organizations', value: dashboard.value.platform.active_organizations, hint: 'Currently enabled', to: '/organizations' },
-  { icon: 'users', label: 'Organization Admins', value: dashboard.value.platform.organization_admins, hint: 'Active organization administrators', to: '/users' },
-  { icon: 'user-plus', label: 'Need an Administrator', value: dashboard.value.platform.organizations_without_admin, hint: 'Active organizations without an administrator', to: '/users' },
+  { icon: 'building', label: 'Organizations', value: dashboard.value.platform.organizations, hint: `${dashboard.value.platform.active_organizations} active`, to: '/organizations' },
+  { icon: 'users', label: 'Organization Admins', value: dashboard.value.platform.organization_admins, hint: `${dashboard.value.platform.organizations_without_admin} org(s) need an admin`, to: '/users' },
+  { icon: 'invoice', label: 'Pending Invoices', value: platformBilling.value.pending_invoices, hint: 'Waiting for admin approval', to: { path: '/plans', query: { tab: 'payments', status: 'pending' } } },
+  { icon: 'wallet', label: 'Collected This Month', value: formatPhp(platformBilling.value.collected_this_month_php), hint: `${platformBilling.value.active_subscriptions} active · ${atRiskSubscriptions.value} at risk`, to: '/plans', currency: true },
 ])
 
 const engagementBars = computed(() => {
@@ -107,7 +151,7 @@ onMounted(loadDashboard)
     <div v-else class="app-page-hero flex items-center justify-between gap-4 mb-6" :class="isSystemAdmin ? 'platform-hero' : 'dashboard-hero'">
       <div>
         <h1 class="text-xl font-bold text-navy">{{ isSystemAdmin ? 'Platform overview' : `${greeting}, ${displayName}` }}</h1>
-        <p class="text-sm text-gray-400 mt-0.5">{{ isSystemAdmin ? 'Create organizations and assign their administrators.' : 'Here is the latest data available to your account.' }}</p>
+        <p class="text-sm text-gray-400 mt-0.5">{{ isSystemAdmin ? 'Create organizations and assign their administrators, monthly plans, and billing.' : 'Here is the latest data available to your account.' }}</p>
       </div>
       <img v-if="isSystemAdmin" class="platform-hero-art" src="/illustrations/platform-hero.webp" width="960" height="640" alt="" aria-hidden="true">
       <RouterLink :to="isSystemAdmin ? '/organizations' : '/session'" class="btn-primary">{{ isSystemAdmin ? 'Manage Organizations' : 'Start New Session' }}</RouterLink>
@@ -123,19 +167,41 @@ onMounted(loadDashboard)
     </div>
 
     <template v-else-if="isSystemAdmin">
+      <div v-if="platformAttentionItems.length" class="platform-attention-bar mb-6" role="status">
+        <div>
+          <p class="text-sm font-semibold">Needs attention</p>
+          <p class="text-xs text-gray-600">Review pending billing approvals or incomplete school setups.</p>
+        </div>
+        <div class="platform-attention-links">
+          <RouterLink v-for="item in platformAttentionItems" :key="item.label" :to="item.to" class="btn-secondary">
+            {{ item.label }} →
+          </RouterLink>
+        </div>
+      </div>
+
       <div class="platform-stats grid grid-cols-2 xl:grid-cols-4 gap-5 mb-6">
-        <RouterLink v-for="card in platformCards" :key="card.label" :to="card.to" :aria-label="`View ${card.label}`" class="platform-stat-card stat-card">
+        <RouterLink
+          v-for="card in platformCards"
+          :key="card.label"
+          :to="card.to"
+          :aria-label="`View ${card.label}`"
+          class="platform-stat-card stat-card"
+          :class="{ 'platform-stat-card-currency': card.currency }"
+        >
           <div class="platform-stat-heading">
             <span class="platform-stat-icon" aria-hidden="true">
               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
                 <template v-if="card.icon === 'building'">
                   <path d="M4 21V4.5A1.5 1.5 0 0 1 5.5 3h13A1.5 1.5 0 0 1 20 4.5V21M2.5 21h19M8 7h2m4 0h2M8 11h2m4 0h2M8 15h2m4 0h2M10 21v-3h4v3" />
                 </template>
-                <template v-else-if="card.icon === 'layers'">
-                  <path d="m12 2.5 9 5.2-9 5.2-9-5.2 9-5.2ZM3 12l9 5.2 9-5.2M3 16.5l9 5.2 9-5.2" />
+                <template v-else-if="card.icon === 'invoice'">
+                  <path d="M6 3h9l4 4v14H6zM15 3v4h4M9 12h6M9 16h4" />
                 </template>
                 <template v-else-if="card.icon === 'users'">
                   <circle cx="9" cy="8" r="3" /><path d="M2.5 20v-1a5.5 5.5 0 0 1 11 0v1h-11Z" /><circle cx="17.5" cy="8" r="2.5" /><path d="M15.5 15a5 5 0 0 1 6 4.9V20h-6" />
+                </template>
+                <template v-else-if="card.icon === 'wallet'">
+                  <rect x="2.5" y="5.5" width="19" height="13" rx="2.5" /><path d="M2.5 10.5h19M7 15h4" />
                 </template>
                 <template v-else>
                   <circle cx="9" cy="8" r="3" /><path d="M2.5 20v-1a5.5 5.5 0 0 1 11 0v1h-11ZM18 5v7m-3.5-3.5h7" />
@@ -149,10 +215,10 @@ onMounted(loadDashboard)
         </RouterLink>
       </div>
 
-      <div class="platform-links grid gap-5 md:grid-cols-2">
+      <div class="platform-links platform-links-three grid gap-5 lg:grid-cols-3">
         <RouterLink to="/organizations" class="platform-link-card page-card p-6 hover:border-brand transition-colors">
           <h3 class="text-base font-semibold text-navy">Organizations</h3>
-          <p class="mt-2 text-sm text-gray-500">Add, update, archive, or restore organizations.</p>
+          <p class="mt-2 text-sm text-gray-500">Add, update, archive, or restore schools on TAGAD.</p>
           <div class="platform-link-body">
             <img src="/illustrations/organizations.webp" width="960" height="640" loading="lazy" alt="" aria-hidden="true">
             <ul>
@@ -166,7 +232,7 @@ onMounted(loadDashboard)
         </RouterLink>
         <RouterLink to="/users" class="platform-link-card page-card p-6 hover:border-brand transition-colors">
           <h3 class="text-base font-semibold text-navy">Organization Administrators</h3>
-          <p class="mt-2 text-sm text-gray-500">Create the administrator account responsible for each organization’s setup.</p>
+          <p class="mt-2 text-sm text-gray-500">Create the administrator account responsible for each school’s setup.</p>
           <div class="platform-link-body">
             <img src="/illustrations/administrators.webp" width="960" height="640" loading="lazy" alt="" aria-hidden="true">
             <ul>
@@ -177,6 +243,20 @@ onMounted(loadDashboard)
             </ul>
           </div>
           <span class="platform-link-indicator">Open administrators <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14m-6-6 6 6-6 6" /></svg></span>
+        </RouterLink>
+        <RouterLink to="/plans" class="platform-link-card page-card p-6 hover:border-brand transition-colors">
+          <h3 class="text-base font-semibold text-navy">Plans &amp; Subscriptions</h3>
+          <p class="mt-2 text-sm text-gray-500">Manage monthly tiers, approve institutional invoices, and review renewals.</p>
+          <div class="platform-link-body">
+            <img src="/illustrations/platform-hero.webp" width="960" height="640" loading="lazy" alt="" aria-hidden="true">
+            <ul>
+              <li v-for="item in [`${platformBilling.active_subscriptions} active · ${platformBilling.trial_subscriptions} trial`, `${platformBilling.pending_invoices} pending invoice approval(s)`, 'Configure monthly plan quotas']" :key="item">
+                <span class="platform-check-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="m5 12 4.5 4.5L19 7" /></svg></span>
+                <span>{{ item }}</span>
+              </li>
+            </ul>
+          </div>
+          <span class="platform-link-indicator">Open plans &amp; billing <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14m-6-6 6 6-6 6" /></svg></span>
         </RouterLink>
       </div>
     </template>

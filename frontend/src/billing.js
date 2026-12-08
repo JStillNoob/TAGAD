@@ -99,10 +99,11 @@ export function updateAdminSubscription(organizationId, payload) {
   })
 }
 
-export function fetchAdminPayments({ page = 1, search = '', status = 'all' } = {}) {
+export function fetchAdminPayments({ page = 1, search = '', status = 'all', method = 'all' } = {}) {
   const params = new URLSearchParams({ page: String(page) })
   if (search) params.set('search', search)
   if (status && status !== 'all') params.set('status', status)
+  if (method && method !== 'all') params.set('method', method)
   return apiRequest(`/api/auth/admin/billing/payments/?${params.toString()}`)
 }
 

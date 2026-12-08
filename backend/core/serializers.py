@@ -10,6 +10,7 @@ from rest_framework import serializers
 
 from .billing import check_organization_quota
 from .models import AcademicTerm, Camera, Classroom, Organization, Subject, SystemLog
+from .system_logs import classify_log_activity
 from .validation import normalize_business_code, normalize_contact_number
 
 
@@ -1022,6 +1023,7 @@ class SystemLogSerializer(serializers.ModelSerializer):
         read_only=True,
         default='',
     )
+    category = serializers.SerializerMethodField()
 
     class Meta:
         model = SystemLog
@@ -1031,6 +1033,7 @@ class SystemLogSerializer(serializers.ModelSerializer):
             'user_name',
             'username',
             'organization_name',
+            'category',
             'activity',
             'ip_address',
             'logged_at',
@@ -1039,3 +1042,6 @@ class SystemLogSerializer(serializers.ModelSerializer):
 
     def get_user_name(self, obj):
         return obj.user.get_full_name() or obj.user.username
+
+    def get_category(self, obj):
+        return classify_log_activity(obj.activity)

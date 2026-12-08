@@ -339,7 +339,7 @@ function cancelDate(row) {
     <div class="flex flex-wrap items-start justify-between gap-3">
       <div>
         <h2 class="text-xl font-semibold text-navy">{{ editingTimetable ? 'Edit Weekly Timetable' : 'Class Schedule' }}</h2>
-        <p class="mt-1 text-sm text-gray-500">{{ editingTimetable ? 'Publish weekly changes to update the dated schedule.' : 'Published class dates for the selected academic term.' }}</p>
+        <p class="mt-1 text-sm text-gray-500">{{ editingTimetable ? 'Publish weekly changes to update the dated schedule.' : 'Published weekly timetable dates for Today’s Classes. Classes added here automatically use their classroom’s cameras.' }}</p>
       </div>
       <div v-if="term" class="flex flex-wrap items-start gap-2">
         <button v-if="!scheduleReadOnly" class="btn-primary" type="button" :disabled="busy || loading" @click="editClass()">Add Class</button>

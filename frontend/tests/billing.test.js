@@ -11,6 +11,8 @@ const routerSource = await readFile(new URL('../src/router/index.js', import.met
 const layoutSource = await readFile(new URL('../src/layouts/AppLayout.vue', import.meta.url), 'utf8')
 const orgBillingSource = await readFile(new URL('../src/views/OrgBillingView.vue', import.meta.url), 'utf8')
 const platformBillingSource = await readFile(new URL('../src/views/PlatformBillingView.vue', import.meta.url), 'utf8')
+const dashboardSource = await readFile(new URL('../src/views/DashboardView.vue', import.meta.url), 'utf8')
+const mainCssSource = await readFile(new URL('../src/assets/main.css', import.meta.url), 'utf8')
 
 test('billing formatting helpers render PHP currency and status metadata cleanly', () => {
   assert.equal(formatPhp('2499.00'), '₱2,499.00')
@@ -37,4 +39,20 @@ test('billing views follow the TAGAD UI style guide contract', () => {
     assert.match(source, /data-label=/)
     assert.doesNotMatch(source, /linear-gradient|radial-gradient|bg-gradient-/)
   }
+})
+
+test('Super Admin Plans & Subscriptions and Dashboard expose clean contextual actions and billing visibility', () => {
+  assert.match(platformBillingSource, /platform-hero-actions/)
+  assert.match(platformBillingSource, /Review Pending Invoices/)
+  assert.match(platformBillingSource, /Record Offline Payment/)
+  assert.match(platformBillingSource, /classes-section-switcher/)
+  assert.match(platformBillingSource, /Payment Details/)
+  assert.match(platformBillingSource, /paymentMethod/)
+  assert.match(dashboardSource, /Needs attention/)
+  assert.match(dashboardSource, /Plans &amp; Subscriptions/)
+  assert.match(dashboardSource, /Pending Invoices/)
+  assert.match(dashboardSource, /Collected This Month/)
+  assert.doesNotMatch(dashboardSource, /linear-gradient|radial-gradient|bg-gradient-/)
+  assert.match(mainCssSource, /\.platform-hero-actions\b/)
+  assert.match(mainCssSource, /\.platform-attention-bar\b/)
 })

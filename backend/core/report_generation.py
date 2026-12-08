@@ -26,6 +26,24 @@ CATEGORY_COLORS = {
     'bored': (249 / 255, 115 / 255, 22 / 255),
     'disengaged': (239 / 255, 71 / 255, 111 / 255),
 }
+RECOMMENDATION_SEVERITY_STYLES = {
+    'high': {
+        'accent': (199 / 255, 52 / 255, 72 / 255),
+        'fill': (253 / 255, 242 / 255, 244 / 255),
+    },
+    'medium': {
+        'accent': (62 / 255, 83 / 255, 160 / 255),
+        'fill': (244 / 255, 246 / 255, 253 / 255),
+    },
+    'positive': {
+        'accent': (16 / 255, 185 / 255, 129 / 255),
+        'fill': (240 / 255, 253 / 255, 249 / 255),
+    },
+    'neutral': {
+        'accent': MUTED,
+        'fill': (248 / 255, 250 / 255, 252 / 255),
+    },
+}
 
 
 def _duration(seconds):
@@ -223,6 +241,101 @@ def _draw_overview(document, analytics, generated_by):
         page.insert_text((MARGIN, 562), f'Actual: {actual} ({zone.key})', fontsize=8, color=MUTED)
 
 
+def _pdf_recommendations(insights):
+    if not insights:
+        return []
+    structured = insights.get('recommendations')
+    if structured:
+        return structured
+    headline = insights.get('recommendation')
+    if not headline:
+        return []
+    return [{
+        'category': 'general',
+        'severity': 'neutral',
+        'focus_label': 'Recommendation',
+        'slide_number': None,
+        'slide_title': None,
+        'metric_label': '',
+        'summary': headline,
+        'action': '',
+    }]
+
+
+def _draw_recommendations(document, analytics):
+    if not analytics['has_data']:
+        return
+    recommendations = _pdf_recommendations(analytics['insights'])
+    if not recommendations:
+        return
+
+    cards_per_page = 4
+    card_height = 90
+    card_gap = 12
+    card_width = PAGE_WIDTH - MARGIN * 2
+
+    for offset in range(0, len(recommendations), cards_per_page):
+        page = _header(document, 'Post-Lesson Engagement Report', analytics)
+        _section_title(page, 112, 'Teaching Recommendations')
+        page.insert_text(
+            (MARGIN, 134),
+            'Slide-targeted actions generated from measured engagement and pacing thresholds for your next session.',
+            fontsize=8.5,
+            color=MUTED,
+        )
+        y = 150
+        for item in recommendations[offset:offset + cards_per_page]:
+            style = RECOMMENDATION_SEVERITY_STYLES.get(
+                item.get('severity'),
+                RECOMMENDATION_SEVERITY_STYLES['neutral'],
+            )
+            accent = style['accent']
+            page.draw_rect(
+                pymupdf.Rect(MARGIN, y, MARGIN + card_width, y + card_height),
+                color=(0.88, 0.9, 0.94),
+                fill=style['fill'],
+            )
+            page.draw_rect(
+                pymupdf.Rect(MARGIN, y, MARGIN + 4, y + card_height),
+                color=accent,
+                fill=accent,
+            )
+
+            slide_number = item.get('slide_number')
+            target = f'SLIDE {slide_number}' if slide_number is not None else 'SESSION'
+            focus = (item.get('focus_label') or 'Recommendation').upper()
+            metric = item.get('metric_label') or ''
+            header_line = f'{target}  |  {focus}'
+            if metric:
+                header_line = f'{header_line}  |  {metric}'
+            page.insert_text(
+                (MARGIN + 16, y + 19),
+                header_line,
+                fontsize=8,
+                fontname='hebo',
+                color=accent,
+            )
+
+            page.insert_textbox(
+                pymupdf.Rect(MARGIN + 16, y + 27, PAGE_WIDTH - MARGIN - 14, y + 53),
+                item.get('summary') or '',
+                fontsize=9.5,
+                fontname='hebo',
+                color=NAVY,
+            )
+
+            action = item.get('action') or ''
+            if action:
+                page.insert_textbox(
+                    pymupdf.Rect(MARGIN + 16, y + 54, PAGE_WIDTH - MARGIN - 14, y + 85),
+                    f'Next session: {action}',
+                    fontsize=8.5,
+                    color=MUTED,
+                )
+
+            y += card_height + card_gap
+
+
 def _draw_slide_table(document, analytics):
     columns = [
         ('Slide', 32), ('Topic', 145), ('Time', 62), ('Duration', 55), ('Detected', 52),
@@ -264,6 +377,7 @@ def _draw_slide_table(document, analytics):
 def generate_pdf(analytics, generated_by):
     document = pymupdf.open()
     _draw_overview(document, analytics, generated_by)
+    _draw_recommendations(document, analytics)
     _draw_slide_table(document, analytics)
     for page_number, page in enumerate(document, start=1):
         page.draw_line((MARGIN, PAGE_HEIGHT - 25), (PAGE_WIDTH - MARGIN, PAGE_HEIGHT - 25), color=(0.9, 0.92, 0.95))

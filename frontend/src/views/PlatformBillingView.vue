@@ -1,5 +1,6 @@
 <script setup>
-import { onMounted, reactive, ref, watch } from 'vue'
+import { computed, onMounted, reactive, ref, watch } from 'vue'
+import { useRoute, useRouter } from 'vue-router'
 import AppConfirmDialog from '../components/AppConfirmDialog.vue'
 import AppDialog from '../components/AppDialog.vue'
 import AppLayout from '../layouts/AppLayout.vue'
@@ -21,7 +22,11 @@ import {
   updateAdminSubscription,
 } from '../billing'
 
-const activeTab = ref('subscriptions')
+const route = useRoute()
+const router = useRouter()
+
+const initialTab = ['subscriptions', 'payments', 'plans'].includes(route.query.tab) ? route.query.tab : 'subscriptions'
+const activeTab = ref(initialTab)
 const loading = ref(true)
 const saving = ref(false)
 const pageError = ref('')
@@ -29,15 +34,42 @@ const success = ref('')
 
 const plans = ref([])
 const subscriptions = ref([])
-const subSummary = ref({ total: 0, active: 0, trial: 0, past_due: 0, suspended: 0 })
+const subSummary = ref({
+  total: 0,
+  active: 0,
+  trial: 0,
+  past_due: 0,
+  suspended: 0,
+  pending_invoices: 0,
+  collected_total_php: '0.00',
+})
 const subSearch = ref('')
-const subStatus = ref('all')
+const subStatus = ref(
+  initialTab === 'subscriptions' && typeof route.query.status === 'string' ? route.query.status : 'all',
+)
 
 const payments = ref([])
 const paymentCount = ref(0)
 const paymentPage = ref(1)
-const paymentStatus = ref('all')
+const paymentStatus = ref(
+  initialTab === 'payments' && typeof route.query.status === 'string' ? route.query.status : 'all',
+)
+const paymentMethod = ref('all')
 const paymentSearch = ref('')
+const selectedPayment = ref(null)
+
+const activeAndTrialCount = computed(() => (subSummary.value.active || 0) + (subSummary.value.trial || 0))
+const atRiskCount = computed(() => (subSummary.value.past_due || 0) + (subSummary.value.suspended || 0))
+const pendingInvoiceCount = computed(() => subSummary.value.pending_invoices || 0)
+
+function selectTab(tab, status = null) {
+  activeTab.value = tab
+  if (tab === 'subscriptions' && status !== null) subStatus.value = status
+  if (tab === 'payments' && status !== null) paymentStatus.value = status
+  const query = { tab }
+  if (status && status !== 'all') query.status = status
+  router.replace({ query })
+}
 
 const { confirmation, requestConfirmation, acceptConfirmation, cancelConfirmation } = useConfirmation()
 
@@ -92,7 +124,15 @@ async function loadSubscriptions() {
     status: subStatus.value,
   })
   subscriptions.value = data.results || []
-  subSummary.value = data.summary || { total: 0, active: 0, trial: 0, past_due: 0, suspended: 0 }
+  subSummary.value = data.summary || {
+    total: 0,
+    active: 0,
+    trial: 0,
+    past_due: 0,
+    suspended: 0,
+    pending_invoices: 0,
+    collected_total_php: '0.00',
+  }
 }
 
 async function loadPayments(page = paymentPage.value) {
@@ -100,6 +140,7 @@ async function loadPayments(page = paymentPage.value) {
     page,
     search: paymentSearch.value.trim(),
     status: paymentStatus.value,
+    method: paymentMethod.value,
   })
   payments.value = data.results || []
   paymentCount.value = data.count || 0
@@ -233,7 +274,7 @@ async function handleRejectPayment(record) {
   try {
     await rejectAdminPayment(record.id)
     success.value = `Voided invoice ${record.invoice_number}.`
-    await loadPayments(paymentPage.value)
+    await Promise.all([loadSubscriptions(), loadPayments(paymentPage.value)])
   } catch (error) {
     pageError.value = error.message
   }
@@ -329,7 +370,7 @@ watch([subSearch, subStatus], () => {
 })
 
 let payTimer = null
-watch([paymentSearch, paymentStatus], () => {
+watch([paymentSearch, paymentStatus, paymentMethod], () => {
   clearTimeout(payTimer)
   payTimer = setTimeout(() => {
     loadPayments(1).catch((err) => { pageError.value = err.message })
@@ -345,10 +386,24 @@ onMounted(loadAll)
       <section class="app-page-hero platform-management-hero page-card">
         <div class="platform-management-hero-copy">
           <h1>Plans &amp; Subscriptions</h1>
-          <p>Configure monthly school tiers, monitor tenant usage, and approve institutional invoices.</p>
-          <div class="flex flex-wrap gap-2">
-            <button type="button" class="btn-primary" @click="openRecordPayment(null)">Record Payment</button>
-            <button type="button" class="btn-secondary" @click="openCreatePlan">Add Plan</button>
+          <p>Monitor school quotas, approve institutional invoices, and manage monthly subscription tiers.</p>
+          <div class="platform-hero-actions">
+            <button
+              v-if="pendingInvoiceCount > 0"
+              type="button"
+              class="btn-primary"
+              @click="selectTab('payments', 'pending')"
+            >
+              Review Pending Invoices ({{ pendingInvoiceCount }})
+            </button>
+            <button
+              v-else
+              type="button"
+              class="btn-primary"
+              @click="openRecordPayment(null)"
+            >
+              Record Offline Payment
+            </button>
           </div>
         </div>
         <img src="/illustrations/platform-hero.webp" width="960" height="640" alt="" aria-hidden="true" class="platform-management-hero-art">
@@ -358,52 +413,62 @@ onMounted(loadAll)
       <p v-if="success" class="rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm text-emerald-700" role="status">{{ success }}</p>
 
       <section class="grid gap-4 sm:grid-cols-2 lg:grid-cols-4" aria-label="Subscription status summary">
-        <div class="stat-card page-card p-5">
-          <p class="text-xs font-semibold uppercase tracking-wider text-gray-500">Active</p>
-          <p class="mt-2 text-2xl font-semibold text-gray-900">{{ subSummary.active }}</p>
-        </div>
-        <div class="stat-card page-card p-5">
-          <p class="text-xs font-semibold uppercase tracking-wider text-gray-500">Trial</p>
-          <p class="mt-2 text-2xl font-semibold text-gray-900">{{ subSummary.trial }}</p>
-        </div>
-        <div class="stat-card page-card p-5">
-          <p class="text-xs font-semibold uppercase tracking-wider text-gray-500">Past Due</p>
-          <p class="mt-2 text-2xl font-semibold text-gray-900">{{ subSummary.past_due }}</p>
-        </div>
-        <div class="stat-card page-card p-5">
-          <p class="text-xs font-semibold uppercase tracking-wider text-gray-500">Suspended</p>
-          <p class="mt-2 text-2xl font-semibold text-gray-900">{{ subSummary.suspended }}</p>
-        </div>
+        <button type="button" class="stat-card page-card platform-billing-stat-btn p-5 text-left" @click="selectTab('subscriptions', 'all')">
+          <p class="text-xs font-semibold uppercase tracking-wider text-gray-500">Active &amp; Trial</p>
+          <p class="mt-2 text-2xl font-semibold text-gray-900">{{ activeAndTrialCount }}</p>
+          <p class="mt-1 text-xs text-gray-500">{{ subSummary.active }} active · {{ subSummary.trial }} trial</p>
+        </button>
+        <button type="button" class="stat-card page-card platform-billing-stat-btn p-5 text-left" @click="selectTab('payments', 'pending')">
+          <p class="text-xs font-semibold uppercase tracking-wider text-gray-500">Pending Invoices</p>
+          <p class="mt-2 text-2xl font-semibold text-gray-900">{{ pendingInvoiceCount }}</p>
+          <p class="mt-1 text-xs text-gray-500">{{ pendingInvoiceCount > 0 ? 'Click to review & approve' : 'All caught up' }}</p>
+        </button>
+        <button type="button" class="stat-card page-card platform-billing-stat-btn p-5 text-left" @click="selectTab('subscriptions', 'at_risk')">
+          <p class="text-xs font-semibold uppercase tracking-wider text-gray-500">At-Risk Schools</p>
+          <p class="mt-2 text-2xl font-semibold text-gray-900">{{ atRiskCount }}</p>
+          <p class="mt-1 text-xs text-gray-500">{{ subSummary.past_due }} past due · {{ subSummary.suspended }} suspended</p>
+        </button>
+        <button type="button" class="stat-card page-card platform-billing-stat-btn p-5 text-left" @click="selectTab('payments', 'paid')">
+          <p class="text-xs font-semibold uppercase tracking-wider text-gray-500">Total Collected</p>
+          <p class="mt-2 text-2xl font-semibold text-gray-900">{{ formatPhp(subSummary.collected_total_php) }}</p>
+          <p class="mt-1 text-xs text-gray-500">Confirmed paid invoices</p>
+        </button>
       </section>
 
-      <div class="flex flex-wrap gap-2" role="tablist" aria-label="Platform billing sections">
-        <button
-          type="button"
-          role="tab"
-          :aria-selected="activeTab === 'subscriptions'"
-          :class="activeTab === 'subscriptions' ? 'btn-primary' : 'btn-secondary'"
-          @click="activeTab = 'subscriptions'"
-        >
-          Organization Subscriptions
-        </button>
-        <button
-          type="button"
-          role="tab"
-          :aria-selected="activeTab === 'payments'"
-          :class="activeTab === 'payments' ? 'btn-primary' : 'btn-secondary'"
-          @click="activeTab = 'payments'"
-        >
-          Invoices &amp; Payments
-        </button>
-        <button
-          type="button"
-          role="tab"
-          :aria-selected="activeTab === 'plans'"
-          :class="activeTab === 'plans' ? 'btn-primary' : 'btn-secondary'"
-          @click="activeTab = 'plans'"
-        >
-          Monthly Plans
-        </button>
+      <div class="classes-section-switcher page-card" role="tablist" aria-label="Platform billing sections">
+        <div class="classes-section-tabs">
+          <button
+            type="button"
+            role="tab"
+            :aria-selected="activeTab === 'subscriptions'"
+            :class="{ active: activeTab === 'subscriptions' }"
+            @click="selectTab('subscriptions')"
+          >
+            Subscriptions <span>{{ subSummary.total }}</span>
+          </button>
+          <button
+            type="button"
+            role="tab"
+            :aria-selected="activeTab === 'payments'"
+            :class="{ active: activeTab === 'payments' }"
+            @click="selectTab('payments')"
+          >
+            Invoices &amp; Payments <span>{{ pendingInvoiceCount > 0 ? `${pendingInvoiceCount} pending` : paymentCount }}</span>
+          </button>
+          <button
+            type="button"
+            role="tab"
+            :aria-selected="activeTab === 'plans'"
+            :class="{ active: activeTab === 'plans' }"
+            @click="selectTab('plans')"
+          >
+            Monthly Plans <span>{{ plans.length }}</span>
+          </button>
+        </div>
+        <div class="flex flex-wrap gap-2">
+          <button v-if="activeTab === 'payments'" type="button" class="btn-secondary" @click="openRecordPayment(null)">Record Offline Payment</button>
+          <button v-else-if="activeTab === 'plans'" type="button" class="btn-secondary" @click="openCreatePlan">+ New Plan</button>
+        </div>
       </div>
 
       <div v-if="loading" class="page-card p-10 text-center text-sm text-gray-500">Loading platform billing…</div>
@@ -424,6 +489,7 @@ onMounted(loadAll)
               <option value="all">All statuses</option>
               <option value="active">Active</option>
               <option value="trial">Trial</option>
+              <option value="at_risk">Past Due or Suspended</option>
               <option value="past_due">Past Due</option>
               <option value="suspended">Suspended</option>
             </select>
@@ -482,7 +548,7 @@ onMounted(loadAll)
 
       <!-- Payments Tab -->
       <section v-else-if="activeTab === 'payments'" class="platform-data-panel page-card" aria-label="Invoices and payments">
-        <div class="platform-filter-panel platform-organization-filters" role="group" aria-label="Payment filters">
+        <div class="platform-filter-panel platform-admin-filters" role="group" aria-label="Payment filters">
           <label class="platform-filter-field">
             <span>Search</span>
             <span class="platform-search-field">
@@ -493,11 +559,20 @@ onMounted(loadAll)
           <label class="platform-filter-field">
             <span>Status</span>
             <select v-model="paymentStatus">
-              <option value="all">All</option>
+              <option value="all">All statuses</option>
               <option value="pending">Pending approval</option>
               <option value="paid">Paid</option>
               <option value="void">Void</option>
               <option value="failed">Failed</option>
+            </select>
+          </label>
+          <label class="platform-filter-field">
+            <span>Method</span>
+            <select v-model="paymentMethod">
+              <option value="all">All methods</option>
+              <option value="stripe">Stripe Online / Card</option>
+              <option value="institutional_invoice">Institutional Invoice / PO</option>
+              <option value="admin_grant">System Admin Grant</option>
             </select>
           </label>
         </div>
@@ -534,11 +609,11 @@ onMounted(loadAll)
                   </span>
                 </td>
                 <td data-label="Actions" data-actions class="px-5 py-4">
-                  <div v-if="record.status === 'pending'" class="flex flex-wrap justify-end gap-2">
-                    <button type="button" class="btn-primary min-h-11 px-3 py-1.5 text-xs" @click="handleApprovePayment(record)">Approve</button>
-                    <button type="button" class="btn-secondary min-h-11 px-3 py-1.5 text-xs" @click="handleRejectPayment(record)">Void</button>
+                  <div class="flex flex-wrap justify-end gap-2">
+                    <button v-if="record.status === 'pending'" type="button" class="btn-primary min-h-11 px-3 py-1.5 text-xs" @click="handleApprovePayment(record)">Approve</button>
+                    <button v-if="record.status === 'pending'" type="button" class="btn-secondary min-h-11 px-3 py-1.5 text-xs" @click="handleRejectPayment(record)">Void</button>
+                    <button type="button" class="btn-secondary min-h-11 px-3 py-1.5 text-xs" @click="selectedPayment = record">Details</button>
                   </div>
-                  <span v-else class="block text-right text-xs text-gray-500">{{ formatBillingDate(record.paid_at || record.created_at) }}</span>
                 </td>
               </tr>
             </tbody>
@@ -549,6 +624,13 @@ onMounted(loadAll)
 
       <!-- Plans Tab -->
       <section v-else class="platform-data-panel page-card" aria-label="Monthly plans">
+        <div class="flex flex-wrap items-center justify-between gap-3 border-b border-gray-200 px-6 py-4">
+          <div>
+            <h2 class="text-base font-semibold text-navy">Monthly Subscription Tiers</h2>
+            <p class="mt-0.5 text-xs text-gray-500">Define classroom, camera, and teacher limits for each monthly plan.</p>
+          </div>
+          <button type="button" class="btn-primary" @click="openCreatePlan">+ New Plan</button>
+        </div>
         <div class="responsive-data-scroll overflow-x-auto">
           <table class="app-data-table responsive-data-table w-full text-left text-sm">
             <thead>
@@ -757,6 +839,37 @@ onMounted(loadAll)
           <button type="submit" class="btn-primary" :disabled="saving">{{ saving ? 'Saving…' : 'Save Plan' }}</button>
         </div>
       </form>
+    </AppDialog>
+
+    <!-- Payment Details Modal -->
+    <AppDialog
+      :open="Boolean(selectedPayment)"
+      labelledby="admin-payment-details-title"
+      panel-class="max-w-lg"
+      @close="selectedPayment = null"
+    >
+      <div v-if="selectedPayment">
+        <div class="flex items-center justify-between border-b border-gray-200 px-6 py-4">
+          <h2 id="admin-payment-details-title" class="text-lg font-semibold text-navy">
+            Payment Details — {{ selectedPayment.invoice_number }}
+          </h2>
+          <button type="button" class="rounded-lg p-2 text-gray-400 hover:bg-gray-100" aria-label="Close" @click="selectedPayment = null">✕</button>
+        </div>
+        <dl class="space-y-3 p-6 text-sm">
+          <div class="flex justify-between gap-4"><dt class="text-gray-500">Organization</dt><dd class="font-semibold text-navy text-right">{{ selectedPayment.organization_name }}</dd></div>
+          <div class="flex justify-between gap-4"><dt class="text-gray-500">Plan</dt><dd class="font-semibold text-navy text-right">{{ selectedPayment.plan_name }}</dd></div>
+          <div class="flex justify-between gap-4"><dt class="text-gray-500">Amount</dt><dd class="font-semibold text-navy text-right">{{ formatPhp(selectedPayment.amount_php) }}</dd></div>
+          <div class="flex justify-between gap-4"><dt class="text-gray-500">Method</dt><dd class="text-right text-gray-700">{{ selectedPayment.method_label }}</dd></div>
+          <div class="flex justify-between gap-4"><dt class="text-gray-500">Status</dt><dd class="text-right"><span :class="paymentStatusMeta(selectedPayment.status).badgeClass" class="inline-flex rounded-full px-2.5 py-0.5 text-xs font-semibold">{{ selectedPayment.status_label }}</span></dd></div>
+          <div v-if="selectedPayment.reference_number" class="flex justify-between gap-4"><dt class="text-gray-500">Reference / PO #</dt><dd class="font-mono text-xs text-right text-gray-700">{{ selectedPayment.reference_number }}</dd></div>
+          <div class="flex justify-between gap-4"><dt class="text-gray-500">Date</dt><dd class="text-right text-gray-700">{{ formatBillingDate(selectedPayment.paid_at || selectedPayment.created_at) }}</dd></div>
+          <div v-if="selectedPayment.approved_by_name" class="flex justify-between gap-4"><dt class="text-gray-500">Approved by</dt><dd class="text-right text-gray-700">{{ selectedPayment.approved_by_name }}</dd></div>
+          <div v-if="selectedPayment.notes" class="border-t border-gray-200 pt-3"><dt class="text-xs font-semibold uppercase text-gray-500">Notes</dt><dd class="mt-1 text-gray-700">{{ selectedPayment.notes }}</dd></div>
+        </dl>
+        <div class="flex justify-end gap-2 border-t border-gray-200 px-6 py-4">
+          <button type="button" class="btn-secondary" @click="selectedPayment = null">Close</button>
+        </div>
+      </div>
     </AppDialog>
 
     <AppConfirmDialog

@@ -1,10 +1,16 @@
 <script setup>
-import { nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRoute } from 'vue-router'
 import { Chart, registerables } from 'chart.js'
 import AppLayout from '../layouts/AppLayout.vue'
 import PaginationControls from '../components/PaginationControls.vue'
-import { analyticsCsvUrl, fetchAnalyticsSessions, fetchSessionAnalytics } from '../analytics'
+import {
+  analyticsCsvUrl,
+  fetchAnalyticsSessions,
+  fetchSessionAnalytics,
+  normalizeRecommendations,
+  recommendationBadgeClass,
+} from '../analytics'
 import { currentTheme } from '../theme'
 import { lessonState, meetingOutcome } from '../sessionLabels'
 import SessionTiming from '../components/SessionTiming.vue'
@@ -30,6 +36,8 @@ const loading = ref(true)
 const error = ref('')
 const chartCanvas = ref(null)
 let chart = null
+
+const recommendations = computed(() => normalizeRecommendations(analytics.value?.insights))
 
 function formatDate(value) {
   return value ? new Intl.DateTimeFormat(undefined, { dateStyle: 'medium' }).format(new Date(`${value}T00:00:00`)) : '—'
@@ -259,12 +267,40 @@ onBeforeUnmount(destroyChart)
       <div v-else class="analytics-data-sections mb-6">
         <section class="page-card analytics-insights p-5">
           <h3 class="font-semibold text-sm mb-4 text-navy">Key Insights</h3>
-          <div v-if="analytics.insights" class="analytics-insight-grid">
-            <div class="insight-card-engaged p-3 rounded-xl border-l-4" style="border-color:var(--primary-dark)"><p class="text-xs font-semibold" style="color:var(--primary-dark)">Highest Engagement</p><p class="text-sm font-bold mt-0.5 text-navy">Slide {{ analytics.insights.highest_engagement.slide_number }} — {{ analytics.insights.highest_engagement.percentage }}%</p><p class="text-xs text-gray-400 mt-0.5">{{ analytics.insights.highest_engagement.title }}</p></div>
-            <div class="insight-card-confused p-3 rounded-xl border-l-4" style="border-color:var(--alert)"><p class="text-xs font-semibold text-amber-600">Most Confusion</p><p class="text-sm font-bold mt-0.5 text-navy">Slide {{ analytics.insights.most_confusion.slide_number }} — {{ analytics.insights.most_confusion.percentage }}%</p><p class="text-xs text-gray-400 mt-0.5">{{ analytics.insights.most_confusion.title }}</p></div>
-            <div class="insight-card-disengaged p-3 rounded-xl border-l-4" style="border-color:var(--alert)"><p class="text-xs font-semibold text-rose-600">Most Disengaged</p><p class="text-sm font-bold mt-0.5 text-navy">Slide {{ analytics.insights.most_disengaged.slide_number }} — {{ analytics.insights.most_disengaged.percentage }}%</p><p class="text-xs text-gray-400 mt-0.5">{{ analytics.insights.most_disengaged.title }}</p></div>
-            <div class="p-3 rounded-xl border-l-4 border-gray-200 bg-gray-50"><p class="text-xs font-semibold text-gray-400">Recommendation</p><p class="text-xs text-gray-600 mt-1">{{ analytics.insights.recommendation }}</p></div>
-          </div>
+          <template v-if="analytics.insights">
+            <div class="analytics-insight-grid">
+              <div class="insight-card-engaged p-3 rounded-xl border-l-4" style="border-color:var(--primary-dark)"><p class="text-xs font-semibold" style="color:var(--primary-dark)">Highest Engagement</p><p class="text-sm font-semibold mt-0.5 text-navy">Slide {{ analytics.insights.highest_engagement.slide_number }} — {{ analytics.insights.highest_engagement.percentage }}%</p><p class="text-xs text-gray-400 mt-0.5">{{ analytics.insights.highest_engagement.title }}</p></div>
+              <div class="insight-card-confused p-3 rounded-xl border-l-4" style="border-color:var(--alert)"><p class="text-xs font-semibold text-amber-600">Most Confusion</p><p class="text-sm font-semibold mt-0.5 text-navy">Slide {{ analytics.insights.most_confusion.slide_number }} — {{ analytics.insights.most_confusion.percentage }}%</p><p class="text-xs text-gray-400 mt-0.5">{{ analytics.insights.most_confusion.title }}</p></div>
+              <div class="insight-card-disengaged p-3 rounded-xl border-l-4" style="border-color:var(--alert)"><p class="text-xs font-semibold text-rose-600">Most Disengaged</p><p class="text-sm font-semibold mt-0.5 text-navy">Slide {{ analytics.insights.most_disengaged.slide_number }} — {{ analytics.insights.most_disengaged.percentage }}%</p><p class="text-xs text-gray-400 mt-0.5">{{ analytics.insights.most_disengaged.title }}</p></div>
+            </div>
+            <div v-if="recommendations.length" class="analytics-recommendations">
+              <div class="analytics-recommendations-heading">
+                <h4>Teaching Recommendations</h4>
+                <p>Slide-targeted actions to apply in your next session</p>
+              </div>
+              <ul
+                class="analytics-recommendations-list"
+                :class="{ 'analytics-recommendations-list-single': recommendations.length === 1 }"
+              >
+                <li
+                  v-for="(item, index) in recommendations"
+                  :key="`${item.category}-${item.slide_number ?? 'session'}-${index}`"
+                  class="analytics-rec-card"
+                  :class="`analytics-rec-severity-${item.severity || 'neutral'}`"
+                >
+                  <div class="analytics-rec-meta">
+                    <span class="analytics-rec-target">
+                      {{ item.slide_number !== null && item.slide_number !== undefined ? `Slide ${item.slide_number}` : 'Session' }}
+                    </span>
+                    <span :class="recommendationBadgeClass(item)">{{ item.focus_label }}</span>
+                    <span v-if="item.metric_label" class="analytics-rec-metric">{{ item.metric_label }}</span>
+                  </div>
+                  <p class="analytics-rec-summary">{{ item.summary }}</p>
+                  <p v-if="item.action" class="analytics-rec-action">{{ item.action }}</p>
+                </li>
+              </ul>
+            </div>
+          </template>
           <div v-else class="rounded-xl border border-amber-200 bg-amber-50 p-4 text-sm text-amber-800">
             <p class="font-semibold">Insights withheld</p>
             <p class="mt-1 text-xs leading-5">{{ analytics.data_quality.explanation }}</p>
