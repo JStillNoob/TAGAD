@@ -86,6 +86,10 @@ const subjectPage = ref(1)
 const subjectPageSize = 20
 const subjectSearch = ref('')
 const subjectPageLoading = ref(false)
+const subjectComboOpen = ref(false)
+const subjectComboRef = ref(null)
+const subjectHighlightIndex = ref(-1)
+const subjectInputText = ref('')
 const presentationCount = ref(0)
 const presentationPage = ref(1)
 const presentationLibrary = ref([])
@@ -99,6 +103,7 @@ const sessionPageLoading = ref(false)
 const historyHeading = ref(null)
 const sessionLifecycle = ref('active')
 const supportPanel = ref(route.query.lesson ? 'history' : 'presentations')
+const showUploadForm = ref(false)
 const selectedSubjectId = ref('')
 const todayClasses = ref([])
 const selectedOccurrenceId = ref(null)
@@ -164,6 +169,119 @@ const engagementCategories = [
 const selectedSubject = computed(() => options.value.subjects.find(
   (subject) => subject.id === Number(selectedSubjectId.value),
 ))
+function subjectDisplayLabel(subject) {
+  if (!subject) return ''
+  return [subject.code, subject.name, subject.section, subject.academic_term_name, subject.classroom?.room_code].filter(Boolean).join(' · ')
+}
+const cameraSummaryStatus = computed(() => {
+  if (!selectedSubject.value) {
+    return { label: 'Select a subject', cls: 'bg-gray-100 text-gray-600' }
+  }
+  if (!availableCameras.value.length) {
+    return { label: 'No cameras configured', cls: 'bg-gray-100 text-gray-600' }
+  }
+  if (!selectedCameraIds.value.length) {
+    return { label: 'Camera-free mode', cls: 'bg-gray-100 text-gray-600' }
+  }
+  const anyChecking = selectedCameraIds.value.some(id => !cameraAvailability.value[id] || cameraAvailability.value[id] === 'checking')
+  if (anyChecking) {
+    return { label: 'Checking cameras…', cls: 'bg-indigo-50 text-indigo-700' }
+  }
+  if (!selectedCamerasAvailable.value) {
+    return { label: 'Camera unavailable', cls: 'bg-red-50 text-red-700' }
+  }
+  return { label: `${selectedCameraIds.value.length}/${availableCameras.value.length} ready`, cls: 'bg-emerald-50 text-emerald-700' }
+})
+const prepareDisabledReason = computed(() => {
+  if (actionBusy.value || pendingAction.value) return ''
+  if (scheduleEnabled.value && !selectedOccurrence.value) {
+    return currentUser.value?.role === 'teacher'
+      ? 'Choose a class from Today’s Classes to continue.'
+      : 'Scheduled sessions are prepared by the assigned teacher.'
+  }
+  if (scheduleEnabled.value && selectedOccurrence.value?.blocker) {
+    return selectedOccurrence.value.blocker.detail
+  }
+  if (!selectedSubject.value && !selectedPresentation.value) {
+    return 'Choose a subject and a ready presentation to continue.'
+  }
+  if (!selectedSubject.value) return 'Choose a subject to continue.'
+  if (!selectedPresentation.value) return 'Choose a ready presentation to continue.'
+  if (selectedPresentation.value.processing_status !== 'ready') {
+    return 'Wait until the selected presentation finishes processing.'
+  }
+  if (scheduleEnabled.value && !selectedCameraIds.value.length) {
+    return 'Select at least one camera for this scheduled class.'
+  }
+  if (!selectedCamerasAvailable.value) {
+    return 'Wait for selected cameras to become available, or switch to camera-free mode.'
+  }
+  return ''
+})
+const uploadDisabledReason = computed(() => {
+  if (actionBusy.value) return ''
+  if (!uploadTitle.value.trim() && !uploadFile.value) return 'Enter a title and choose a PDF or PPTX file to upload.'
+  if (!uploadTitle.value.trim()) return 'Enter a lecture title before uploading.'
+  if (!uploadFile.value) return 'Choose a PDF or PPTX file before uploading.'
+  return ''
+})
+function openSubjectCombo() {
+  if (scheduleEnabled.value || selectedLesson.value || actionBusy.value || pendingAction.value) return
+  subjectComboOpen.value = true
+  subjectHighlightIndex.value = options.value.subjects.findIndex(item => item.id === Number(selectedSubjectId.value))
+}
+function selectSubjectOption(subject) {
+  selectedSubjectId.value = subject.id
+  subjectInputText.value = subjectDisplayLabel(subject)
+  subjectComboOpen.value = false
+  subjectHighlightIndex.value = -1
+}
+function clearSubjectSelection() {
+  selectedSubjectId.value = ''
+  subjectInputText.value = ''
+  subjectSearch.value = ''
+  subjectComboOpen.value = true
+  subjectHighlightIndex.value = -1
+}
+function onSubjectInput(event) {
+  const value = event.target.value
+  subjectInputText.value = value
+  subjectSearch.value = value
+  subjectComboOpen.value = true
+  subjectHighlightIndex.value = 0
+  if (!value.trim()) selectedSubjectId.value = ''
+}
+function onSubjectKeydown(event) {
+  const list = options.value.subjects
+  if (event.key === 'Escape') {
+    subjectComboOpen.value = false
+    subjectInputText.value = selectedSubject.value ? subjectDisplayLabel(selectedSubject.value) : subjectSearch.value
+    return
+  }
+  if (event.key === 'ArrowDown') {
+    event.preventDefault()
+    if (!subjectComboOpen.value) openSubjectCombo()
+    if (list.length) subjectHighlightIndex.value = (subjectHighlightIndex.value + 1) % list.length
+    return
+  }
+  if (event.key === 'ArrowUp') {
+    event.preventDefault()
+    if (!subjectComboOpen.value) openSubjectCombo()
+    if (list.length) subjectHighlightIndex.value = subjectHighlightIndex.value <= 0 ? list.length - 1 : subjectHighlightIndex.value - 1
+    return
+  }
+  if (event.key === 'Enter' && subjectComboOpen.value && list.length) {
+    event.preventDefault()
+    const target = list[subjectHighlightIndex.value] || list[0]
+    if (target) selectSubjectOption(target)
+  }
+}
+function handleDocumentClick(event) {
+  if (subjectComboOpen.value && subjectComboRef.value && !subjectComboRef.value.contains(event.target)) {
+    subjectComboOpen.value = false
+    if (selectedSubject.value) subjectInputText.value = subjectDisplayLabel(selectedSubject.value)
+  }
+}
 const selectedPresentation = computed(() => options.value.presentations.find(
   (presentation) => presentation.id === Number(selectedPresentationId.value),
 ))
@@ -620,7 +738,9 @@ function activateSession(session) {
   preparedSession.value = null
   activeSession.value = session
   currentSlideIndex.value = restoreSlideIndex(session)
-  notice.value = session.continued_from ? 'Lesson continued from its saved slide.' : ''
+  notice.value = session.continued_from
+    ? `Lesson continued for ${session.subject_code} (${session.classroom}) from its saved slide.`
+    : `Live session started for ${session.subject_code} (${session.classroom}).`
   startTimer()
   connectEngagement(session.id)
   if (!alreadyMonitoring) startCameraHealth(session.id)
@@ -631,7 +751,9 @@ function activatePreparation(session) {
   activeSession.value = null
   preparedSession.value = session
   currentSlideIndex.value = restoreSlideIndex(session)
-  notice.value = session.continued_from ? `Continuation prepared. Teaching will start on slide ${session.lesson.last_slide_number}.` : ''
+  notice.value = session.continued_from
+    ? `Continuation prepared for ${session.subject_code} (${session.classroom}). Teaching will start on slide ${session.lesson.last_slide_number}.`
+    : `Session prepared for ${session.subject_code} (${session.classroom}). Review slides and cameras, then start teaching.`
   elapsedSeconds.value = 0
   startCameraHealth(session.id)
 }
@@ -838,6 +960,9 @@ async function submitUpload() {
     if (fileInput.value) fileInput.value.value = ''
     if (presentation.processing_status === 'failed') {
       error.value = presentation.processing_error || 'The presentation could not be converted.'
+    } else {
+      showUploadForm.value = false
+      notice.value = `Uploaded "${presentation.title}" (${presentation.total_slides} slides) and selected it for your session.`
     }
   } catch (requestError) {
     error.value = messageFrom(requestError)
@@ -865,6 +990,8 @@ async function retryPresentation(presentation) {
     replacePresentation(updated)
     if (updated.processing_status === 'failed') {
       error.value = updated.processing_error || 'The presentation could not be converted.'
+    } else if (updated.processing_status === 'ready') {
+      notice.value = `Converted "${updated.title}" (${updated.total_slides} slides).`
     }
   } catch (requestError) {
     error.value = messageFrom(requestError)
@@ -898,6 +1025,9 @@ async function deletePresentation(presentation) {
     if (Number(selectedPresentationId.value) === presentation.id) {
       selectedPresentationId.value = ''
     }
+    notice.value = presentation.in_use
+      ? `Archived presentation "${presentation.title}". Recorded sessions and reports remain available.`
+      : `Permanently deleted presentation "${presentation.title}".`
   } catch (requestError) {
     error.value = messageFrom(requestError)
   } finally {
@@ -915,6 +1045,7 @@ async function restoreArchivedPresentation(presentation) {
       options.value.presentations.unshift(restored)
     }
     await changePresentationPage(presentationPage.value)
+    notice.value = `Restored presentation "${restored.title}" to your active library.`
   } catch (requestError) {
     error.value = messageFrom(requestError)
   } finally {
@@ -933,6 +1064,7 @@ async function archiveSession(session) {
   try {
     await archiveClassroomSession(session.id)
     await changeSessionPage(sessionPage.value)
+    notice.value = `Archived session for ${session.subject_code}. Analytics and reports remain available.`
   } catch (requestError) {
     error.value = messageFrom(requestError)
   }
@@ -943,6 +1075,7 @@ async function restoreArchivedSession(session) {
   try {
     await restoreClassroomSession(session.id)
     await changeSessionPage(sessionPage.value)
+    notice.value = `Restored session for ${session.subject_code} to active history.`
   } catch (requestError) {
     error.value = messageFrom(requestError)
   }
@@ -1181,12 +1314,22 @@ function formatHeartbeat(value) {
 }
 
 watch(selectedSubjectId, () => {
+  if (selectedSubject.value) {
+    subjectInputText.value = subjectDisplayLabel(selectedSubject.value)
+  } else if (!subjectComboOpen.value) {
+    subjectInputText.value = ''
+  }
   if (preparedSession.value || activeSession.value) {
     stopCameraAvailability()
     return
   }
   selectAllCameras()
   startCameraAvailability()
+})
+watch(selectedSubject, (subject) => {
+  if (subject && !subjectComboOpen.value) {
+    subjectInputText.value = subjectDisplayLabel(subject)
+  }
 })
 watch(() => [route.query.subject, route.query.presentation], applyRouteSelection)
 watch(() => route.query.lesson, () => changeSessionPage(1))
@@ -1201,6 +1344,7 @@ watch(subjectSearch, () => {
 onMounted(() => {
   document.addEventListener('keydown', handlePresentationKey)
   document.addEventListener('fullscreenchange', syncFullscreenState)
+  document.addEventListener('click', handleDocumentClick)
   loadPage()
   refreshSchedule()
   scheduleTimer = setInterval(refreshSchedule, 5000)
@@ -1209,6 +1353,7 @@ onMounted(() => {
 onUnmounted(() => {
   document.removeEventListener('keydown', handlePresentationKey)
   document.removeEventListener('fullscreenchange', syncFullscreenState)
+  document.removeEventListener('click', handleDocumentClick)
   clearTimeout(subjectSearchTimer)
   clearInterval(timer)
   clearInterval(scheduleTimer)
@@ -1229,7 +1374,10 @@ onUnmounted(() => {
       {{ error }}
       <button type="button" class="ml-2 font-semibold underline" @click="error = ''">Dismiss</button>
     </div>
-    <div v-if="notice" class="page-card mb-5 p-4 text-sm" role="status">{{ notice }}</div>
+    <div v-if="notice" class="page-card mb-5 flex items-center justify-between gap-3 border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm text-emerald-800" role="status" aria-live="polite">
+      <span>{{ notice }}</span>
+      <button type="button" class="text-xs font-semibold underline flex-shrink-0" @click="notice = ''">Dismiss</button>
+    </div>
     <div v-if="pendingAction && !endDialogOpen" class="page-card mb-5 p-5" role="region" aria-label="Class recovery">
       <p class="text-sm">The last action is still unconfirmed. Reconnect and check its saved status before continuing.</p>
       <div class="mt-3 flex flex-wrap items-center gap-4">
@@ -1266,15 +1414,14 @@ onUnmounted(() => {
       Your monthly subscription is in its renewal grace period.
       <RouterLink to="/billing" class="ml-2 font-semibold underline">Renew in Billing &amp; Plan</RouterLink>
     </div>
-    <section v-if="currentUser?.role === 'teacher'" class="page-card mb-6 p-6" role="region" aria-labelledby="todays-classes-title">
+    <section v-if="currentUser?.role === 'teacher' && (todayClasses.length || scheduleError)" class="mb-6" role="region" aria-labelledby="todays-classes-title">
       <div class="flex flex-wrap items-center justify-between gap-3">
         <div><h2 id="todays-classes-title" class="font-semibold text-navy">Today’s Classes</h2><p class="mt-1 text-sm text-gray-500">Choose a class to load its room and session details.</p></div>
         <button class="btn-secondary" type="button" @click="refreshSchedule">Refresh Classes</button>
       </div>
       <p v-if="scheduleError" class="mt-3 text-sm text-red-700" role="alert">{{ scheduleError }}</p>
-      <p v-else-if="!todayClasses.length" class="mt-3 text-sm text-gray-500">No published classes are scheduled for today.</p>
       <div v-else class="mt-4 grid gap-4 md:grid-cols-2">
-        <article v-for="row in todayClasses" :key="row.id" class="rounded-xl border border-gray-200 p-4">
+        <article v-for="row in todayClasses" :key="row.id" class="page-card p-5">
           <div class="flex flex-wrap items-start justify-between gap-2"><h3 class="font-semibold text-navy">{{ row.subject.code }} · {{ row.subject.section }}</h3><span class="rounded-full bg-indigo-50 px-2 py-1 text-xs font-semibold text-indigo-700">{{ scheduledClassStatus(row) }}</span></div>
           <p class="mt-1 text-sm">{{ row.subject.name }} · Room {{ row.subject.room }}</p>
           <p class="mt-1 text-sm text-gray-500"><time :datetime="row.date">{{ formatCalendarDate(row.date, { weekday: true }) }}</time> · {{ formatScheduleTime(row.starts_at) }}–{{ formatScheduleTime(row.ends_at) }}</p>
@@ -1289,35 +1436,8 @@ onUnmounted(() => {
         </article>
       </div>
     </section>
-    <section class="page-card mb-6 p-6" role="region" aria-labelledby="saved-lessons-title">
-      <div class="flex flex-wrap items-center justify-between gap-3">
-        <div>
-          <h2 id="saved-lessons-title" class="font-semibold text-navy">Saved for Later</h2>
-          <p class="mt-1 text-sm text-gray-500">Continue an unfinished lesson from its saved slide.</p>
-        </div>
-        <button type="button" class="btn-secondary" :disabled="lessonsLoading || actionBusy || Boolean(pendingAction)" @click="loadLessons()">Refresh lessons</button>
-      </div>
-      <p v-if="lessonsError" class="mt-4 text-sm text-red-700" role="alert">{{ lessonsError }} <button type="button" class="font-semibold underline" @click="loadLessons()">Retry lessons</button></p>
-      <p v-if="lessonsLoading" class="mt-5 text-sm text-gray-500">Loading saved lessons…</p>
-      <p v-else-if="!lessons.length && !lessonsError" class="mt-5 text-sm text-gray-500">Lessons you save will appear here.</p>
-      <div v-else class="mt-5 grid gap-4 md:grid-cols-2">
-        <article v-for="lesson in lessons" :key="lesson.id" class="rounded-xl border border-gray-200 p-4" :aria-label="lesson.presentation_title">
-          <h3 class="font-semibold text-navy break-words">{{ lesson.presentation_title }}</h3>
-          <p class="mt-1 text-sm text-gray-500">{{ lesson.subject_name }} · {{ lesson.classroom_name }}</p>
-          <p class="mt-3 text-sm font-semibold">Slide {{ lesson.last_slide_number }} of {{ lesson.total_slides }}</p>
-          <p class="mt-1 text-xs text-gray-500">Last taught {{ formatDate(lesson.last_taught_at) }}</p>
-          <p v-if="lesson.blocking_reason" class="mt-3 text-sm text-gray-500">{{ lesson.blocking_reason }}</p>
-          <div class="mt-4 flex flex-wrap gap-3">
-            <button type="button" class="btn-secondary" :disabled="actionBusy || Boolean(pendingAction) || (!lesson.can_continue && !lesson.prepared_session && !lesson.active_session)" @click="chooseSavedLesson(lesson)">{{ lesson.prepared_session ? 'Open Preparation' : 'Continue Lesson' }}</button>
-            <button type="button" class="btn-secondary" :disabled="actionBusy || Boolean(pendingAction) || Boolean(lesson.prepared_session || lesson.active_session)" @click="openEndDialog(lesson)">Finish Lesson</button>
-            <button type="button" class="btn-secondary" @click="showLessonHistory(lesson.id)">Class history</button>
-          </div>
-        </article>
-      </div>
-      <PaginationControls v-if="lessonCount > 4" class="mt-4" :page="lessonPage" :count="lessonCount" :page-size="4" :disabled="lessonsLoading || actionBusy || Boolean(pendingAction)" @change="loadLessons" />
-    </section>
-    <div class="grid grid-cols-1 xl:grid-cols-3 gap-5" :class="isTeacher ? 'teacher-session-layout' : ''">
-      <div class="xl:col-span-2 space-y-5">
+    <div class="grid grid-cols-1 xl:grid-cols-3 gap-5 items-start" :class="isTeacher ? 'teacher-session-layout' : ''">
+      <div class="xl:col-span-2">
         <section class="page-card p-6" :class="isTeacher ? 'teacher-session-details' : ''" role="region" aria-labelledby="session-details-title">
           <div class="teacher-session-card-heading mb-5">
             <span v-if="isTeacher" class="teacher-panel-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="5" y="4" width="14" height="18" rx="2" /><path d="M9 4.5V3h6v1.5M9 10h6m-6 4h6m-6 4h4" /></svg></span>
@@ -1334,26 +1454,92 @@ onUnmounted(() => {
             <p class="mt-1 text-sm text-gray-500">Teaching will resume on slide {{ selectedLesson.last_slide_number }} of {{ selectedLesson.total_slides }}. Review the camera selection below.</p>
             <button type="button" class="btn-secondary mt-3" :disabled="actionBusy || Boolean(pendingAction)" @click="clearSavedSelection()">Choose a different lesson</button>
           </div>
-          <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
-            <div role="region" aria-labelledby="session-subject-title">
-              <label class="block text-sm font-medium text-gray-600">
-                <span id="session-subject-title">Subject and classroom</span>
-                <span v-if="!scheduleEnabled" class="teacher-session-subject-search">
-                  <svg v-if="isTeacher" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><circle cx="11" cy="11" r="7" /><path d="m16 16 4 4" /></svg>
-                  <input v-model="subjectSearch" type="search" :disabled="Boolean(selectedLesson) || actionBusy || Boolean(pendingAction)" placeholder="Search subjects…" class="mt-1.5 w-full rounded-xl border border-gray-200 bg-white px-4 py-2.5 text-navy">
-                </span>
-                <select v-model="selectedSubjectId" :disabled="scheduleEnabled || Boolean(selectedLesson) || actionBusy || Boolean(pendingAction)" class="mt-2 w-full rounded-xl border border-gray-200 bg-white px-4 py-3 text-navy">
-                  <option value="">Select a subject</option>
-                  <option v-for="subject in options.subjects" :key="subject.id" :value="subject.id">
-                    {{ [subject.code, subject.name, subject.section, subject.academic_term_name, subject.classroom.room_code].filter(Boolean).join(' · ') }}
-                  </option>
-                </select>
+          <div class="grid grid-cols-1 md:grid-cols-2 gap-4 items-start">
+            <div ref="subjectComboRef" class="app-combobox" role="region" aria-labelledby="session-subject-title">
+              <label id="session-subject-title" for="session-subject-input" class="block text-sm font-medium text-gray-600">
+                Subject and classroom
               </label>
-              <PaginationControls v-if="!scheduleEnabled && subjectCount > subjectPageSize" class="mt-3 rounded-xl border border-gray-100" :page="subjectPage" :count="subjectCount" :page-size="subjectPageSize" :disabled="subjectPageLoading || actionBusy" @change="changeSubjectPage" />
+              <div v-if="!scheduleEnabled && !selectedLesson" class="app-combobox-control mt-1.5">
+                <svg class="app-combobox-icon w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><circle cx="11" cy="11" r="7" /><path d="m16 16 4 4" /></svg>
+                <input
+                  id="session-subject-input"
+                  :value="subjectInputText"
+                  type="text"
+                  role="combobox"
+                  autocomplete="off"
+                  :aria-expanded="subjectComboOpen"
+                  aria-controls="session-subject-listbox"
+                  aria-autocomplete="list"
+                  :disabled="actionBusy || Boolean(pendingAction)"
+                  placeholder="Search or select a subject…"
+                  class="app-combobox-input"
+                  @focus="openSubjectCombo"
+                  @input="onSubjectInput"
+                  @keydown="onSubjectKeydown"
+                >
+                <button
+                  v-if="subjectInputText || selectedSubjectId"
+                  type="button"
+                  class="app-combobox-clear"
+                  aria-label="Clear selected subject"
+                  @click="clearSubjectSelection"
+                >
+                  <svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M6 18 18 6M6 6l12 12" /></svg>
+                </button>
+              </div>
+              <select
+                v-else
+                id="session-subject-input"
+                v-model="selectedSubjectId"
+                :disabled="scheduleEnabled || Boolean(selectedLesson) || actionBusy || Boolean(pendingAction)"
+                class="mt-1.5 w-full min-h-[46px] rounded-xl border border-gray-200 bg-white px-4 py-2.5 text-sm text-navy"
+              >
+                <option value="">Select a subject</option>
+                <option v-for="subject in options.subjects" :key="subject.id" :value="subject.id">
+                  {{ subjectDisplayLabel(subject) }}
+                </option>
+              </select>
+              <div
+                v-if="subjectComboOpen && !scheduleEnabled && !selectedLesson"
+                id="session-subject-listbox"
+                role="listbox"
+                aria-label="Available subjects"
+                class="app-combobox-menu"
+              >
+                <p v-if="subjectPageLoading" class="px-4 py-3 text-xs text-gray-500">Searching subjects…</p>
+                <p v-else-if="!options.subjects.length" class="px-4 py-3 text-xs text-gray-500">No subjects match your search.</p>
+                <template v-else>
+                  <button
+                    v-for="(subject, idx) in options.subjects"
+                    :key="subject.id"
+                    type="button"
+                    role="option"
+                    :aria-selected="Number(selectedSubjectId) === subject.id"
+                    class="app-combobox-option"
+                    :class="{
+                      'is-selected': Number(selectedSubjectId) === subject.id,
+                      'is-highlighted': idx === subjectHighlightIndex,
+                    }"
+                    @mousedown.prevent="selectSubjectOption(subject)"
+                  >
+                    <span class="text-sm font-semibold">{{ subject.code }} · {{ subject.name }}</span>
+                    <span class="text-xs text-gray-500">{{ [subject.section, subject.academic_term_name, subject.classroom?.room_code].filter(Boolean).join(' · ') }}</span>
+                  </button>
+                </template>
+                <PaginationControls
+                  v-if="subjectCount > subjectPageSize"
+                  class="border-t border-gray-100 px-3 py-2"
+                  :page="subjectPage"
+                  :count="subjectCount"
+                  :page-size="subjectPageSize"
+                  :disabled="subjectPageLoading || actionBusy"
+                  @change="changeSubjectPage"
+                />
+              </div>
             </div>
             <label class="block text-sm font-medium text-gray-600">
               Presentation
-              <select v-model="selectedPresentationId" :disabled="Boolean(selectedLesson) || actionBusy || Boolean(pendingAction)" class="mt-1.5 w-full rounded-xl border border-gray-200 bg-white px-4 py-3 text-navy">
+              <select v-model="selectedPresentationId" :disabled="Boolean(selectedLesson) || actionBusy || Boolean(pendingAction)" class="mt-1.5 w-full min-h-[46px] rounded-xl border border-gray-200 bg-white px-4 py-2.5 text-sm text-navy">
                 <option value="">Select a ready presentation</option>
                 <option
                   v-for="presentation in options.presentations"
@@ -1367,7 +1553,7 @@ onUnmounted(() => {
             </label>
           </div>
 
-          <div class="mt-5 rounded-xl border border-gray-200 p-4" :class="isTeacher ? 'teacher-session-cameras' : ''">
+          <div class="mt-6 border-t border-gray-200 pt-5" :class="isTeacher ? 'teacher-session-cameras' : ''">
             <div class="flex items-center justify-between gap-3">
               <div class="teacher-session-camera-heading">
                 <span v-if="isTeacher" class="teacher-session-small-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"><rect x="3" y="6" width="13" height="12" rx="2" /><path d="m16 10 5-3v10l-5-3" /></svg></span>
@@ -1376,8 +1562,7 @@ onUnmounted(() => {
                 <p class="text-xs text-gray-400 mt-1">Connections are checked automatically before preparation. Camera video is never shown.</p>
                 </div>
               </div>
-              <span v-if="availableCameras.length" class="rounded-full bg-emerald-50 px-2.5 py-1 text-xs font-semibold text-emerald-700">{{ selectedCameraIds.length ? `${selectedCameraIds.length}/${availableCameras.length} selected` : 'No cameras selected' }}</span>
-              <span v-else class="rounded-full bg-amber-50 px-2.5 py-1 text-xs font-semibold text-amber-700">No active cameras</span>
+              <span class="rounded-full px-2.5 py-1 text-xs font-semibold flex-shrink-0" :class="cameraSummaryStatus.cls">{{ cameraSummaryStatus.label }}</span>
             </div>
             <template v-if="availableCameras.length">
               <label v-if="!scheduleEnabled" class="session-camera-free-option mt-4">
@@ -1388,8 +1573,8 @@ onUnmounted(() => {
                 </span>
               </label>
               <div class="mt-4 flex items-center justify-end gap-2">
-                <button type="button" class="rounded-lg border border-gray-200 px-3 py-1.5 text-xs font-semibold text-gray-600 hover:bg-gray-50" @click="selectAllCameras">Select all</button>
-                <button type="button" class="rounded-lg border border-gray-200 px-3 py-1.5 text-xs font-semibold text-gray-600 hover:bg-gray-50" @click="clearCameraSelection">Clear</button>
+                <button type="button" class="platform-action-button" @click="selectAllCameras">Select all</button>
+                <button type="button" class="platform-action-button" @click="clearCameraSelection">Clear</button>
               </div>
               <div class="mt-3 grid grid-cols-1 gap-3 sm:grid-cols-3">
                 <label v-for="camera in availableCameras" :key="camera.id" class="flex items-center gap-3 rounded-lg border p-3 text-sm" :class="selectedCameraIds.includes(camera.id) ? 'border-indigo-300 bg-indigo-50/50 text-navy' : 'border-gray-200 text-gray-600'">
@@ -1406,160 +1591,214 @@ onUnmounted(() => {
             <p v-else class="mt-4 text-sm text-gray-400">Select a subject to load its classroom cameras.</p>
           </div>
 
-          <button type="button" class="btn-primary mt-5 w-full justify-center disabled:cursor-not-allowed disabled:opacity-50 disabled:shadow-none sm:w-auto" :disabled="!canPrepare" @click="prepareSession">
-            <svg class="h-5 w-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m7 4 13 8-13 8V4Z" /></svg>
-            {{ actionBusy ? 'Preparing…' : selectedLesson ? 'Prepare Continuation' : 'Prepare Session' }}
-          </button>
-        </section>
-
-        <section class="page-card p-6" :class="isTeacher ? 'teacher-session-preview' : ''">
-          <div class="teacher-session-card-heading">
-            <span v-if="isTeacher" class="teacher-panel-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="13" rx="2" /><path d="M8 21h8m-4-4v4" /></svg></span>
-            <h2 class="font-semibold text-navy mb-1">Presentation Preview</h2>
+          <div v-if="canPrepare && selectedSubject && selectedPresentation" class="app-review-summary mt-5" aria-label="Ready to prepare summary">
+            <span><span class="app-review-summary-label">Subject:</span> <strong>{{ selectedSubject.code }}</strong> ({{ selectedSubject.classroom?.room_code }})</span>
+            <span><span class="app-review-summary-label">Presentation:</span> <strong>{{ selectedPresentation.title }}</strong> ({{ selectedPresentation.total_slides }} slides)</span>
+            <span><span class="app-review-summary-label">Cameras:</span> <strong>{{ selectedCameraIds.length ? `${selectedCameraIds.length} ready` : 'Camera-free mode' }}</strong></span>
           </div>
-          <p class="text-xs text-gray-400 mb-4">PDF files display directly. PPTX files display through their converted PDF.</p>
-          <iframe
-            v-if="selectedPresentation?.preview_url"
-            :src="selectedPresentation.preview_url"
-            :title="selectedPresentation.title"
-            class="w-full rounded-xl border border-gray-200 bg-gray-50"
-            style="height: 480px"
-          ></iframe>
-          <div v-else class="rounded-xl border border-dashed border-gray-200 py-20 text-center text-sm text-gray-400" :class="isTeacher ? 'teacher-session-preview-empty' : ''">
-            <span v-if="isTeacher" class="teacher-session-document-art" aria-hidden="true"><svg viewBox="0 0 120 120" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round"><path d="M29 14h43l20 20v68H29a7 7 0 0 1-7-7V21a7 7 0 0 1 7-7Z" stroke-width="3" /><path d="M72 14v20h20M36 48h28M36 57h20" stroke-width="3" /><circle cx="64" cy="78" r="20" stroke-width="3" /><path d="m58 67 15 11-15 11V67Z" fill="currentColor" stroke="none" /></svg></span>
-            <p>Select a ready presentation to preview it.</p>
+
+          <div class="mt-5 flex flex-wrap items-center gap-3">
+            <button
+              type="button"
+              class="btn-primary w-full justify-center sm:w-auto"
+              :disabled="!canPrepare"
+              :aria-describedby="prepareDisabledReason ? 'prepare-session-hint' : undefined"
+              @click="prepareSession"
+            >
+              <svg class="h-5 w-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m7 4 13 8-13 8V4Z" /></svg>
+              {{ actionBusy ? 'Preparing…' : selectedLesson ? 'Prepare Continuation' : 'Prepare Session' }}
+            </button>
+            <p v-if="prepareDisabledReason" id="prepare-session-hint" class="text-xs text-gray-500">
+              {{ prepareDisabledReason }}
+            </p>
+          </div>
+
+          <div v-if="selectedPresentation?.preview_url" class="mt-6 border-t border-gray-200 pt-6" :class="isTeacher ? 'teacher-session-preview' : ''">
+            <div class="flex flex-wrap items-center justify-between gap-2 mb-3">
+              <h3 class="text-sm font-semibold text-navy">Presentation Preview</h3>
+              <p class="text-xs text-gray-400">PDF files display directly. PPTX files display through their converted PDF.</p>
+            </div>
+            <iframe
+              :src="selectedPresentation.preview_url"
+              :title="selectedPresentation.title"
+              class="w-full rounded-xl border border-gray-200 bg-gray-50"
+              style="height: 460px"
+            ></iframe>
           </div>
         </section>
       </div>
 
-      <aside class="space-y-5">
-        <div class="session-support-tabs page-card" role="tablist" aria-label="Session support panels">
-          <button id="presentations-tab" type="button" role="tab" :aria-selected="supportPanel === 'presentations'" aria-controls="presentations-panel" :class="{ active: supportPanel === 'presentations' }" @click="supportPanel = 'presentations'">Presentations</button>
-          <button id="history-tab" type="button" role="tab" :aria-selected="supportPanel === 'history'" aria-controls="history-panel" :class="{ active: supportPanel === 'history' }" @click="supportPanel = 'history'">Class history</button>
-        </div>
-        <div v-if="supportPanel === 'presentations'" id="presentations-panel" class="space-y-5" role="tabpanel" aria-labelledby="presentations-tab">
-        <section class="page-card p-5" :class="isTeacher ? 'teacher-session-upload' : ''">
-          <div class="teacher-session-card-heading">
-            <span v-if="isTeacher" class="teacher-panel-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 18H5a3 3 0 0 1-.4-6A7.5 7.5 0 0 1 19 10.5a3.8 3.8 0 0 1 0 7.5h-1M12 21V10m-4 4 4-4 4 4" /></svg></span>
-            <h2 class="font-semibold text-navy">Upload Presentation</h2>
+      <aside>
+        <div class="page-card overflow-hidden">
+          <div class="session-support-tabs" role="tablist" aria-label="Session support panels">
+            <button id="presentations-tab" type="button" role="tab" :aria-selected="supportPanel === 'presentations'" aria-controls="presentations-panel" :class="{ active: supportPanel === 'presentations' }" @click="supportPanel = 'presentations'">Presentations</button>
+            <button id="saved-tab" type="button" role="tab" :aria-selected="supportPanel === 'saved'" aria-controls="saved-panel" :class="{ active: supportPanel === 'saved' }" @click="supportPanel = 'saved'">Saved <span v-if="lessonCount">{{ lessonCount }}</span></button>
+            <button id="history-tab" type="button" role="tab" :aria-selected="supportPanel === 'history'" aria-controls="history-panel" :class="{ active: supportPanel === 'history' }" @click="supportPanel = 'history'">History</button>
           </div>
-          <p class="text-xs text-gray-400 mt-1 mb-4">PDF or PPTX, up to 50 MB. The original file is preserved.</p>
-          <label class="block text-sm font-medium text-gray-600">
-            Title
-            <input v-model="uploadTitle" type="text" maxlength="150" class="mt-1.5 w-full rounded-xl border border-gray-200 px-4 py-2.5" placeholder="Lecture title">
-          </label>
-          <label class="block text-sm font-medium text-gray-600 mt-3">
-            File
-            <input ref="fileInput" type="file" accept=".pdf,.pptx,application/pdf,application/vnd.openxmlformats-officedocument.presentationml.presentation" class="mt-1.5 block w-full text-sm text-gray-500" @change="chooseFile">
-          </label>
-          <button type="button" class="btn-secondary w-full justify-center mt-4" :disabled="actionBusy || !uploadFile || !uploadTitle.trim()" @click="submitUpload">
-            {{ actionBusy ? 'Working…' : 'Upload Presentation' }}
-          </button>
-          <div v-if="uploadProgress" class="mt-3 rounded-lg bg-indigo-50 p-3" role="status">
-            <div class="flex items-center justify-between gap-3 text-xs font-medium text-indigo-700">
-              <span>{{ uploadStatusText }}</span>
-              <span v-if="uploadProgress.phase === 'uploading'">{{ uploadProgress.percent }}%</span>
-            </div>
-            <div class="mt-2 h-1.5 overflow-hidden rounded-full bg-indigo-100">
-              <div class="h-full rounded-full bg-brand transition-all" :class="uploadProgress.phase === 'processing' ? 'animate-pulse' : ''" :style="{ width: `${uploadProgress.percent}%` }"></div>
-            </div>
-            <p class="mt-2 text-xs text-indigo-700">PPTX conversion can take up to two minutes.</p>
-          </div>
-        </section>
 
-        <section class="page-card p-5" :class="isTeacher ? 'teacher-session-library' : ''">
-          <div role="region" aria-labelledby="presentation-library-title">
-            <div class="flex items-center justify-between gap-3">
-              <div class="teacher-session-card-heading">
-                <span v-if="isTeacher" class="teacher-panel-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m12 2 9 5-9 5-9-5 9-5Zm-9 9 9 5 9-5m-18 5 9 5 9-5" /></svg></span>
-                <h3 id="presentation-library-title" class="text-xs font-semibold uppercase tracking-wide text-gray-400">Presentation Library</h3>
+          <div v-if="supportPanel === 'presentations'" id="presentations-panel" class="p-5" :class="isTeacher ? 'teacher-session-library' : ''" role="tabpanel" aria-labelledby="presentations-tab">
+            <div class="flex flex-wrap items-center justify-between gap-2">
+              <h2 id="presentation-library-title" class="text-sm font-semibold text-navy">Presentation Library</h2>
+              <div class="flex items-center gap-2">
+                <select v-model="presentationLifecycle" aria-label="Presentation records" class="rounded-lg border border-gray-200 bg-white px-2.5 py-1.5 text-xs text-gray-600">
+                  <option value="active">Active</option>
+                  <option value="archived">Archived</option>
+                  <option value="all">All</option>
+                </select>
+                <button
+                  type="button"
+                  :class="showUploadForm ? 'platform-action-button' : 'btn-primary !min-h-[38px] !px-3.5 !py-1.5 !text-xs !rounded-xl'"
+                  @click="showUploadForm = !showUploadForm"
+                >
+                  {{ showUploadForm ? 'Hide upload' : '+ Upload' }}
+                </button>
               </div>
-              <select v-model="presentationLifecycle" aria-label="Presentation records" class="rounded-lg border border-gray-200 bg-white px-2 py-1 text-xs text-gray-600">
+            </div>
+
+            <div v-if="showUploadForm || uploadProgress || !presentationLibrary.length" class="mt-4 border-b border-gray-200 pb-5" :class="isTeacher ? 'teacher-session-upload' : ''">
+              <p class="text-xs text-gray-400 mb-3">Upload PDF or PPTX, up to 50 MB. The original file is preserved.</p>
+              <label class="block text-xs font-semibold text-gray-600">
+                Title
+                <input v-model="uploadTitle" type="text" maxlength="150" class="mt-1.5 w-full rounded-xl border border-gray-200 px-3.5 py-2 text-sm font-normal" placeholder="Lecture title">
+              </label>
+              <label class="block text-xs font-semibold text-gray-600 mt-3">
+                File
+                <input ref="fileInput" type="file" accept=".pdf,.pptx,application/pdf,application/vnd.openxmlformats-officedocument.presentationml.presentation" class="mt-1.5 block w-full text-sm font-normal text-gray-500" @change="chooseFile">
+              </label>
+              <button
+                type="button"
+                class="btn-primary w-full justify-center mt-3.5"
+                :disabled="actionBusy || !uploadFile || !uploadTitle.trim()"
+                :aria-describedby="uploadDisabledReason ? 'upload-presentation-hint' : undefined"
+                @click="submitUpload"
+              >
+                {{ actionBusy ? 'Working…' : 'Upload Presentation' }}
+              </button>
+              <p v-if="uploadDisabledReason" id="upload-presentation-hint" class="mt-2 text-xs text-gray-500">
+                {{ uploadDisabledReason }}
+              </p>
+              <div v-if="uploadProgress" class="mt-3 rounded-lg bg-indigo-50 p-3" role="status">
+                <div class="flex items-center justify-between gap-3 text-xs font-medium text-indigo-700">
+                  <span>{{ uploadStatusText }}</span>
+                  <span v-if="uploadProgress.phase === 'uploading'">{{ uploadProgress.percent }}%</span>
+                </div>
+                <div class="mt-2 h-1.5 overflow-hidden rounded-full bg-indigo-100">
+                  <div class="h-full rounded-full bg-brand transition-all" :class="uploadProgress.phase === 'processing' ? 'animate-pulse' : ''" :style="{ width: `${uploadProgress.percent}%` }"></div>
+                </div>
+                <p class="mt-2 text-xs text-indigo-700">PPTX conversion can take up to two minutes.</p>
+              </div>
+            </div>
+
+            <div role="region" aria-labelledby="presentation-library-title" class="mt-4">
+              <div v-if="!presentationLibrary.length" class="py-4 text-center text-xs text-gray-400">
+                <p>No presentations match this filter.</p>
+              </div>
+              <div v-else class="max-h-72 divide-y divide-gray-100 overflow-y-auto">
+                <div v-for="presentation in presentationLibrary" :key="presentation.id" class="py-3 first:pt-0 last:pb-0">
+                  <div class="flex items-start justify-between gap-2">
+                    <div class="min-w-0">
+                      <p class="line-clamp-2 text-sm font-semibold text-navy leading-snug" :title="presentation.title">{{ presentation.title }}</p>
+                      <div class="mt-1 flex flex-wrap items-center gap-2 text-xs">
+                        <span v-if="presentation.processing_status === 'ready'" class="font-semibold text-navy">{{ presentation.total_slides }} slides</span>
+                        <span v-if="presentation.processing_status === 'ready'" class="text-gray-300" aria-hidden="true">·</span>
+                        <a :href="presentation.source_url" target="_blank" rel="noopener" class="text-brand hover:underline">Open {{ presentation.file_type.toUpperCase() }}</a>
+                      </div>
+                    </div>
+                    <span class="rounded-full px-2.5 py-0.5 text-xs font-semibold flex-shrink-0" :class="presentation.processing_status === 'ready' ? 'bg-emerald-50 text-emerald-700' : presentation.processing_status === 'failed' ? 'bg-red-50 text-red-700' : 'bg-amber-50 text-amber-700'">
+                      {{ presentation.is_archived ? 'Archived' : presentation.processing_status === 'ready' ? 'Ready' : presentation.processing_status }}
+                    </span>
+                  </div>
+                  <p v-if="presentation.processing_error" class="mt-2 text-xs leading-5 text-red-600">{{ presentation.processing_error }}</p>
+                  <p v-if="presentation.in_use" class="mt-1.5 flex items-center gap-1.5 text-[11px] text-gray-400">
+                    <svg class="w-3.5 h-3.5 flex-shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="5" y="11" width="14" height="10" rx="2" /><path d="M8 11V7a4 4 0 1 1 8 0v4" /></svg>
+                    Used in a recorded session (protected from deletion)
+                  </p>
+                  <div class="mt-2.5 flex flex-wrap items-center gap-3 text-xs font-semibold">
+                    <a v-if="presentation.preview_url" :href="presentation.preview_url" target="_blank" rel="noopener" class="text-brand hover:underline">Preview</a>
+                    <button v-if="presentation.processing_status === 'failed' && !presentation.is_archived" type="button" class="text-brand hover:underline disabled:opacity-50" :disabled="presentationBusyId === presentation.id" @click="retryPresentation(presentation)">
+                      {{ presentationBusyId === presentation.id ? 'Retrying…' : 'Retry conversion' }}
+                    </button>
+                    <button v-if="!presentation.is_archived" type="button" :class="presentation.in_use ? 'text-amber-700' : 'text-red-600'" class="hover:underline disabled:cursor-not-allowed disabled:opacity-40" :disabled="presentationBusyId === presentation.id" @click="deletePresentation(presentation)">
+                      {{ presentation.in_use ? 'Archive' : 'Delete permanently' }}
+                    </button>
+                    <button v-else type="button" class="text-emerald-700 hover:underline disabled:opacity-40" :disabled="presentationBusyId === presentation.id" @click="restoreArchivedPresentation(presentation)">
+                      Restore
+                    </button>
+                  </div>
+                </div>
+              </div>
+              <PaginationControls v-if="presentationCount > pageSize" class="-mx-5 -mb-5 mt-4" :page="presentationPage" :count="presentationCount" :page-size="pageSize" :disabled="Boolean(presentationBusyId)" @change="changePresentationPage" />
+            </div>
+          </div>
+
+          <div v-else-if="supportPanel === 'saved'" id="saved-panel" class="p-5" role="tabpanel" aria-labelledby="saved-tab saved-lessons-title">
+            <div class="flex items-center justify-between gap-2 mb-3">
+              <div>
+                <h2 id="saved-lessons-title" class="text-sm font-semibold text-navy">Saved for Later</h2>
+                <p class="mt-0.5 text-xs text-gray-400">Continue an unfinished lesson from its saved slide.</p>
+              </div>
+              <button type="button" class="platform-action-button" :disabled="lessonsLoading || actionBusy || Boolean(pendingAction)" @click="loadLessons()">Refresh</button>
+            </div>
+            <p v-if="lessonsError" class="mt-3 text-sm text-red-700" role="alert">{{ lessonsError }} <button type="button" class="font-semibold underline" @click="loadLessons()">Retry lessons</button></p>
+            <p v-else-if="lessonsLoading" class="py-6 text-center text-xs text-gray-400">Loading saved lessons…</p>
+            <p v-else-if="!lessons.length" class="py-6 text-center text-xs text-gray-400">Lessons you save will appear here.</p>
+            <div v-else class="divide-y divide-gray-100">
+              <article v-for="lesson in lessons" :key="lesson.id" class="py-3.5 first:pt-0 last:pb-0" :aria-label="lesson.presentation_title">
+                <h3 class="text-sm font-semibold text-navy break-words">{{ lesson.presentation_title }}</h3>
+                <p class="mt-0.5 text-xs text-gray-500">{{ lesson.subject_name }} · {{ lesson.classroom_name }}</p>
+                <p class="mt-2 text-xs font-semibold text-navy">Slide {{ lesson.last_slide_number }} of {{ lesson.total_slides }} <span class="font-normal text-gray-400">· Last taught {{ formatDate(lesson.last_taught_at) }}</span></p>
+                <p v-if="lesson.blocking_reason" class="mt-1.5 text-xs text-gray-500">{{ lesson.blocking_reason }}</p>
+                <div class="mt-3 flex flex-wrap gap-2">
+                  <button type="button" class="platform-action-button" :disabled="actionBusy || Boolean(pendingAction) || (!lesson.can_continue && !lesson.prepared_session && !lesson.active_session)" @click="chooseSavedLesson(lesson)">{{ lesson.prepared_session ? 'Open Preparation' : 'Continue' }}</button>
+                  <button type="button" class="platform-action-button" :disabled="actionBusy || Boolean(pendingAction) || Boolean(lesson.prepared_session || lesson.active_session)" @click="openEndDialog(lesson)">Finish</button>
+                  <button type="button" class="text-xs font-semibold text-brand underline px-1" @click="showLessonHistory(lesson.id)">History</button>
+                </div>
+              </article>
+            </div>
+            <PaginationControls v-if="lessonCount > 4" class="-mx-5 -mb-5 mt-4" :page="lessonPage" :count="lessonCount" :page-size="4" :disabled="lessonsLoading || actionBusy || Boolean(pendingAction)" @change="loadLessons" />
+          </div>
+
+          <div v-else id="history-panel" class="p-5" :class="isTeacher ? 'teacher-session-recent' : ''" role="tabpanel" aria-labelledby="history-tab recent-sessions-title">
+            <div class="mb-3 flex items-center justify-between gap-2">
+              <h2 id="recent-sessions-title" ref="historyHeading" tabindex="-1" class="text-sm font-semibold text-navy">{{ route.query.lesson ? 'Lesson Class History' : 'Recent Sessions' }}</h2>
+              <select v-model="sessionLifecycle" aria-label="Session records" class="rounded-lg border border-gray-200 bg-white px-2.5 py-1.5 text-xs text-gray-600">
                 <option value="active">Active</option>
                 <option value="archived">Archived</option>
                 <option value="all">All</option>
               </select>
             </div>
-            <div v-if="!presentationLibrary.length" class="py-6 text-center text-xs text-gray-400" :class="isTeacher ? 'teacher-session-list-empty' : ''">
-              <span v-if="isTeacher" class="teacher-session-document-art" aria-hidden="true"><svg viewBox="0 0 120 120" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round"><path d="M29 14h43l20 20v68H29a7 7 0 0 1-7-7V21a7 7 0 0 1 7-7Z" stroke-width="3" /><path d="M72 14v20h20M36 48h28M36 57h20" stroke-width="3" /><circle cx="64" cy="78" r="20" stroke-width="3" /><path d="m58 67 15 11-15 11V67Z" fill="currentColor" stroke="none" /></svg></span>
-              <p>No presentations match this filter.</p>
+            <div v-if="route.query.lesson" class="mb-4 text-xs text-gray-500">
+              <p>Lesson #{{ route.query.lesson }} · Meetings in teaching order. Each has its own timing and results.</p>
+              <button type="button" class="btn-secondary mt-2" @click="showLessonHistory(null)">Show recent classes</button>
             </div>
-            <div class="mt-3 max-h-64 space-y-2 overflow-y-auto">
-              <div v-for="presentation in presentationLibrary" :key="presentation.id" class="rounded-lg border border-gray-100 p-3">
-                <div class="flex items-start justify-between gap-2">
-                  <div class="min-w-0">
-                    <p class="truncate text-sm font-medium text-navy">{{ presentation.title }}</p>
-                    <a :href="presentation.source_url" target="_blank" rel="noopener" class="text-xs text-brand hover:underline">Open original {{ presentation.file_type.toUpperCase() }}</a>
+            <div v-if="!sessions.length" class="py-6 text-center text-xs text-gray-400">
+              <p>{{ route.query.lesson ? 'No class meetings match this filter.' : 'No sessions recorded yet.' }}</p>
+            </div>
+            <div v-else class="divide-y divide-gray-100">
+              <div v-for="session in sessions" :key="session.id" class="py-3 first:pt-0 last:pb-0">
+                <div class="flex justify-between gap-3">
+                  <p class="text-sm font-medium text-navy">{{ session.subject_code }}</p>
+                  <span class="text-xs font-semibold" :class="session.is_archived ? 'text-gray-500' : session.status === 'completed' ? 'text-emerald-600' : 'text-brand'">{{ session.is_archived ? 'Archived · ' : '' }}{{ meetingOutcome(session) }}</span>
+                </div>
+                <p v-if="!session.schedule" class="text-xs text-gray-400 mt-1">{{ formatDate(session.started_at) }}</p>
+                <SessionTiming :session="session" />
+                <p class="mt-1 text-xs text-gray-500">Class #{{ session.id }}<template v-if="session.lesson"> · Lesson {{ lessonState(session) }}</template></p>
+                <p v-if="session.continued_from" class="mt-1 text-xs text-gray-500">Continued from class #{{ session.continued_from }}</p>
+                <div class="mt-2.5 flex flex-wrap items-center justify-between gap-2 text-xs font-semibold">
+                  <div class="flex flex-wrap gap-3">
+                    <RouterLink class="text-brand underline" :to="{ path: '/analytics', query: { session: session.id } }">View analytics</RouterLink>
+                    <button v-if="session.lesson && !route.query.lesson" type="button" class="text-brand underline" @click="showLessonHistory(session.lesson.id)">Lesson history</button>
                   </div>
-                  <span class="rounded-full px-2 py-0.5 text-xs font-semibold" :class="presentation.processing_status === 'ready' ? 'bg-emerald-50 text-emerald-600' : presentation.processing_status === 'failed' ? 'bg-red-50 text-red-600' : 'bg-amber-50 text-amber-700'">
-                    {{ presentation.is_archived ? 'archived' : presentation.processing_status }}
-                  </span>
-                </div>
-                <p v-if="presentation.processing_status === 'ready'" class="mt-1 text-xs text-gray-400">{{ presentation.total_slides }} generated slides</p>
-                <p v-else-if="presentation.processing_error" class="mt-2 text-xs leading-5 text-red-600">{{ presentation.processing_error }}</p>
-                <p v-if="presentation.in_use" class="mt-2 text-xs text-gray-400">Used by a recorded session · permanent deletion protected</p>
-                <div class="mt-3 flex flex-wrap items-center gap-3 text-xs font-semibold">
-                  <a v-if="presentation.preview_url" :href="presentation.preview_url" target="_blank" rel="noopener" class="text-brand hover:underline">Preview</a>
-                  <button v-if="presentation.processing_status === 'failed' && !presentation.is_archived" type="button" class="text-brand hover:underline disabled:opacity-50" :disabled="presentationBusyId === presentation.id" @click="retryPresentation(presentation)">
-                    {{ presentationBusyId === presentation.id ? 'Retrying…' : 'Retry conversion' }}
-                  </button>
-                  <button v-if="!presentation.is_archived" type="button" :class="presentation.in_use ? 'text-amber-700' : 'text-red-600'" class="hover:underline disabled:cursor-not-allowed disabled:opacity-40" :disabled="presentationBusyId === presentation.id" @click="deletePresentation(presentation)">
-                    {{ presentation.in_use ? 'Archive' : 'Delete permanently' }}
-                  </button>
-                  <button v-else type="button" class="text-emerald-700 hover:underline disabled:opacity-40" :disabled="presentationBusyId === presentation.id" @click="restoreArchivedPresentation(presentation)">
-                    Restore
-                  </button>
+                  <template v-if="session.status === 'completed'">
+                    <button v-if="!session.is_archived" type="button" class="text-amber-700 hover:underline" @click="archiveSession(session)">Archive</button>
+                    <button v-else type="button" class="text-emerald-700 hover:underline" @click="restoreArchivedSession(session)">Restore</button>
+                  </template>
                 </div>
               </div>
             </div>
-            <PaginationControls v-if="presentationCount > pageSize" :page="presentationPage" :count="presentationCount" :page-size="pageSize" :disabled="Boolean(presentationBusyId)" @change="changePresentationPage" />
+            <PaginationControls v-if="sessionCount > sessionPageSize" class="-mx-5 -mb-5 mt-4" :page="sessionPage" :count="sessionCount" :page-size="sessionPageSize" :disabled="loading || sessionPageLoading || actionBusy" @change="changeSessionPage" />
           </div>
-        </section>
-
         </div>
-
-        <section v-if="supportPanel === 'history'" id="history-panel" class="page-card p-5" :class="isTeacher ? 'teacher-session-recent' : ''" role="tabpanel" aria-labelledby="history-tab recent-sessions-title">
-          <div class="mb-3 flex items-center justify-between gap-3">
-            <div class="teacher-session-card-heading">
-              <span v-if="isTeacher" class="teacher-panel-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9" /><path d="M12 7v5l3 2" /></svg></span>
-              <h2 id="recent-sessions-title" ref="historyHeading" tabindex="-1" class="font-semibold text-navy">{{ route.query.lesson ? 'Lesson Class History' : 'Recent Sessions' }}</h2>
-            </div>
-            <select v-model="sessionLifecycle" aria-label="Session records" class="rounded-lg border border-gray-200 bg-white px-2 py-1 text-xs text-gray-600">
-              <option value="active">Active</option>
-              <option value="archived">Archived</option>
-              <option value="all">All</option>
-            </select>
-          </div>
-          <div v-if="route.query.lesson" class="mb-4 text-xs text-gray-500">
-            <p>Lesson #{{ route.query.lesson }} · Meetings in teaching order. Each has its own timing and results.</p>
-            <button type="button" class="btn-secondary mt-2" @click="showLessonHistory(null)">Show recent classes</button>
-          </div>
-          <div v-if="!sessions.length" class="py-6 text-center text-sm text-gray-400" :class="isTeacher ? 'teacher-session-list-empty' : ''">
-            <img v-if="isTeacher" src="/illustrations/teacher-sessions-empty.png" width="1536" height="1024" alt="" aria-hidden="true">
-            <p>{{ route.query.lesson ? 'No class meetings match this filter.' : 'No sessions recorded yet.' }}</p>
-          </div>
-          <div v-else class="space-y-3">
-            <div v-for="session in sessions" :key="session.id" class="rounded-lg border border-gray-100 p-3">
-              <div class="flex justify-between gap-3">
-                <p class="text-sm font-medium text-navy">{{ session.subject_code }}</p>
-                <span class="text-xs font-semibold" :class="session.is_archived ? 'text-gray-500' : session.status === 'completed' ? 'text-emerald-600' : 'text-brand'">{{ session.is_archived ? 'Archived · ' : '' }}{{ meetingOutcome(session) }}</span>
-              </div>
-              <p v-if="!session.schedule" class="text-xs text-gray-400 mt-1">{{ formatDate(session.started_at) }}</p>
-              <SessionTiming :session="session" />
-              <p class="mt-1 text-xs text-gray-500">Class #{{ session.id }}<template v-if="session.lesson"> · Lesson {{ lessonState(session) }}</template></p>
-              <p v-if="session.continued_from" class="mt-1 text-xs text-gray-500">Continued from class #{{ session.continued_from }}</p>
-              <div class="mt-3 flex flex-wrap gap-3 text-xs font-semibold">
-                <RouterLink class="text-brand underline" :to="{ path: '/analytics', query: { session: session.id } }">View analytics</RouterLink>
-                <button v-if="session.lesson && !route.query.lesson" type="button" class="text-brand underline" @click="showLessonHistory(session.lesson.id)">Lesson history</button>
-              </div>
-              <div v-if="session.status === 'completed'" class="mt-2 text-right text-xs font-semibold">
-                <button v-if="!session.is_archived" type="button" class="text-amber-700 hover:underline" @click="archiveSession(session)">Archive</button>
-                <button v-else type="button" class="text-emerald-700 hover:underline" @click="restoreArchivedSession(session)">Restore</button>
-              </div>
-            </div>
-          </div>
-          <PaginationControls v-if="sessionCount > sessionPageSize" class="-mx-5 -mb-5 mt-5" :page="sessionPage" :count="sessionCount" :page-size="sessionPageSize" :disabled="loading || sessionPageLoading || actionBusy" @change="changeSessionPage" />
-        </section>
       </aside>
     </div>
     </template>
@@ -1575,7 +1814,7 @@ onUnmounted(() => {
         </div>
         <div class="flex items-center gap-4" :class="{ 'session-ready-actions': canStartPrepared }">
           <span class="font-mono text-lg font-semibold text-navy">{{ elapsedDisplay }}</span>
-          <button v-if="preparedSession" type="button" class="rounded-lg border border-gray-200 px-4 py-2 text-sm font-semibold text-gray-600 disabled:opacity-50" :disabled="actionBusy || Boolean(pendingAction)" @click="cancelPreparation">
+          <button v-if="preparedSession" type="button" class="btn-secondary disabled:opacity-50" :disabled="actionBusy || Boolean(pendingAction)" @click="cancelPreparation">
             Change setup
           </button>
           <button v-if="preparedSession" type="button" class="btn-primary" :disabled="!canStartPrepared" @click="beginPreparedSession">
@@ -1595,7 +1834,7 @@ onUnmounted(() => {
         <section ref="presentationStage" class="presenter-stage xl:col-span-3 page-card p-5">
           <div class="mb-3 flex items-center justify-between gap-3">
             <p class="text-xs text-gray-400">Use ← and → to change slides</p>
-            <button type="button" class="rounded-lg border border-gray-200 px-3 py-2 text-xs font-semibold text-gray-600 hover:bg-gray-50" @click="toggleFullscreen">
+            <button type="button" class="platform-action-button" @click="toggleFullscreen">
               {{ isFullscreen ? 'Exit fullscreen' : 'Present fullscreen' }}
             </button>
           </div>
@@ -1606,77 +1845,79 @@ onUnmounted(() => {
             This presentation has no generated slides.
           </div>
           <div class="presenter-controls mt-4 flex items-center justify-between">
-            <button type="button" class="rounded-lg border border-gray-200 px-4 py-2 text-sm disabled:opacity-40" :disabled="currentSlideIndex === 0 || actionBusy || Boolean(pendingAction)" @click="changeSlide(currentSlideIndex - 1)">Previous</button>
+            <button type="button" class="btn-secondary disabled:opacity-40" :disabled="currentSlideIndex === 0 || actionBusy || Boolean(pendingAction)" @click="changeSlide(currentSlideIndex - 1)">Previous</button>
             <span class="text-sm text-gray-500">Slide {{ currentSlideIndex + 1 }} of {{ slides.length }}</span>
-            <button type="button" class="rounded-lg border border-gray-200 px-4 py-2 text-sm disabled:opacity-40" :disabled="currentSlideIndex >= slides.length - 1 || actionBusy || Boolean(pendingAction)" @click="changeSlide(currentSlideIndex + 1)">Next</button>
+            <button type="button" class="btn-secondary disabled:opacity-40" :disabled="currentSlideIndex >= slides.length - 1 || actionBusy || Boolean(pendingAction)" @click="changeSlide(currentSlideIndex + 1)">Next</button>
           </div>
         </section>
 
-        <aside class="space-y-5">
-          <section class="page-card p-5">
-            <div class="flex items-center justify-between gap-2">
-              <h3 class="text-sm font-semibold text-navy">Camera & Worker Health</h3>
-              <span v-if="monitoredSession.cameras.length" class="rounded-full bg-blue-50 px-2 py-1 text-xs font-semibold text-blue-700">{{ cameraHealthStatus === 'ready' ? 'Live status' : cameraHealthStatus === 'unavailable' ? 'Status unavailable' : 'Loading status' }}</span>
-              <span v-else class="rounded-full bg-violet-50 px-2 py-1 text-xs font-semibold text-violet-700">{{ options.simulator_enabled ? 'Simulator only' : 'No cameras' }}</span>
-            </div>
-            <p class="mt-3 text-xs leading-5 text-gray-500">Each selected camera runs independently and contributes official analytics.</p>
-            <div v-if="cameraHealthStatus === 'unavailable'" class="mt-3 rounded-lg border border-amber-200 bg-amber-50 p-3 text-xs text-amber-800">
-              Worker health is temporarily unavailable. Slides and session controls are unaffected.
-            </div>
-            <div v-if="monitoredSession.cameras.length" class="space-y-2 mt-4">
-              <div v-for="camera in activeCameras" :key="camera.id" class="rounded-lg border border-gray-100 p-3">
-                <div class="flex items-start justify-between gap-2">
-                  <div class="min-w-0"><p class="truncate text-sm font-medium text-navy">{{ camera.name }}</p><p class="text-xs text-gray-400">{{ camera.position_label || camera.position }} position</p></div>
-                  <span class="rounded-full px-2 py-0.5 text-[11px] font-semibold" :class="cameraStateClass(camera.state)">{{ camera.state === 'starting' ? 'Preparing' : camera.state_label }}</span>
-                </div>
-                <div class="mt-2 flex flex-wrap gap-1.5">
-                  <span v-if="camera.source_type" class="rounded-full bg-violet-50 px-2 py-0.5 text-[11px] font-semibold text-violet-700">{{ camera.source_label }}</span>
-                  <span class="rounded-full bg-indigo-50 px-2 py-0.5 text-[11px] font-semibold text-indigo-700">Official analytics</span>
-                </div>
-                <p class="mt-2 text-xs text-gray-500">{{ cameraStateMessage(camera, Boolean(preparedSession)) }}</p>
-                <p class="mt-1 text-[11px] text-gray-400">{{ formatHeartbeat(camera.last_heartbeat) }}</p>
-                <p v-if="camera.state === 'online'" class="mt-2 text-xs text-gray-500">{{ camera.confirmed_students }} confirmed · {{ camera.unclassified_students }} unclassified · {{ camera.analysis_rate }} fps</p>
-                <button v-if="camera.source_type === 'live'" type="button" class="btn-secondary mt-3 text-xs"
-                  :aria-label="`Preview ${camera.name}`"
-                  :disabled="camera.state !== 'online' || actionBusy || countdownSeconds !== null"
-                  @click="previewCamera = camera">Preview</button>
+        <aside>
+          <div class="page-card p-5 space-y-5">
+            <section>
+              <div class="flex items-center justify-between gap-2">
+                <h3 class="text-sm font-semibold text-navy">Camera & Worker Health</h3>
+                <span v-if="monitoredSession.cameras.length" class="rounded-full bg-blue-50 px-2 py-1 text-xs font-semibold text-blue-700">{{ cameraHealthStatus === 'ready' ? 'Live status' : cameraHealthStatus === 'unavailable' ? 'Status unavailable' : 'Loading status' }}</span>
+                <span v-else class="rounded-full bg-violet-50 px-2 py-1 text-xs font-semibold text-violet-700">{{ options.simulator_enabled ? 'Simulator only' : 'No cameras' }}</span>
               </div>
-            </div>
-            <div v-else class="mt-4 rounded-lg border border-violet-200 bg-violet-50 p-3"><p class="text-xs font-semibold text-violet-700">No cameras linked</p><p class="mt-1 text-xs leading-5 text-violet-600">{{ options.simulator_enabled ? 'This session can continue with simulated engagement data.' : 'You can start and present slides, but camera analytics will not be recorded.' }}</p></div>
-            <div v-if="preparedHasCameras && !preparedCamerasReady" class="mt-4 rounded-lg border border-amber-200 bg-amber-50 p-3 text-xs text-amber-800">Start Session unlocks when all selected cameras become Online.</div>
-            <div v-else-if="preparedHasCameras" class="mt-4 rounded-lg border border-emerald-200 bg-emerald-50 p-3 text-xs text-emerald-800">All selected cameras are Online. You can start the session.</div>
-          </section>
+              <p class="mt-3 text-xs leading-5 text-gray-500">Each selected camera runs independently and contributes official analytics.</p>
+              <div v-if="cameraHealthStatus === 'unavailable'" class="mt-3 rounded-lg border border-amber-200 bg-amber-50 p-3 text-xs text-amber-800">
+                Worker health is temporarily unavailable. Slides and session controls are unaffected.
+              </div>
+              <div v-if="monitoredSession.cameras.length" class="mt-4 divide-y divide-gray-100">
+                <div v-for="camera in activeCameras" :key="camera.id" class="py-3 first:pt-0 last:pb-0">
+                  <div class="flex items-start justify-between gap-2">
+                    <div class="min-w-0"><p class="truncate text-sm font-medium text-navy">{{ camera.name }}</p><p class="text-xs text-gray-400">{{ camera.position_label || camera.position }} position</p></div>
+                    <span class="rounded-full px-2 py-0.5 text-[11px] font-semibold" :class="cameraStateClass(camera.state)">{{ camera.state === 'starting' ? 'Preparing' : camera.state_label }}</span>
+                  </div>
+                  <div class="mt-2 flex flex-wrap gap-1.5">
+                    <span v-if="camera.source_type" class="rounded-full bg-violet-50 px-2 py-0.5 text-[11px] font-semibold text-violet-700">{{ camera.source_label }}</span>
+                    <span class="rounded-full bg-indigo-50 px-2 py-0.5 text-[11px] font-semibold text-indigo-700">Official analytics</span>
+                  </div>
+                  <p class="mt-2 text-xs text-gray-500">{{ cameraStateMessage(camera, Boolean(preparedSession)) }}</p>
+                  <p class="mt-1 text-[11px] text-gray-400">{{ formatHeartbeat(camera.last_heartbeat) }}</p>
+                  <p v-if="camera.state === 'online'" class="mt-2 text-xs text-gray-500">{{ camera.confirmed_students }} confirmed · {{ camera.unclassified_students }} unclassified · {{ camera.analysis_rate }} fps</p>
+                  <button v-if="camera.source_type === 'live'" type="button" class="btn-secondary mt-3 text-xs"
+                    :aria-label="`Preview ${camera.name}`"
+                    :disabled="camera.state !== 'online' || actionBusy || countdownSeconds !== null"
+                    @click="previewCamera = camera">Preview</button>
+                </div>
+              </div>
+              <div v-else class="mt-4 rounded-lg border border-violet-200 bg-violet-50 p-3"><p class="text-xs font-semibold text-violet-700">No cameras linked</p><p class="mt-1 text-xs leading-5 text-violet-600">{{ options.simulator_enabled ? 'This session can continue with simulated engagement data.' : 'You can start and present slides, but camera analytics will not be recorded.' }}</p></div>
+              <div v-if="preparedHasCameras && !preparedCamerasReady" class="mt-4 rounded-lg border border-amber-200 bg-amber-50 p-3 text-xs text-amber-800">Start Session unlocks when all selected cameras become Online.</div>
+              <div v-else-if="preparedHasCameras" class="mt-4 rounded-lg border border-emerald-200 bg-emerald-50 p-3 text-xs text-emerald-800">All selected cameras are Online. You can start the session.</div>
+            </section>
 
-          <section v-if="activeSession" class="page-card p-5">
-            <h3 class="text-sm font-semibold text-navy">Engagement Monitoring</h3>
-            <div class="mt-2 flex items-center justify-between text-xs text-gray-500">
-              <span>Live updates</span>
-              <span :class="socketStatus === 'connected' ? 'text-emerald-600' : socketStatus === 'unavailable' ? 'text-red-600' : 'text-amber-600'">{{ socketStatus }}</span>
-            </div>
-            <div v-if="socketStatus === 'unavailable'" class="mt-3 rounded-lg border border-red-100 bg-red-50 p-3 text-xs text-red-700">
-              Live updates are unavailable. The classroom session remains active.
-              <button type="button" class="ml-1 font-semibold underline" @click="retryEngagementConnection">Retry connection</button>
-            </div>
-            <div v-if="liveAlert" class="mt-3 rounded-lg bg-red-50 p-3 text-xs text-red-700" role="alert">
-              {{ liveAlert.message }}
-            </div>
-            <div v-if="latestEngagement" class="mt-4 space-y-3">
-              <div v-for="category in engagementCategories" :key="category.key">
-                <div class="mb-1 flex justify-between text-xs"><span class="text-gray-600">{{ category.label }}</span><span class="font-semibold" :style="{ color: category.textColor }">{{ latestEngagement.distribution[category.key] }}%</span></div>
-                <div class="h-1.5 overflow-hidden rounded-full bg-gray-100"><div class="h-full rounded-full" :style="{ width: `${latestEngagement.distribution[category.key]}%`, background: category.color }"></div></div>
+            <section v-if="activeSession" class="border-t border-gray-200 pt-5">
+              <h3 class="text-sm font-semibold text-navy">Engagement Monitoring</h3>
+              <div class="mt-2 flex items-center justify-between text-xs text-gray-500">
+                <span>Live updates</span>
+                <span :class="socketStatus === 'connected' ? 'text-emerald-600' : socketStatus === 'unavailable' ? 'text-red-600' : 'text-amber-600'">{{ socketStatus }}</span>
               </div>
-              <p class="text-xs text-gray-400">{{ latestEngagement.total_detected }} detected · {{ latestEngagement.unclassified_count }} unclassified · Slide {{ latestEngagement.slide_number }}</p>
-            </div>
-            <p v-else class="mt-3 text-xs leading-5 text-gray-500">Waiting for the first aggregated monitoring window.</p>
-            <div v-if="options.simulator_enabled" class="mt-4 border-t border-gray-100 pt-4">
-              <template v-if="simulatorAvailable">
-                <button v-if="!simulationRunning" type="button" class="btn-secondary w-full justify-center" @click="startSimulation">Start Simulation</button>
-                <button v-else type="button" class="w-full rounded-lg border border-red-200 px-4 py-2 text-sm font-semibold text-red-600 hover:bg-red-50" @click="stopSimulation">Stop Simulation</button>
-                <p class="mt-2 text-xs text-gray-400">Development only · one result every two seconds</p>
-              </template>
-              <p v-else class="text-xs leading-5 text-gray-500">Simulation is unavailable because this session has assigned camera sources.</p>
-            </div>
-          </section>
+              <div v-if="socketStatus === 'unavailable'" class="mt-3 rounded-lg border border-red-100 bg-red-50 p-3 text-xs text-red-700">
+                Live updates are unavailable. The classroom session remains active.
+                <button type="button" class="ml-1 font-semibold underline" @click="retryEngagementConnection">Retry connection</button>
+              </div>
+              <div v-if="liveAlert" class="mt-3 rounded-lg bg-red-50 p-3 text-xs text-red-700" role="alert">
+                {{ liveAlert.message }}
+              </div>
+              <div v-if="latestEngagement" class="mt-4 space-y-3">
+                <div v-for="category in engagementCategories" :key="category.key">
+                  <div class="mb-1 flex justify-between text-xs"><span class="text-gray-600">{{ category.label }}</span><span class="font-semibold" :style="{ color: category.textColor }">{{ latestEngagement.distribution[category.key] }}%</span></div>
+                  <div class="h-1.5 overflow-hidden rounded-full bg-gray-100"><div class="h-full rounded-full" :style="{ width: `${latestEngagement.distribution[category.key]}%`, background: category.color }"></div></div>
+                </div>
+                <p class="text-xs text-gray-400">{{ latestEngagement.total_detected }} detected · {{ latestEngagement.unclassified_count }} unclassified · Slide {{ latestEngagement.slide_number }}</p>
+              </div>
+              <p v-else class="mt-3 text-xs leading-5 text-gray-500">Waiting for the first aggregated monitoring window.</p>
+              <div v-if="options.simulator_enabled" class="mt-4 border-t border-gray-100 pt-4">
+                <template v-if="simulatorAvailable">
+                  <button v-if="!simulationRunning" type="button" class="btn-secondary w-full justify-center" @click="startSimulation">Start Simulation</button>
+                  <button v-else type="button" class="w-full rounded-lg border border-red-200 px-4 py-2 text-sm font-semibold text-red-600 hover:bg-red-50" @click="stopSimulation">Stop Simulation</button>
+                  <p class="mt-2 text-xs text-gray-400">Development only · one result every two seconds</p>
+                </template>
+                <p v-else class="text-xs leading-5 text-gray-500">Simulation is unavailable because this session has assigned camera sources.</p>
+              </div>
+            </section>
+          </div>
         </aside>
       </div>
     </div>

@@ -335,10 +335,10 @@ function cancelDate(row) {
 </script>
 
 <template>
-  <section id="schedule-panel" class="page-card space-y-4 p-5" role="tabpanel" aria-labelledby="schedule-tab">
+  <section id="schedule-panel" class="space-y-4 p-5" role="tabpanel" aria-labelledby="schedule-tab">
     <div class="flex flex-wrap items-start justify-between gap-3">
       <div>
-        <h2 class="text-xl font-semibold text-navy">{{ editingTimetable ? 'Edit Weekly Timetable' : 'Class Schedule' }}</h2>
+        <h2 class="text-base font-semibold text-navy">{{ editingTimetable ? 'Edit Weekly Timetable' : 'Class Schedule' }}</h2>
         <p class="mt-1 text-sm text-gray-500">{{ editingTimetable ? 'Publish weekly changes to update the dated schedule.' : 'Published class dates for the selected academic term.' }}</p>
       </div>
       <div v-if="term" class="flex flex-wrap items-start gap-2">
@@ -367,7 +367,7 @@ function cancelDate(row) {
       <button v-if="!pilot.enabled" type="button" class="btn-secondary" :disabled="busy" @click="enableScheduledStarts">Enable Scheduled Starts</button>
     </div>
     <p v-if="loading && (!term || editingTimetable)" role="status">Loading schedule…</p>
-    <div v-else-if="!terms.length && !error" class="rounded-xl border border-gray-200 p-5">
+    <div v-else-if="!terms.length && !error" class="border-t border-gray-200 pt-4">
       <p class="mb-3">Create an academic term to start scheduling classes.</p>
       <button class="btn-primary" type="button" @click="editTerm()">Create Term</button>
     </div>
@@ -380,7 +380,7 @@ function cancelDate(row) {
       </div>
       <p v-if="term.status === 'active' && term.has_ended" class="text-sm text-gray-500">This term has ended. Extend it to schedule more classes, or close it to keep it as history.</p>
       <template v-if="!editingTimetable && selectedDate">
-        <div class="rounded-xl border border-gray-200 p-3 sm:p-4">
+        <div class="border-t border-gray-200 pt-4">
           <div class="mb-3 flex flex-wrap items-center justify-between gap-2">
             <h3 class="font-semibold">{{ weekTitle }}</h3>
             <div class="flex flex-wrap gap-2" aria-label="Week navigation" role="group">
@@ -406,12 +406,12 @@ function cancelDate(row) {
           <p role="alert">{{ weekError }}</p>
           <button class="btn-secondary" type="button" @click="loadWeek">Retry</button>
         </div>
-        <div v-else-if="!visibleDates.length" class="flex flex-wrap items-center gap-3 rounded-xl border border-gray-200 p-4">
+        <div v-else-if="!visibleDates.length" class="flex flex-wrap items-center gap-3 border-t border-gray-200 pt-4 text-sm text-gray-500">
           <p>{{ selectedDayRows.length ? 'No classes match these filters.' : 'No published classes on this date.' }}</p>
           <button v-if="selectedDayRows.length" class="btn-secondary" type="button" @click="clearFilters">Clear Filters</button>
           <button v-else-if="selectedDate < term.start_date || selectedDate > term.end_date" class="btn-secondary" type="button" @click="selectedDate = term.start_date">Go to Term Start</button>
         </div>
-        <div v-else class="overflow-hidden rounded-xl border border-gray-200">
+        <div v-else class="responsive-data-scroll overflow-x-auto border-t border-gray-200 px-0">
           <table class="app-data-table responsive-data-table w-full text-left text-sm" aria-label="Published classes">
             <thead><tr><th scope="col">Time</th><th scope="col">Subject</th><th scope="col">Section</th><th scope="col">Room</th><th scope="col">Teacher</th><th scope="col">Status</th><th scope="col">Actions</th></tr></thead>
             <tbody>
@@ -422,7 +422,7 @@ function cancelDate(row) {
                 <td data-label="Room">{{ row.subject.room }}</td>
                 <td data-label="Teacher">{{ row.subject.teacher }}</td>
                 <td data-label="Status">{{ row.cancelled ? 'Cancelled' : row.makeup ? 'Makeup' : 'Scheduled' }}</td>
-                <td data-actions><button class="btn-secondary" type="button" :disabled="busy" @click="openDates(row.subject, row)">View Details</button></td>
+                <td data-actions><div class="platform-row-actions"><button class="platform-action-button" type="button" :disabled="busy" @click="openDates(row.subject, row)">View Details</button></div></td>
               </tr>
             </tbody>
           </table>
@@ -433,21 +433,23 @@ function cancelDate(row) {
         <p class="text-sm text-gray-500">{{ formatCalendarRange(term.start_date, term.end_date) }} · {{ term.timezone }}<br>{{ schedule.draft_count }} draft {{ schedule.draft_count === 1 ? 'change' : 'changes' }}</p>
         <button v-if="!scheduleReadOnly" class="btn-primary" type="button" :disabled="busy || loading || !schedule.draft_count" @click="publishSchedule">Publish Schedule</button>
       </div>
-      <p v-if="!visibleDays.length && !loading" class="rounded-xl border border-gray-200 p-4">{{ schedule.slots.length ? 'No classes match these filters.' : 'No weekly classes in this term yet.' }}</p>
-      <div v-for="day in visibleDays" :key="day.name" class="overflow-hidden rounded-xl border border-gray-200">
-        <h3 class="px-4 py-3 font-semibold">{{ day.name }}</h3>
+      <p v-if="!visibleDays.length && !loading" class="border-t border-gray-200 pt-4 text-sm text-gray-500">{{ schedule.slots.length ? 'No classes match these filters.' : 'No weekly classes in this term yet.' }}</p>
+      <div v-for="day in visibleDays" :key="day.name" class="border-t border-gray-200 pt-4">
+        <h3 class="mb-3 font-semibold">{{ day.name }}</h3>
+        <div class="responsive-data-scroll overflow-x-auto px-0">
         <table class="app-data-table responsive-data-table w-full text-left text-sm">
           <thead><tr><th scope="col">Time</th><th scope="col">Weekly dates</th><th scope="col">Subject</th><th scope="col">Section</th><th scope="col">Room</th><th scope="col">Teacher</th><th scope="col">Status</th><th scope="col">Actions</th></tr></thead>
           <tbody><tr v-for="row in day.rows" :key="row.id">
             <td data-label="Time" data-primary>{{ formatScheduleTime(row.start_time) }}–{{ formatScheduleTime(row.end_time) }}</td><td data-label="Weekly dates">{{ weeklyDateRange(row.effective_start, row.effective_end, row.weekday) }}</td><td data-label="Subject">{{ row.subject.code }} · {{ row.subject.name }}</td><td data-label="Section">{{ row.subject.section }}</td><td data-label="Room">{{ row.subject.room }}</td><td data-label="Teacher">{{ row.subject.teacher }}</td><td data-label="Status">{{ row.removed ? 'Removal pending' : row.dirty ? 'Draft changes' : 'Published' }}</td>
-            <td data-actions><div class="flex flex-wrap gap-2">
-              <button class="btn-secondary" type="button" :disabled="busy" @click="openDates(row.subject)">View Dates</button>
-              <button v-if="!scheduleReadOnly && row.subject.editable && !row.removed" class="btn-secondary" type="button" :disabled="busy" @click="editClass(null, row.subject)">Edit Class</button>
-              <button v-if="!scheduleReadOnly && !row.removed" class="btn-secondary" type="button" :disabled="busy" @click="editClass(row)">Edit Slot</button>
-              <button v-if="!scheduleReadOnly && !row.removed" class="btn-danger" type="button" :disabled="busy" @click="removeSlot(row)">Remove</button>
+            <td data-actions><div class="platform-row-actions">
+              <button class="platform-action-button" type="button" :disabled="busy" @click="openDates(row.subject)">View Dates</button>
+              <button v-if="!scheduleReadOnly && row.subject.editable && !row.removed" class="platform-action-button" type="button" :disabled="busy" @click="editClass(null, row.subject)">Edit Class</button>
+              <button v-if="!scheduleReadOnly && !row.removed" class="platform-action-button" type="button" :disabled="busy" @click="editClass(row)">Edit Slot</button>
+              <button v-if="!scheduleReadOnly && !row.removed" class="platform-action-button is-alert" type="button" :disabled="busy" @click="removeSlot(row)">Remove</button>
             </div></td>
           </tr></tbody>
         </table>
+        </div>
       </div>
       </template>
     </template>

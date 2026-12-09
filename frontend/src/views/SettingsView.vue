@@ -6,6 +6,7 @@ import { changePassword, fetchSettings, updateOrganization, updateProfile } from
 
 const loading = ref(true)
 const loadError = ref('')
+const activeTab = ref('profile')
 const user = ref(null)
 const organization = ref(null)
 const canEditOrganization = ref(false)
@@ -42,6 +43,12 @@ const passwordChecks = computed(() => {
   ]
 })
 const passwordReady = computed(() => Boolean(passwordForm.current_password) && passwordChecks.value.every(check => check.met))
+const passwordDisabledReason = computed(() => {
+  if (passwordPending.value || passwordReady.value) return ''
+  if (!passwordForm.current_password) return 'Enter your current password and satisfy every requirement to continue.'
+  const remaining = passwordChecks.value.filter(check => !check.met).length
+  return `Complete ${remaining} remaining password requirement${remaining === 1 ? '' : 's'} to continue.`
+})
 
 function firstError(errors, field) {
   const value = errors.value?.[field]
@@ -99,7 +106,7 @@ async function saveProfile() {
   try {
     user.value = await updateProfile(profileForm)
     await fetchCurrentUser({ force: true })
-    profileMessage.value = 'Profile updated successfully.'
+    profileMessage.value = `Profile saved for ${displayName.value}.`
     editingProfile.value = false
   } catch (error) {
     profileErrors.value = error.fields || {}
@@ -123,7 +130,7 @@ async function saveOrganization() {
   organizationMessage.value = ''
   try {
     organization.value = await updateOrganization(organizationForm)
-    organizationMessage.value = 'Organization details updated successfully.'
+    organizationMessage.value = `Organization details saved for ${organization.value.organization_name}.`
     editingOrganization.value = false
   } catch (error) {
     organizationErrors.value = error.fields || {}
@@ -157,25 +164,40 @@ onMounted(loadSettings)
 
 <template>
   <AppLayout page-title="Settings">
-    <h1 class="sr-only">Settings</h1>
-    <div v-if="loading" class="page-card p-10 text-center text-sm text-gray-400" role="status">Loading settings…</div>
-    <div v-else-if="loadError" class="page-card p-10 text-center">
-      <p class="text-sm text-red-600" role="alert">{{ loadError }}</p>
-      <button class="btn-secondary mt-4" @click="loadSettings">Try again</button>
-    </div>
+    <div class="space-y-6">
+      <section class="app-page-hero platform-management-hero page-card">
+        <div class="platform-management-hero-copy">
+          <h1>Settings</h1>
+          <p>Manage your account profile, organization details, and password security.</p>
+        </div>
+        <img src="/illustrations/administrators.png" width="1536" height="1024" alt="" aria-hidden="true" class="platform-management-hero-art">
+      </section>
 
-    <div v-else class="space-y-6">
-      <div class="grid grid-cols-1 xl:grid-cols-2 gap-6">
-        <section class="page-card p-6">
-          <div class="flex items-center justify-between gap-3 mb-5">
+      <div v-if="loading" class="page-card p-10 text-center text-sm text-gray-400" role="status">Loading settings…</div>
+      <div v-else-if="loadError" class="page-card p-10 text-center">
+        <p class="text-sm text-red-600" role="alert">{{ loadError }}</p>
+        <button class="btn-secondary mt-4" @click="loadSettings">Try again</button>
+      </div>
+
+      <section v-else class="page-card overflow-hidden" aria-label="Account settings">
+        <div class="classes-section-switcher border-b border-gray-200 px-4 py-3">
+          <div class="classes-section-tabs" role="tablist" aria-label="Settings sections">
+            <button type="button" role="tab" :aria-selected="activeTab === 'profile'" :class="{ active: activeTab === 'profile' }" @click="activeTab = 'profile'">Profile</button>
+            <button v-if="organization" type="button" role="tab" :aria-selected="activeTab === 'organization'" :class="{ active: activeTab === 'organization' }" @click="activeTab = 'organization'">Organization</button>
+            <button type="button" role="tab" :aria-selected="activeTab === 'security'" :class="{ active: activeTab === 'security' }" @click="activeTab = 'security'">Security</button>
+          </div>
+        </div>
+
+        <div v-if="activeTab === 'profile'" class="p-6" role="tabpanel" aria-label="User profile">
+          <div class="flex flex-wrap items-center justify-between gap-3 mb-5">
             <div>
-              <h3 class="text-sm font-semibold text-navy">User Profile</h3>
+              <h2 class="text-base font-semibold text-navy">User Profile</h2>
               <p class="text-xs text-gray-400 mt-1">Your personal account information</p>
             </div>
-            <button v-if="!editingProfile" class="px-3 py-1.5 rounded-lg border border-gray-200 text-sm text-brand hover:bg-brand-light" @click="editingProfile = true; profileMessage = ''">Edit profile</button>
+            <button v-if="!editingProfile" type="button" class="btn-secondary" @click="editingProfile = true; profileMessage = ''">Edit profile</button>
           </div>
 
-          <div class="flex items-center gap-3 mb-5">
+          <div class="flex items-center gap-3 mb-6 max-w-3xl">
             <div class="w-12 h-12 rounded-full flex items-center justify-center text-white text-sm font-bold bg-brand">{{ initials }}</div>
             <div>
               <p class="text-sm font-semibold text-navy">{{ displayName }}</p>
@@ -184,92 +206,140 @@ onMounted(loadSettings)
             <span class="badge-engaged ml-auto">{{ user.status_label }}</span>
           </div>
 
-          <form data-settings-form="profile" class="grid grid-cols-1 sm:grid-cols-2 gap-4" @submit.prevent="saveProfile">
+          <dl v-if="!editingProfile" class="grid grid-cols-1 sm:grid-cols-2 gap-x-8 gap-y-5 max-w-3xl border-t border-gray-200 pt-5">
+            <div>
+              <dt class="text-xs font-semibold uppercase tracking-wide text-gray-400">Full name</dt>
+              <dd class="mt-1 text-sm font-medium text-navy">{{ [profileForm.first_name, profileForm.middle_name, profileForm.last_name].filter(Boolean).join(' ') || 'Not set' }}</dd>
+            </div>
+            <div>
+              <dt class="text-xs font-semibold uppercase tracking-wide text-gray-400">Username</dt>
+              <dd class="mt-1 text-sm font-medium text-navy">@{{ user.username }}</dd>
+            </div>
+            <div>
+              <dt class="text-xs font-semibold uppercase tracking-wide text-gray-400">Email address</dt>
+              <dd class="mt-1 text-sm font-medium text-navy">{{ profileForm.email || 'Not set' }}</dd>
+            </div>
+            <div>
+              <dt class="text-xs font-semibold uppercase tracking-wide text-gray-400">Contact number</dt>
+              <dd class="mt-1 text-sm font-medium text-navy">{{ profileForm.contact_no || 'Not set' }}</dd>
+            </div>
+          </dl>
+
+          <form v-else data-settings-form="profile" class="grid grid-cols-1 sm:grid-cols-2 gap-4 max-w-3xl border-t border-gray-200 pt-5" @submit.prevent="saveProfile">
             <label v-for="field in [
               ['first_name', 'First name'], ['middle_name', 'Middle name'], ['last_name', 'Last name'],
               ['email', 'Email address'], ['contact_no', 'Contact number'],
             ]" :key="field[0]" class="text-xs font-medium text-gray-600" :class="field[0] === 'email' ? 'sm:col-span-2' : ''">
               {{ field[1] }}
-              <input v-model.trim="profileForm[field[0]]" :id="`profile-${field[0]}`" :type="field[0] === 'email' ? 'email' : 'text'" :maxlength="field[0] === 'middle_name' ? 50 : field[0] === 'contact_no' ? 20 : field[0] === 'email' ? 254 : 150" :inputmode="field[0] === 'contact_no' ? 'tel' : undefined" :disabled="!editingProfile" :aria-invalid="Boolean(firstError(profileErrors, field[0]))" :aria-describedby="firstError(profileErrors, field[0]) ? `profile-${field[0]}-error` : undefined" class="mt-1.5 w-full rounded-lg border border-gray-300 px-3 py-2.5 text-sm disabled:bg-gray-50 disabled:text-gray-500 outline-none focus:border-brand">
+              <input v-model.trim="profileForm[field[0]]" :id="`profile-${field[0]}`" :type="field[0] === 'email' ? 'email' : 'text'" :maxlength="field[0] === 'middle_name' ? 50 : field[0] === 'contact_no' ? 20 : field[0] === 'email' ? 254 : 150" :inputmode="field[0] === 'contact_no' ? 'tel' : undefined" :aria-invalid="Boolean(firstError(profileErrors, field[0]))" :aria-describedby="firstError(profileErrors, field[0]) ? `profile-${field[0]}-error` : undefined" class="mt-1.5 w-full rounded-lg border border-gray-300 px-3 py-2.5 text-sm outline-none focus:border-brand">
               <span v-if="firstError(profileErrors, field[0])" :id="`profile-${field[0]}-error`" class="block mt-1 text-xs text-red-600">{{ firstError(profileErrors, field[0]) }}</span>
             </label>
-            <div v-if="editingProfile" class="sm:col-span-2 flex justify-end gap-2 pt-2">
-              <button type="button" class="px-4 py-2 rounded-lg border border-gray-200 text-sm" :disabled="profilePending" @click="cancelProfile">Cancel</button>
-              <button type="submit" class="px-4 py-2 rounded-lg bg-brand text-white text-sm font-medium disabled:opacity-50" :disabled="profilePending">{{ profilePending ? 'Saving…' : 'Save profile' }}</button>
+            <div class="sm:col-span-2 flex justify-end gap-2 pt-2">
+              <button type="button" class="btn-secondary" :disabled="profilePending" @click="cancelProfile">Cancel</button>
+              <button type="submit" class="btn-primary disabled:opacity-50" :disabled="profilePending">{{ profilePending ? 'Saving…' : 'Save profile' }}</button>
             </div>
           </form>
-          <p v-if="profileMessage" class="mt-4 text-sm text-emerald-600" role="status">{{ profileMessage }}</p>
-        </section>
+          <p v-if="profileMessage" class="mt-4 rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-2.5 text-sm text-emerald-800" role="status" aria-live="polite">{{ profileMessage }}</p>
+        </div>
 
-        <section class="page-card p-6">
-          <div class="flex items-center justify-between gap-3 mb-5">
+        <div v-else-if="activeTab === 'organization' && organization" class="p-6" role="tabpanel" aria-label="Organization profile">
+          <div class="flex flex-wrap items-center justify-between gap-3 mb-5">
             <div>
-              <h3 class="text-sm font-semibold text-navy">Organization Profile</h3>
+              <h2 class="text-base font-semibold text-navy">Organization Profile</h2>
               <p class="text-xs text-gray-400 mt-1">Organization identity and contact details</p>
             </div>
-            <button v-if="organization && canEditOrganization && !editingOrganization" class="px-3 py-1.5 rounded-lg border border-gray-200 text-sm text-brand hover:bg-brand-light" @click="editingOrganization = true; organizationMessage = ''">Edit organization</button>
+            <button v-if="canEditOrganization && !editingOrganization" type="button" class="btn-secondary" @click="editingOrganization = true; organizationMessage = ''">Edit organization</button>
           </div>
 
-          <div v-if="!organization" class="py-14 text-center text-sm text-gray-400">No organization assigned to this account.</div>
-          <template v-else>
-            <div class="flex items-center justify-between gap-3 mb-5">
-              <div>
-                <p class="text-sm font-semibold text-navy">{{ organization.organization_name }}</p>
-                <p class="text-xs text-gray-400 mt-1">{{ organization.organization_code }} · Registered {{ formatDate(organization.created_at) }}</p>
-              </div>
-              <span class="badge-engaged">{{ organization.status_label }}</span>
+          <div class="flex items-center justify-between gap-3 mb-6 max-w-3xl">
+            <div>
+              <p class="text-sm font-semibold text-navy">{{ organization.organization_name }}</p>
+              <p class="text-xs text-gray-400 mt-1">{{ organization.organization_code }} · Registered {{ formatDate(organization.created_at) }}</p>
             </div>
-            <form data-settings-form="organization" class="space-y-4" @submit.prevent="saveOrganization">
-              <label v-for="field in [['address', 'Address'], ['contact_email', 'Contact email'], ['contact_no', 'Contact number']]" :key="field[0]" class="block text-xs font-medium text-gray-600">
-                {{ field[1] }}
-                <input v-model.trim="organizationForm[field[0]]" :id="`organization-${field[0]}`" :type="field[0] === 'contact_email' ? 'email' : 'text'" :maxlength="field[0] === 'address' ? 255 : field[0] === 'contact_email' ? 100 : 20" :inputmode="field[0] === 'contact_no' ? 'tel' : undefined" :disabled="!editingOrganization" :aria-invalid="Boolean(firstError(organizationErrors, field[0]))" :aria-describedby="firstError(organizationErrors, field[0]) ? `organization-${field[0]}-error` : undefined" class="mt-1.5 w-full rounded-lg border border-gray-300 px-3 py-2.5 text-sm disabled:bg-gray-50 disabled:text-gray-500 outline-none focus:border-brand">
-                <span v-if="firstError(organizationErrors, field[0])" :id="`organization-${field[0]}-error`" class="block mt-1 text-xs text-red-600">{{ firstError(organizationErrors, field[0]) }}</span>
-              </label>
-              <p v-if="!canEditOrganization" class="text-xs text-gray-400">Only an organization administrator can edit these details.</p>
-              <div v-if="editingOrganization" class="flex justify-end gap-2 pt-2">
-                <button type="button" class="px-4 py-2 rounded-lg border border-gray-200 text-sm" :disabled="organizationPending" @click="cancelOrganization">Cancel</button>
-                <button type="submit" class="btn-secondary disabled:opacity-50" :disabled="organizationPending">{{ organizationPending ? 'Saving…' : 'Save organization' }}</button>
+            <span class="badge-engaged">{{ organization.status_label }}</span>
+          </div>
+
+          <div v-if="!editingOrganization" class="max-w-3xl border-t border-gray-200 pt-5">
+            <dl class="grid grid-cols-1 sm:grid-cols-2 gap-x-8 gap-y-5">
+              <div class="sm:col-span-2">
+                <dt class="text-xs font-semibold uppercase tracking-wide text-gray-400">Address</dt>
+                <dd class="mt-1 text-sm font-medium text-navy">{{ organizationForm.address || 'Not set' }}</dd>
               </div>
-            </form>
-            <p v-if="organizationMessage" class="mt-4 text-sm text-emerald-600" role="status">{{ organizationMessage }}</p>
-          </template>
-        </section>
-      </div>
+              <div>
+                <dt class="text-xs font-semibold uppercase tracking-wide text-gray-400">Contact email</dt>
+                <dd class="mt-1 text-sm font-medium text-navy">{{ organizationForm.contact_email || 'Not set' }}</dd>
+              </div>
+              <div>
+                <dt class="text-xs font-semibold uppercase tracking-wide text-gray-400">Contact number</dt>
+                <dd class="mt-1 text-sm font-medium text-navy">{{ organizationForm.contact_no || 'Not set' }}</dd>
+              </div>
+            </dl>
+            <p v-if="!canEditOrganization" class="mt-5 text-xs text-gray-400">Managed by your organization administrator.</p>
+          </div>
 
-      <section class="page-card p-6">
-        <div class="mb-5">
-          <h3 class="text-sm font-semibold text-navy">Change Password</h3>
-          <p class="text-xs text-gray-400 mt-1">Confirm your current password and meet every requirement below</p>
+          <form v-else data-settings-form="organization" class="space-y-4 max-w-2xl border-t border-gray-200 pt-5" @submit.prevent="saveOrganization">
+            <label v-for="field in [['address', 'Address'], ['contact_email', 'Contact email'], ['contact_no', 'Contact number']]" :key="field[0]" class="block text-xs font-medium text-gray-600">
+              {{ field[1] }}
+              <input v-model.trim="organizationForm[field[0]]" :id="`organization-${field[0]}`" :type="field[0] === 'contact_email' ? 'email' : 'text'" :maxlength="field[0] === 'address' ? 255 : field[0] === 'contact_email' ? 100 : 20" :inputmode="field[0] === 'contact_no' ? 'tel' : undefined" :aria-invalid="Boolean(firstError(organizationErrors, field[0]))" :aria-describedby="firstError(organizationErrors, field[0]) ? `organization-${field[0]}-error` : undefined" class="mt-1.5 w-full rounded-lg border border-gray-300 px-3 py-2.5 text-sm outline-none focus:border-brand">
+              <span v-if="firstError(organizationErrors, field[0])" :id="`organization-${field[0]}-error`" class="block mt-1 text-xs text-red-600">{{ firstError(organizationErrors, field[0]) }}</span>
+            </label>
+            <div class="flex justify-end gap-2 pt-2">
+              <button type="button" class="btn-secondary" :disabled="organizationPending" @click="cancelOrganization">Cancel</button>
+              <button type="submit" class="btn-primary disabled:opacity-50" :disabled="organizationPending">{{ organizationPending ? 'Saving…' : 'Save organization' }}</button>
+            </div>
+          </form>
+          <p v-if="organizationMessage" class="mt-4 rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-2.5 text-sm text-emerald-800" role="status" aria-live="polite">{{ organizationMessage }}</p>
         </div>
-        <form data-settings-form="password" class="grid grid-cols-1 lg:grid-cols-2 gap-6" @submit.prevent="savePassword">
-          <div class="space-y-4">
-            <label class="block text-xs font-medium text-gray-600">Current password
-              <input id="current-password" v-model="passwordForm.current_password" type="password" autocomplete="current-password" required :aria-invalid="Boolean(firstError(passwordErrors, 'current_password'))" :aria-describedby="firstError(passwordErrors, 'current_password') ? 'current-password-error' : undefined" class="mt-1.5 w-full rounded-lg border border-gray-300 px-3 py-2.5 text-sm outline-none focus:border-brand">
-              <span v-if="firstError(passwordErrors, 'current_password')" id="current-password-error" class="block mt-1 text-xs text-red-600">{{ firstError(passwordErrors, 'current_password') }}</span>
-            </label>
-            <label class="block text-xs font-medium text-gray-600">New password
-              <input id="new-password" v-model="passwordForm.new_password" type="password" autocomplete="new-password" required :aria-invalid="Boolean(firstError(passwordErrors, 'new_password'))" :aria-describedby="firstError(passwordErrors, 'new_password') ? 'new-password-error' : undefined" class="mt-1.5 w-full rounded-lg border border-gray-300 px-3 py-2.5 text-sm outline-none focus:border-brand">
-              <span v-if="firstError(passwordErrors, 'new_password')" id="new-password-error" class="block mt-1 text-xs text-red-600">{{ firstError(passwordErrors, 'new_password') }}</span>
-            </label>
-            <label class="block text-xs font-medium text-gray-600">Confirm new password
-              <input id="password-confirmation" v-model="passwordForm.password_confirmation" type="password" autocomplete="new-password" required :aria-invalid="Boolean(firstError(passwordErrors, 'password_confirmation'))" :aria-describedby="firstError(passwordErrors, 'password_confirmation') ? 'password-confirmation-error' : undefined" class="mt-1.5 w-full rounded-lg border border-gray-300 px-3 py-2.5 text-sm outline-none focus:border-brand">
-              <span v-if="firstError(passwordErrors, 'password_confirmation')" id="password-confirmation-error" class="block mt-1 text-xs text-red-600">{{ firstError(passwordErrors, 'password_confirmation') }}</span>
-            </label>
-          </div>
 
-          <div class="rounded-xl bg-gray-50 p-5">
-            <p class="text-xs font-semibold text-gray-700 mb-3">Password requirements</p>
-            <ul class="space-y-2">
-              <li v-for="check in passwordChecks" :key="check.label" class="flex items-center gap-2 text-sm" :class="check.met ? 'text-emerald-600' : 'text-gray-400'">
-                <span class="w-5 h-5 rounded-full flex items-center justify-center text-xs font-bold" :class="check.met ? 'bg-emerald-100' : 'bg-gray-200'">{{ check.met ? '✓' : '·' }}</span>
-                {{ check.label }}
-              </li>
-            </ul>
-            <p class="mt-3 text-xs text-gray-400">Django will also reject common passwords or passwords too similar to your personal details.</p>
-            <button type="submit" class="btn-secondary mt-5 w-full justify-center disabled:opacity-50" :disabled="passwordPending || !passwordReady">{{ passwordPending ? 'Changing…' : 'Change password' }}</button>
-            <p v-if="passwordMessage" class="mt-3 text-sm text-emerald-600" role="status">{{ passwordMessage }}</p>
+        <div v-else class="p-6" role="tabpanel" aria-label="Change password">
+          <div class="mb-5">
+            <h2 class="text-base font-semibold text-navy">Change Password</h2>
+            <p class="text-xs text-gray-400 mt-1">Confirm your current password and meet every requirement below</p>
           </div>
-        </form>
+          <form data-settings-form="password" class="grid grid-cols-1 lg:grid-cols-2 gap-6" @submit.prevent="savePassword">
+            <div class="space-y-4">
+              <label class="block text-xs font-medium text-gray-600">Current password
+                <input id="current-password" v-model="passwordForm.current_password" type="password" autocomplete="current-password" required :aria-invalid="Boolean(firstError(passwordErrors, 'current_password'))" :aria-describedby="firstError(passwordErrors, 'current_password') ? 'current-password-error' : undefined" class="mt-1.5 w-full rounded-lg border border-gray-300 px-3 py-2.5 text-sm outline-none focus:border-brand">
+                <span v-if="firstError(passwordErrors, 'current_password')" id="current-password-error" class="block mt-1 text-xs text-red-600">{{ firstError(passwordErrors, 'current_password') }}</span>
+              </label>
+              <label class="block text-xs font-medium text-gray-600">New password
+                <input id="new-password" v-model="passwordForm.new_password" type="password" autocomplete="new-password" required :aria-invalid="Boolean(firstError(passwordErrors, 'new_password'))" :aria-describedby="firstError(passwordErrors, 'new_password') ? 'new-password-error' : undefined" class="mt-1.5 w-full rounded-lg border border-gray-300 px-3 py-2.5 text-sm outline-none focus:border-brand">
+                <span v-if="firstError(passwordErrors, 'new_password')" id="new-password-error" class="block mt-1 text-xs text-red-600">{{ firstError(passwordErrors, 'new_password') }}</span>
+              </label>
+              <label class="block text-xs font-medium text-gray-600">Confirm new password
+                <input id="password-confirmation" v-model="passwordForm.password_confirmation" type="password" autocomplete="new-password" required :aria-invalid="Boolean(firstError(passwordErrors, 'password_confirmation'))" :aria-describedby="firstError(passwordErrors, 'password_confirmation') ? 'password-confirmation-error' : undefined" class="mt-1.5 w-full rounded-lg border border-gray-300 px-3 py-2.5 text-sm outline-none focus:border-brand">
+                <span v-if="firstError(passwordErrors, 'password_confirmation')" id="password-confirmation-error" class="block mt-1 text-xs text-red-600">{{ firstError(passwordErrors, 'password_confirmation') }}</span>
+              </label>
+            </div>
+
+            <div class="flex flex-col justify-between border-t border-gray-200 pt-5 lg:border-l lg:border-t-0 lg:pl-6 lg:pt-0">
+              <div>
+                <p class="text-xs font-semibold uppercase tracking-wide text-gray-500 mb-3">Password requirements</p>
+                <ul class="space-y-2.5">
+                  <li v-for="check in passwordChecks" :key="check.label" class="flex items-center gap-2.5 text-sm" :class="check.met ? 'text-emerald-600' : 'text-gray-400'">
+                    <span class="w-5 h-5 rounded-full flex items-center justify-center text-xs font-bold" :class="check.met ? 'bg-emerald-100' : 'bg-gray-100'">{{ check.met ? '✓' : '·' }}</span>
+                    {{ check.label }}
+                  </li>
+                </ul>
+                <p class="mt-4 text-xs text-gray-400">Common passwords or passwords too similar to your personal details are rejected automatically.</p>
+              </div>
+              <div class="mt-5">
+                <button
+                  type="submit"
+                  class="btn-primary w-full justify-center disabled:opacity-50"
+                  :disabled="passwordPending || !passwordReady"
+                  :aria-describedby="passwordDisabledReason ? 'password-disabled-hint' : undefined"
+                >
+                  {{ passwordPending ? 'Changing…' : 'Change password' }}
+                </button>
+                <p v-if="passwordDisabledReason" id="password-disabled-hint" class="mt-2 text-xs text-gray-500">
+                  {{ passwordDisabledReason }}
+                </p>
+                <p v-if="passwordMessage" class="mt-3 rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-2.5 text-sm text-emerald-800" role="status" aria-live="polite">{{ passwordMessage }}</p>
+              </div>
+            </div>
+          </form>
+        </div>
       </section>
     </div>
   </AppLayout>

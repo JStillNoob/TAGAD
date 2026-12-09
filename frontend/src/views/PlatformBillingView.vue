@@ -346,7 +346,7 @@ onMounted(loadAll)
         <div class="platform-management-hero-copy">
           <h1>Plans &amp; Subscriptions</h1>
           <p>Configure monthly school tiers, monitor tenant usage, and approve institutional invoices.</p>
-          <div class="flex flex-wrap gap-2">
+          <div class="platform-management-hero-actions">
             <button type="button" class="btn-primary" @click="openRecordPayment(null)">Record Payment</button>
             <button type="button" class="btn-secondary" @click="openCreatePlan">Add Plan</button>
           </div>
@@ -354,66 +354,103 @@ onMounted(loadAll)
         <img src="/illustrations/platform-hero.png" width="1536" height="1024" alt="" aria-hidden="true" class="platform-management-hero-art">
       </section>
 
-      <p v-if="pageError" class="rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700" role="alert">{{ pageError }}</p>
-      <p v-if="success" class="rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm text-emerald-700" role="status">{{ success }}</p>
+      <div v-if="pageError" class="flex items-center justify-between gap-3 rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700" role="alert">
+        <span>{{ pageError }}</span>
+        <button type="button" class="text-xs font-semibold underline flex-shrink-0" @click="pageError = ''">Dismiss</button>
+      </div>
+      <div v-if="success" class="flex items-center justify-between gap-3 rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm text-emerald-800" role="status" aria-live="polite">
+        <span>{{ success }}</span>
+        <button type="button" class="text-xs font-semibold underline flex-shrink-0" @click="success = ''">Dismiss</button>
+      </div>
 
-      <section class="grid gap-4 sm:grid-cols-2 lg:grid-cols-4" aria-label="Subscription status summary">
-        <div class="stat-card page-card p-5">
-          <p class="text-xs font-semibold uppercase tracking-wider text-gray-500">Active</p>
-          <p class="mt-2 text-2xl font-semibold text-gray-900">{{ subSummary.active }}</p>
+      <section class="classes-stats grid gap-4 sm:grid-cols-2 lg:grid-cols-4" aria-label="Subscription status summary">
+        <div class="stat-card classes-stat-card">
+          <span class="classes-stat-icon" aria-hidden="true">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m5 12 4.5 4.5L19 7" /></svg>
+          </span>
+          <div>
+            <p>Active</p>
+            <strong class="text-right tabular-nums">{{ subSummary.active }}</strong>
+            <small>Current paid plans</small>
+          </div>
         </div>
-        <div class="stat-card page-card p-5">
-          <p class="text-xs font-semibold uppercase tracking-wider text-gray-500">Trial</p>
-          <p class="mt-2 text-2xl font-semibold text-gray-900">{{ subSummary.trial }}</p>
+        <div class="stat-card classes-stat-card">
+          <span class="classes-stat-icon" aria-hidden="true">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9" /><path d="M12 7v5l3 2" /></svg>
+          </span>
+          <div>
+            <p>Trial</p>
+            <strong class="text-right tabular-nums">{{ subSummary.trial }}</strong>
+            <small>Evaluation period</small>
+          </div>
         </div>
-        <div class="stat-card page-card p-5">
-          <p class="text-xs font-semibold uppercase tracking-wider text-gray-500">Past Due</p>
-          <p class="mt-2 text-2xl font-semibold text-gray-900">{{ subSummary.past_due }}</p>
+        <div class="stat-card classes-stat-card" :class="{ 'kpi-is-warning': subSummary.past_due > 0 }">
+          <span class="classes-stat-icon" aria-hidden="true">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 9v4m0 4h.01M10.3 3.9 2.6 17a2 2 0 0 0 1.7 3h15.4a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0Z" /></svg>
+          </span>
+          <div>
+            <p>Past Due</p>
+            <strong class="text-right tabular-nums">{{ subSummary.past_due }}</strong>
+            <small>In renewal grace</small>
+          </div>
         </div>
-        <div class="stat-card page-card p-5">
-          <p class="text-xs font-semibold uppercase tracking-wider text-gray-500">Suspended</p>
-          <p class="mt-2 text-2xl font-semibold text-gray-900">{{ subSummary.suspended }}</p>
+        <div class="stat-card classes-stat-card" :class="{ 'kpi-is-alert': subSummary.suspended > 0 }">
+          <span class="classes-stat-icon" aria-hidden="true">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9" /><path d="m8 8 8 8" /></svg>
+          </span>
+          <div>
+            <p>Suspended</p>
+            <strong class="text-right tabular-nums">{{ subSummary.suspended }}</strong>
+            <small>Sessions paused</small>
+          </div>
         </div>
       </section>
 
-      <div class="flex flex-wrap gap-2" role="tablist" aria-label="Platform billing sections">
-        <button
-          type="button"
-          role="tab"
-          :aria-selected="activeTab === 'subscriptions'"
-          :class="activeTab === 'subscriptions' ? 'btn-primary' : 'btn-secondary'"
-          @click="activeTab = 'subscriptions'"
-        >
-          Organization Subscriptions
-        </button>
-        <button
-          type="button"
-          role="tab"
-          :aria-selected="activeTab === 'payments'"
-          :class="activeTab === 'payments' ? 'btn-primary' : 'btn-secondary'"
-          @click="activeTab = 'payments'"
-        >
-          Invoices &amp; Payments
-        </button>
-        <button
-          type="button"
-          role="tab"
-          :aria-selected="activeTab === 'plans'"
-          :class="activeTab === 'plans' ? 'btn-primary' : 'btn-secondary'"
-          @click="activeTab = 'plans'"
-        >
-          Monthly Plans
-        </button>
-      </div>
+      <section class="platform-data-panel page-card" aria-label="Platform billing records">
+        <div class="classes-section-switcher border-b border-gray-200 px-4 py-3">
+          <div class="classes-section-tabs" role="tablist" aria-label="Platform billing sections">
+            <button
+              type="button"
+              role="tab"
+              :aria-selected="activeTab === 'subscriptions'"
+              :class="{ active: activeTab === 'subscriptions' }"
+              @click="activeTab = 'subscriptions'"
+            >
+              Organization Subscriptions
+              <span>{{ subscriptions.length }}</span>
+            </button>
+            <button
+              type="button"
+              role="tab"
+              :aria-selected="activeTab === 'payments'"
+              :class="{ active: activeTab === 'payments' }"
+              @click="activeTab = 'payments'"
+            >
+              Invoices &amp; Payments
+              <span>{{ paymentCount }}</span>
+            </button>
+            <button
+              type="button"
+              role="tab"
+              :aria-selected="activeTab === 'plans'"
+              :class="{ active: activeTab === 'plans' }"
+              @click="activeTab = 'plans'"
+            >
+              Monthly Plans
+              <span>{{ plans.length }}</span>
+            </button>
+          </div>
+        </div>
 
-      <div v-if="loading" class="page-card p-10 text-center text-sm text-gray-500">Loading platform billing…</div>
+        <div v-if="loading" class="p-10 text-center text-sm text-gray-500">Loading platform billing…</div>
 
-      <!-- Subscriptions Tab -->
-      <section v-else-if="activeTab === 'subscriptions'" class="platform-data-panel page-card" aria-label="Organization subscriptions">
+        <!-- Subscriptions Tab -->
+        <div v-else-if="activeTab === 'subscriptions'" role="tabpanel" aria-label="Organization subscriptions">
         <div class="platform-filter-panel platform-organization-filters" role="group" aria-label="Subscription filters">
           <label class="platform-filter-field">
             <span>Search</span>
             <span class="platform-search-field">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="11" cy="11" r="7" /><path d="m16 16 4 4" /></svg>
               <input v-model="subSearch" type="search" placeholder="School name, code, or plan…" />
             </span>
           </label>
@@ -468,23 +505,24 @@ onMounted(loadAll)
                   </span>
                 </td>
                 <td data-label="Actions" data-actions class="px-5 py-4">
-                  <div class="flex flex-wrap justify-end gap-2">
-                    <button type="button" class="btn-secondary min-h-11 px-3 py-1.5 text-xs" @click="openManageSub(sub)">Manage</button>
-                    <button type="button" class="btn-secondary min-h-11 px-3 py-1.5 text-xs" @click="openRecordPayment(sub)">Record Payment</button>
+                  <div class="platform-row-actions">
+                    <button type="button" class="platform-action-button" @click="openManageSub(sub)">Manage</button>
+                    <button type="button" class="platform-action-button" @click="openRecordPayment(sub)">Record Payment</button>
                   </div>
                 </td>
               </tr>
             </tbody>
           </table>
         </div>
-      </section>
+        </div>
 
-      <!-- Payments Tab -->
-      <section v-else-if="activeTab === 'payments'" class="platform-data-panel page-card" aria-label="Invoices and payments">
+        <!-- Payments Tab -->
+        <div v-else-if="activeTab === 'payments'" role="tabpanel" aria-label="Invoices and payments">
         <div class="platform-filter-panel platform-organization-filters" role="group" aria-label="Payment filters">
           <label class="platform-filter-field">
             <span>Search</span>
             <span class="platform-search-field">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="11" cy="11" r="7" /><path d="m16 16 4 4" /></svg>
               <input v-model="paymentSearch" type="search" placeholder="Invoice #, reference, or school…" />
             </span>
           </label>
@@ -532,9 +570,9 @@ onMounted(loadAll)
                   </span>
                 </td>
                 <td data-label="Actions" data-actions class="px-5 py-4">
-                  <div v-if="record.status === 'pending'" class="flex flex-wrap justify-end gap-2">
+                  <div v-if="record.status === 'pending'" class="platform-row-actions">
                     <button type="button" class="btn-primary min-h-11 px-3 py-1.5 text-xs" @click="handleApprovePayment(record)">Approve</button>
-                    <button type="button" class="btn-secondary min-h-11 px-3 py-1.5 text-xs" @click="handleRejectPayment(record)">Void</button>
+                    <button type="button" class="platform-action-button is-alert" @click="handleRejectPayment(record)">Void</button>
                   </div>
                   <span v-else class="block text-right text-xs text-gray-500">{{ formatBillingDate(record.paid_at || record.created_at) }}</span>
                 </td>
@@ -543,10 +581,10 @@ onMounted(loadAll)
           </table>
         </div>
         <PaginationControls class="platform-pagination" :page="paymentPage" :count="paymentCount" :page-size="20" :disabled="loading" @change="loadPayments" />
-      </section>
+        </div>
 
-      <!-- Plans Tab -->
-      <section v-else class="platform-data-panel page-card" aria-label="Monthly plans">
+        <!-- Plans Tab -->
+        <div v-else role="tabpanel" aria-label="Monthly plans">
         <div class="responsive-data-scroll overflow-x-auto">
           <table class="app-data-table responsive-data-table w-full text-left text-sm">
             <thead>
@@ -578,12 +616,15 @@ onMounted(loadAll)
                     {{ plan.is_active ? (plan.is_public ? 'Active · Public' : 'Active · Private') : 'Inactive' }}
                   </span>
                 </td>
-                <td data-label="Actions" data-actions class="px-5 py-4 text-right">
-                  <button type="button" class="btn-secondary min-h-11 px-3 py-1.5 text-xs" @click="openEditPlan(plan)">Edit Plan</button>
+                <td data-label="Actions" data-actions class="px-5 py-4">
+                  <div class="platform-row-actions">
+                    <button type="button" class="platform-action-button" @click="openEditPlan(plan)">Edit Plan</button>
+                  </div>
                 </td>
               </tr>
             </tbody>
           </table>
+        </div>
         </div>
       </section>
     </div>

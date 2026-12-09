@@ -50,6 +50,7 @@ const options = ref({ camera_positions: [], camera_statuses: [], summary: {} })
 const loading = ref(true)
 const saving = ref(false)
 const pageError = ref('')
+const pageSuccess = ref('')
 const formError = ref('')
 const fieldErrors = ref({})
 const search = ref('')
@@ -366,12 +367,17 @@ async function saveClassroom() {
     capacity: classroomForm.capacity === '' ? null : Number(classroomForm.capacity),
   }
   try {
-    isEditing.value
+    const editing = isEditing.value
+    const roomLabel = payload.room_code
+    editing
       ? await updateClassroom(editingId.value, payload)
       : await createClassroom(payload)
-    if (!isEditing.value) classroomPage.value = 1
+    if (!editing) classroomPage.value = 1
     await Promise.all([refreshClassroomCounts(), refreshClassManagementOptions()])
     modal.value = null
+    pageSuccess.value = editing
+      ? `Updated classroom ${roomLabel}.`
+      : `Created classroom ${roomLabel}.`
   } catch (error) {
     formError.value = error.message
     fieldErrors.value = error.fields || {}
@@ -391,12 +397,17 @@ async function saveSubject() {
       classroom: Number(subjectForm.classroom),
       teacher: Number(subjectForm.teacher),
     }
-    isEditing.value
+    const editing = isEditing.value
+    const subjectLabel = `${payload.subject_code} (${payload.subject_name})`
+    editing
       ? await updateSubject(editingId.value, payload)
       : await createSubject(payload)
-    if (!isEditing.value) subjectPage.value = 1
+    if (!editing) subjectPage.value = 1
     await Promise.all([refreshClassroomCounts(), refreshSubjectPage()])
     modal.value = null
+    pageSuccess.value = editing
+      ? `Updated subject ${subjectLabel}.`
+      : `Created subject ${subjectLabel}.`
   } catch (error) {
     formError.value = error.message
     fieldErrors.value = error.fields || {}
@@ -416,11 +427,16 @@ async function saveCamera() {
       classroom: Number(cameraForm.classroom),
       ip_address: cameraForm.ip_address || null,
     }
-    isEditing.value
+    const editing = isEditing.value
+    const cameraLabel = payload.camera_name
+    editing
       ? await updateCamera(editingId.value, payload)
       : await createCamera(payload)
     await Promise.all([refreshClassroomCounts(), refreshCameraPage()])
     modal.value = null
+    pageSuccess.value = editing
+      ? `Updated camera ${cameraLabel}.`
+      : `Added camera ${cameraLabel}.`
   } catch (error) {
     formError.value = error.message
     fieldErrors.value = error.fields || {}
@@ -460,8 +476,15 @@ async function saveQuickSetup() {
 
   try {
     await createQuickSetup(payload)
+    const roomSummary = quickForm.mode === 'existing'
+      ? (quickClassroomDetails.value?.room_code || 'selected classroom')
+      : quickForm.room_code
+    const subjectSummary = quickForm.include_subject && quickForm.subject_code
+      ? ` and subject ${quickForm.subject_code}`
+      : ''
     modal.value = null
     await loadPage()
+    pageSuccess.value = `Quick setup saved for ${roomSummary} with ${selectedCameras.length} camera(s)${subjectSummary}.`
   } catch (error) {
     formError.value = error.message
     fieldErrors.value = error.fields || {}
@@ -548,6 +571,7 @@ async function removeClassroom(classroom) {
   })
   if (!confirmed) return
   pageError.value = ''
+  pageSuccess.value = ''
   try {
     await deleteClassroom(classroom.id)
     classrooms.value = classrooms.value.filter((item) => item.id !== classroom.id)
@@ -555,6 +579,7 @@ async function removeClassroom(classroom) {
     const finalPage = Math.max(1, Math.ceil(classroomCount.value / pageSize))
     classroomPage.value = Math.min(classroomPage.value, finalPage)
     await Promise.all([refreshClassroomCounts(), refreshClassManagementOptions()])
+    pageSuccess.value = `Archived classroom ${classroom.room_code}. Historical records remain available.`
   } catch (error) {
     pageError.value = error.message
   }
@@ -562,9 +587,11 @@ async function removeClassroom(classroom) {
 
 async function restoreArchivedClassroom(classroom) {
   pageError.value = ''
+  pageSuccess.value = ''
   try {
     await restoreClassroom(classroom.id)
     await Promise.all([refreshClassroomCounts(), refreshClassManagementOptions()])
+    pageSuccess.value = `Restored classroom ${classroom.room_code} to active records.`
   } catch (error) {
     pageError.value = error.message
   }
@@ -578,12 +605,14 @@ async function removeSubject(subject) {
   })
   if (!confirmed) return
   pageError.value = ''
+  pageSuccess.value = ''
   try {
     await deleteSubject(subject.id)
     subjectCount.value = Math.max(0, subjectCount.value - 1)
     const finalPage = Math.max(1, Math.ceil(subjectCount.value / pageSize))
     subjectPage.value = Math.min(subjectPage.value, finalPage)
     await Promise.all([refreshClassroomCounts(), refreshSubjectPage()])
+    pageSuccess.value = `Archived subject ${subject.subject_code}. Its sessions and analytics remain available.`
   } catch (error) {
     pageError.value = error.message
   }
@@ -591,9 +620,11 @@ async function removeSubject(subject) {
 
 async function restoreArchivedSubject(subject) {
   pageError.value = ''
+  pageSuccess.value = ''
   try {
     await restoreSubject(subject.id)
     await Promise.all([refreshClassroomCounts(), refreshSubjectPage()])
+    pageSuccess.value = `Restored subject ${subject.subject_code} to active records.`
   } catch (error) {
     pageError.value = error.message
   }
@@ -607,12 +638,14 @@ async function removeCamera(camera) {
   })
   if (!confirmed) return
   pageError.value = ''
+  pageSuccess.value = ''
   try {
     await deleteCamera(camera.id)
     cameraCount.value = Math.max(0, cameraCount.value - 1)
     const finalPage = Math.max(1, Math.ceil(cameraCount.value / pageSize))
     cameraPage.value = Math.min(cameraPage.value, finalPage)
     await Promise.all([refreshClassroomCounts(), refreshCameraPage()])
+    pageSuccess.value = `Archived camera ${camera.camera_name}. Historical sessions remain available.`
   } catch (error) {
     pageError.value = error.message
   }
@@ -620,9 +653,11 @@ async function removeCamera(camera) {
 
 async function restoreArchivedCamera(camera) {
   pageError.value = ''
+  pageSuccess.value = ''
   try {
     await restoreCamera(camera.id)
     await Promise.all([refreshClassroomCounts(), refreshCameraPage()])
+    pageSuccess.value = `Restored camera ${camera.camera_name} to active records.`
   } catch (error) {
     pageError.value = error.message
   }
@@ -634,8 +669,8 @@ onUnmounted(() => clearTimeout(classroomSearchTimer))
 
 <template>
   <AppLayout page-title="Classes">
-    <div class="classes-page max-w-7xl mx-auto space-y-6">
-      <section v-if="!['schedule', 'stations'].includes(activeSection)" class="app-page-hero classes-hero page-card">
+    <div class="classes-page space-y-6">
+      <section class="app-page-hero classes-hero page-card">
         <div class="classes-hero-copy">
           <h1>Classes</h1>
           <p>Manage classrooms, subjects, and cameras.</p>
@@ -644,116 +679,147 @@ onUnmounted(() => clearTimeout(classroomSearchTimer))
         <img src="/illustrations/classes-hero.png" width="1536" height="1024" alt="" aria-hidden="true" class="classes-hero-art">
       </section>
 
-      <div v-if="canManage && !['schedule', 'stations'].includes(activeSection)" class="classes-toolbar page-card">
-        <label class="classes-record-filter">Records
-          <select v-model="lifecycleFilter">
-            <option value="active">Active</option>
-            <option value="archived">Archived</option>
-            <option value="all">All</option>
-          </select>
-        </label>
-        <div class="classes-toolbar-actions">
-          <button type="button" class="btn-secondary justify-center" @click="openClassroomCreate">Add Classroom</button>
-          <button type="button" class="btn-secondary justify-center disabled:opacity-50" :disabled="lifecycleFilter !== 'active' || !classrooms.length" @click="openSubjectCreate">Add Subject</button>
-          <button type="button" class="btn-secondary justify-center disabled:opacity-50" :disabled="lifecycleFilter !== 'active' || !classrooms.length" @click="openCameraCreate">Add Camera</button>
-        </div>
+      <div v-if="pageError" class="flex items-center justify-between gap-3 rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700" role="alert">
+        <span>{{ pageError }}</span>
+        <button type="button" class="text-xs font-semibold underline flex-shrink-0" @click="pageError = ''">Dismiss</button>
+      </div>
+      <div v-if="pageSuccess" class="flex items-center justify-between gap-3 rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm text-emerald-800" role="status" aria-live="polite">
+        <span>{{ pageSuccess }}</span>
+        <button type="button" class="text-xs font-semibold underline flex-shrink-0" @click="pageSuccess = ''">Dismiss</button>
       </div>
 
-      <div v-if="pageError" class="rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700" role="alert">{{ pageError }}</div>
-
-      <div v-if="!['schedule', 'stations'].includes(activeSection)" class="classes-stats grid grid-cols-2 lg:grid-cols-4 gap-4">
-        <div class="stat-card classes-stat-card"><span class="classes-stat-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M3 21h18M5 21V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2v16M9 7h2m2 0h2M9 11h2m2 0h2M9 15h6" /></svg></span><div><p>Classrooms</p><strong class="text-right">{{ classroomCount }}</strong><small>Accessible records</small></div></div>
-        <div class="stat-card classes-stat-card"><span class="classes-stat-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M4 5.5A2.5 2.5 0 0 1 6.5 3H11v16H6.5A2.5 2.5 0 0 0 4 21.5v-16Zm16 0A2.5 2.5 0 0 0 17.5 3H13v16h4.5a2.5 2.5 0 0 1 2.5 2.5v-16Z" /></svg></span><div><p>Subjects</p><strong class="text-right">{{ subjectCount }}</strong><small>Accessible records</small></div></div>
+      <div class="classes-stats grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+        <div class="stat-card classes-stat-card"><span class="classes-stat-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M3 21h18M5 21V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2v16M9 7h2m2 0h2M9 11h2m2 0h2M9 15h6" /></svg></span><div><p>Classrooms</p><strong class="text-right">{{ classroomCount }}</strong><small>{{ lifecycleFilter === 'archived' ? 'Archived rooms' : lifecycleFilter === 'all' ? 'All classroom records' : 'Active classrooms' }}</small></div></div>
+        <div class="stat-card classes-stat-card"><span class="classes-stat-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M4 5.5A2.5 2.5 0 0 1 6.5 3H11v16H6.5A2.5 2.5 0 0 0 4 21.5v-16Zm16 0A2.5 2.5 0 0 0 17.5 3H13v16h4.5a2.5 2.5 0 0 1 2.5 2.5v-16Z" /></svg></span><div><p>Subjects</p><strong class="text-right">{{ subjectCount }}</strong><small>{{ lifecycleFilter === 'archived' ? 'Archived subjects' : lifecycleFilter === 'all' ? 'All subject records' : 'Active subjects' }}</small></div></div>
         <div class="stat-card classes-stat-card"><span class="classes-stat-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M4 20v-7h16v7M7 13V8h10v5M8 20v-3m8 3v-3M7 4h10" /></svg></span><div><p>Seats</p><strong class="text-right">{{ totalCapacity }}</strong><small>Combined room capacity</small></div></div>
         <div class="stat-card classes-stat-card"><span class="classes-stat-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="3" y="6" width="13" height="12" rx="2" /><path d="m16 10 5-3v10l-5-3" /></svg></span><div><p>Cameras</p><strong class="text-right">{{ cameraCount }}</strong><small>Configured sources</small></div></div>
       </div>
 
-      <div class="classes-section-switcher page-card" role="tablist" aria-label="Class management sections">
-        <div class="classes-section-tabs">
-          <button v-for="section in sections" :id="`${section.id}-tab`" :key="section.id" type="button" role="tab" :aria-selected="activeSection === section.id" :aria-controls="`${section.id}-panel`" :class="{ active: activeSection === section.id }" @click="selectSection(section.id)">{{ section.label }} <span v-if="section.count !== undefined">{{ section.count }}</span></button>
+      <div class="platform-data-panel page-card">
+        <div class="classes-section-switcher border-b border-gray-200 px-4 py-3" role="tablist" aria-label="Class management sections">
+          <div class="classes-section-tabs">
+            <button v-for="section in sections" :id="`${section.id}-tab`" :key="section.id" type="button" role="tab" :aria-selected="activeSection === section.id" :aria-controls="`${section.id}-panel`" :class="{ active: activeSection === section.id }" @click="selectSection(section.id)">{{ section.label }} <span v-if="section.count !== undefined">{{ section.count }}</span></button>
+          </div>
+          <div v-if="canManage && !['schedule', 'stations'].includes(activeSection)" class="flex flex-wrap items-center gap-2">
+            <button v-if="activeSection === 'classrooms'" type="button" class="btn-secondary justify-center" @click="openClassroomCreate">+ Add Classroom</button>
+            <button v-else-if="activeSection === 'subjects'" type="button" class="btn-secondary justify-center disabled:opacity-50" :disabled="lifecycleFilter !== 'active' || !classrooms.length" @click="openSubjectCreate">+ Add Subject</button>
+            <button v-else-if="activeSection === 'cameras'" type="button" class="btn-secondary justify-center disabled:opacity-50" :disabled="lifecycleFilter !== 'active' || !classrooms.length" @click="openCameraCreate">+ Add Camera</button>
+          </div>
         </div>
-        <label v-if="!['schedule', 'stations'].includes(activeSection)" class="classes-section-search"><span class="sr-only">Search the selected records</span><input v-model="search" type="search" placeholder="Search records…"></label>
+
+        <div v-if="!['schedule', 'stations'].includes(activeSection)" class="platform-filter-panel" :class="canManage ? 'platform-organization-filters' : 'grid-cols-1'" role="group" aria-label="Class record filters">
+          <label class="platform-filter-field">
+            <span>Search</span>
+            <span class="platform-search-field">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="11" cy="11" r="7" /><path d="m16 16 4 4" /></svg>
+              <input v-model="search" type="search" placeholder="Search records…" />
+            </span>
+          </label>
+          <label v-if="canManage" class="platform-filter-field">
+            <span>Records</span>
+            <select v-model="lifecycleFilter">
+              <option value="active">Active</option>
+              <option value="archived">Archived</option>
+              <option value="all">All</option>
+            </select>
+          </label>
+        </div>
+
+        <ClassSchedulePanel v-if="activeSection === 'schedule' && canSchedule" />
+        <EdgeStationsPanel v-if="activeSection === 'stations' && canSchedule" :classrooms="classrooms" />
+
+        <section v-if="activeSection === 'subjects'" id="subjects-panel" class="classes-panel overflow-hidden" role="tabpanel" aria-labelledby="subjects-tab subjects-title">
+          <div class="sr-only"><h2 id="subjects-title">Subjects</h2></div>
+          <div v-if="loading" class="p-10 text-center text-sm text-gray-500">Loading classes…</div>
+          <div v-else-if="!filteredSubjects.length" class="p-10 text-center text-sm text-gray-500">No subjects found.</div>
+          <div v-else class="responsive-data-scroll overflow-x-auto">
+            <table class="app-data-table responsive-data-table classes-data-table w-full text-left text-sm">
+              <thead>
+                <tr>
+                  <th class="px-5 py-3">Subject</th>
+                  <th v-if="canManage" class="px-5 py-3">Teacher</th>
+                  <th class="px-5 py-3">Classroom</th>
+                  <th v-if="isSystemAdmin" class="px-5 py-3">Organization</th>
+                  <th class="px-5 py-3">Sessions</th>
+                  <th class="px-5 py-3 text-right">Actions</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr v-for="subject in filteredSubjects" :key="subject.id">
+                  <td data-label="Subject" data-primary class="px-5 py-4">
+                    <div class="flex flex-wrap items-center gap-2">
+                      <span class="rounded-md bg-indigo-50 px-2 py-0.5 text-xs font-bold text-indigo-700">{{ subject.subject_code }}</span>
+                      <span class="font-semibold text-gray-900">{{ subject.subject_name }}</span>
+                      <span v-if="subject.is_archived" class="rounded bg-gray-100 px-2 py-0.5 text-xs font-semibold text-gray-600">Archived</span>
+                    </div>
+                  </td>
+                  <td v-if="canManage" data-label="Teacher" class="px-5 py-4 text-gray-600">{{ subject.teacher_name }}</td>
+                  <td data-label="Classroom" class="px-5 py-4 text-gray-600">{{ subject.classroom_room_code }}<span v-if="subject.building">, {{ subject.building }}</span></td>
+                  <td v-if="isSystemAdmin" data-label="Organization" class="px-5 py-4 text-gray-600">{{ subject.organization_name }}</td>
+                  <td data-label="Sessions" class="px-5 py-4 text-gray-600 tabular-nums">{{ subject.session_count }}</td>
+                  <td data-label="Actions" data-actions class="px-5 py-4">
+                    <div class="platform-row-actions">
+                      <RouterLink v-if="!subject.is_archived" :to="`/session?subject=${subject.id}`" class="platform-action-button">Start Session</RouterLink>
+                      <template v-if="canManage">
+                        <button v-if="!subject.is_archived" type="button" class="platform-action-button" title="Edit subject" @click="openSubjectEdit(subject)">Edit</button>
+                        <button v-if="!subject.is_archived" type="button" class="platform-action-button is-alert" title="Archive subject" @click="removeSubject(subject)">Archive</button>
+                        <button v-else type="button" class="platform-action-button" title="Restore subject" @click="restoreArchivedSubject(subject)">Restore</button>
+                      </template>
+                    </div>
+                  </td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+          <PaginationControls class="platform-pagination" :page="subjectPage" :count="subjectCount" :page-size="pageSize" :disabled="loading || subjectPageLoading" @change="changeSubjectPage" />
+        </section>
+
+        <section v-if="activeSection === 'classrooms'" id="classrooms-panel" class="classes-panel overflow-hidden" role="tabpanel" aria-labelledby="classrooms-tab classrooms-title">
+          <div class="sr-only"><h2 id="classrooms-title">Classrooms</h2></div>
+          <div v-if="!loading && !filteredClassrooms.length" class="p-10 text-center text-sm text-gray-500">No classrooms found.</div>
+          <div v-else class="responsive-data-scroll overflow-x-auto">
+            <table class="app-data-table responsive-data-table classes-data-table w-full text-left text-sm">
+              <thead><tr><th class="px-5 py-3">Room</th><th class="px-5 py-3">Building</th><th class="px-5 py-3">Capacity</th><th class="px-5 py-3">Subjects</th><th class="px-5 py-3">Cameras</th><th v-if="isSystemAdmin" class="px-5 py-3">Organization</th><th v-if="canManage" class="px-5 py-3 text-right">Actions</th></tr></thead>
+              <tbody>
+                <tr v-for="classroom in filteredClassrooms" :key="classroom.id">
+                  <td data-label="Room" data-primary class="px-5 py-4 font-semibold text-gray-900">{{ classroom.room_code }} <span v-if="classroom.is_archived" class="ml-2 rounded bg-gray-100 px-2 py-1 text-xs text-gray-600">Archived</span></td>
+                  <td data-label="Building" class="px-5 py-4 text-gray-600">{{ classroom.building || '-' }}</td>
+                  <td data-label="Capacity" class="px-5 py-4 text-gray-600 tabular-nums">{{ classroom.capacity || '-' }}</td>
+                  <td data-label="Subjects" class="px-5 py-4 text-gray-600 tabular-nums">{{ classroom.subject_count }}</td>
+                  <td data-label="Cameras" class="px-5 py-4 text-gray-600 tabular-nums">{{ classroom.camera_count }}</td>
+                  <td v-if="isSystemAdmin" data-label="Organization" class="px-5 py-4 text-gray-600">{{ classroom.organization_name }}</td>
+                  <td v-if="canManage" data-label="Actions" data-actions class="px-5 py-4"><div class="platform-row-actions"><button v-if="!classroom.is_archived" type="button" class="platform-action-button" @click="openClassroomEdit(classroom)">Edit</button><button v-if="!classroom.is_archived" type="button" class="platform-action-button is-alert" @click="removeClassroom(classroom)">Archive</button><button v-else type="button" class="platform-action-button" @click="restoreArchivedClassroom(classroom)">Restore</button></div></td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+          <PaginationControls class="platform-pagination" :page="classroomPage" :count="classroomCount" :page-size="pageSize" :disabled="loading" @change="changeClassroomPage" />
+        </section>
+
+        <section v-if="activeSection === 'cameras'" id="cameras-panel" class="classes-panel overflow-hidden" role="tabpanel" aria-labelledby="cameras-tab camera-setup-title">
+          <div class="sr-only"><h2 id="camera-setup-title">Camera Setup</h2></div>
+          <div v-if="!loading && !cameras.length" class="p-10 text-center text-sm text-gray-500">No cameras configured.</div>
+          <div v-else class="responsive-data-scroll overflow-x-auto">
+            <table class="app-data-table responsive-data-table classes-data-table w-full text-left text-sm">
+              <thead>
+                <tr><th class="px-5 py-3">Camera</th><th class="px-5 py-3">Classroom</th><th class="px-5 py-3">IP address</th><th class="px-5 py-3">Position</th><th class="px-5 py-3">Status</th><th v-if="isSystemAdmin" class="px-5 py-3">Organization</th><th v-if="canManage" class="px-5 py-3 text-right">Actions</th></tr>
+              </thead>
+              <tbody>
+                <tr v-for="camera in cameras" :key="camera.id">
+                  <td data-label="Camera" data-primary class="px-5 py-4 font-semibold text-gray-900">{{ camera.camera_name }} <span v-if="camera.is_archived" class="ml-2 rounded bg-gray-100 px-2 py-1 text-xs text-gray-600">Archived</span></td>
+                  <td data-label="Classroom" class="px-5 py-4 text-gray-600">{{ camera.classroom_room_code }}</td>
+                  <td data-label="IP address" class="px-5 py-4 font-mono text-gray-600">{{ camera.ip_address || 'Not set' }}</td>
+                  <td data-label="Position" class="px-5 py-4 text-gray-600">{{ camera.position_label }}</td>
+                  <td data-label="Status" class="px-5 py-4"><span :class="camera.status === 'active' ? 'bg-emerald-50 text-emerald-700' : 'bg-gray-100 text-gray-600'" class="inline-flex rounded-full px-2.5 py-1 text-xs font-semibold">{{ camera.status_label }}</span></td>
+                  <td v-if="isSystemAdmin" data-label="Organization" class="px-5 py-4 text-gray-600">{{ camera.organization_name }}</td>
+                  <td v-if="canManage" data-label="Actions" data-actions class="px-5 py-4"><div class="platform-row-actions"><button v-if="!camera.is_archived" type="button" class="platform-action-button" @click="openCameraEdit(camera)">Edit</button><button v-if="!camera.is_archived" type="button" class="platform-action-button is-alert" @click="removeCamera(camera)">Archive</button><button v-else type="button" class="platform-action-button" @click="restoreArchivedCamera(camera)">Restore</button></div></td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+          <PaginationControls class="platform-pagination" :page="cameraPage" :count="cameraCount" :page-size="pageSize" :disabled="loading || cameraPageLoading" @change="changeCameraPage" />
+        </section>
       </div>
-
-      <ClassSchedulePanel v-if="activeSection === 'schedule' && canSchedule" />
-      <EdgeStationsPanel v-if="activeSection === 'stations' && canSchedule" :classrooms="classrooms" />
-
-      <section v-if="activeSection === 'subjects'" id="subjects-panel" class="page-card classes-panel overflow-hidden" role="tabpanel" aria-labelledby="subjects-tab subjects-title">
-        <div class="classes-panel-heading flex flex-col gap-3 border-b border-gray-200 p-5 sm:flex-row sm:items-center sm:justify-between">
-          <div><h2 id="subjects-title" class="font-bold text-gray-900">Subjects</h2><p class="text-xs text-gray-500 mt-1">Teachers see only subjects assigned to them.</p></div>
-        </div>
-        <div v-if="loading" class="p-10 text-center text-sm text-gray-500">Loading classes…</div>
-        <div v-else-if="!filteredSubjects.length" class="p-10 text-center text-sm text-gray-500">No subjects found.</div>
-        <div v-else class="grid gap-5 p-5 md:grid-cols-2 xl:grid-cols-3">
-          <article v-for="subject in filteredSubjects" :key="subject.id" class="classes-subject-card rounded-xl border border-gray-200 p-5">
-            <div class="flex items-start justify-between gap-3">
-              <div><span class="rounded-md bg-indigo-50 px-2 py-1 text-xs font-bold text-indigo-700">{{ subject.subject_code }}</span><span v-if="subject.is_archived" class="ml-2 rounded-md bg-gray-100 px-2 py-1 text-xs font-semibold text-gray-600">Archived</span><h3 class="mt-3 font-bold text-gray-900">{{ subject.subject_name }}</h3></div>
-              <div v-if="canManage" class="flex gap-1">
-                <button v-if="!subject.is_archived" type="button" class="rounded-lg p-2 text-gray-500 hover:bg-gray-100" title="Edit subject" @click="openSubjectEdit(subject)">✎</button>
-                <button v-if="!subject.is_archived" type="button" class="rounded-lg p-2 text-amber-600 hover:bg-amber-50" title="Archive subject" @click="removeSubject(subject)">Archive</button>
-                <button v-else type="button" class="rounded-lg p-2 text-emerald-700 hover:bg-emerald-50" title="Restore subject" @click="restoreArchivedSubject(subject)">Restore</button>
-              </div>
-            </div>
-            <dl class="mt-4 space-y-2 text-sm">
-              <div class="flex justify-between gap-3"><dt class="text-gray-500">Teacher</dt><dd class="font-medium text-gray-800 text-right">{{ subject.teacher_name }}</dd></div>
-              <div class="flex justify-between gap-3"><dt class="text-gray-500">Classroom</dt><dd class="font-medium text-gray-800 text-right">{{ subject.classroom_room_code }}<span v-if="subject.building">, {{ subject.building }}</span></dd></div>
-              <div v-if="isSystemAdmin" class="flex justify-between gap-3"><dt class="text-gray-500">Organization</dt><dd class="font-medium text-gray-800 text-right">{{ subject.organization_name }}</dd></div>
-              <div class="flex justify-between gap-3"><dt class="text-gray-500">Sessions</dt><dd class="font-medium text-gray-800">{{ subject.session_count }}</dd></div>
-            </dl>
-            <RouterLink v-if="!subject.is_archived" :to="`/session?subject=${subject.id}`" class="btn-secondary mt-5 w-full justify-center">Start Session</RouterLink>
-          </article>
-        </div>
-        <PaginationControls :page="subjectPage" :count="subjectCount" :page-size="pageSize" :disabled="loading || subjectPageLoading" @change="changeSubjectPage" />
-      </section>
-
-      <section v-if="activeSection === 'classrooms'" id="classrooms-panel" class="page-card classes-panel overflow-hidden" role="tabpanel" aria-labelledby="classrooms-tab classrooms-title">
-        <div class="classes-panel-heading border-b border-gray-200 p-5"><h2 id="classrooms-title" class="font-bold text-gray-900">Classrooms</h2><p class="text-xs text-gray-500 mt-1">Archived rooms preserve their subjects, cameras, and history.</p></div>
-        <div v-if="!loading && !filteredClassrooms.length" class="p-10 text-center text-sm text-gray-500">No classrooms found.</div>
-        <div v-else class="responsive-data-scroll overflow-x-auto">
-          <table class="app-data-table responsive-data-table classes-data-table w-full text-left text-sm">
-            <thead class="bg-gray-50 text-xs uppercase text-gray-500"><tr><th class="px-5 py-3">Room</th><th class="px-5 py-3">Building</th><th class="px-5 py-3">Capacity</th><th class="px-5 py-3">Subjects</th><th class="px-5 py-3">Cameras</th><th v-if="isSystemAdmin" class="px-5 py-3">Organization</th><th v-if="canManage" class="px-5 py-3 text-right">Actions</th></tr></thead>
-            <tbody class="divide-y divide-gray-100">
-              <tr v-for="classroom in filteredClassrooms" :key="classroom.id">
-                <td data-label="Room" data-primary class="px-5 py-4 font-semibold text-gray-900">{{ classroom.room_code }} <span v-if="classroom.is_archived" class="ml-2 rounded bg-gray-100 px-2 py-1 text-xs text-gray-600">Archived</span></td>
-                <td data-label="Building" class="px-5 py-4 text-gray-600">{{ classroom.building || '—' }}</td>
-                <td data-label="Capacity" class="px-5 py-4 text-gray-600">{{ classroom.capacity || '—' }}</td>
-                <td data-label="Subjects" class="px-5 py-4 text-gray-600">{{ classroom.subject_count }}</td>
-                <td data-label="Cameras" class="px-5 py-4 text-gray-600">{{ classroom.camera_count }}</td>
-                <td v-if="isSystemAdmin" data-label="Organization" class="px-5 py-4 text-gray-600">{{ classroom.organization_name }}</td>
-                <td v-if="canManage" data-label="Actions" data-actions class="px-5 py-4"><div class="flex justify-end gap-2"><button v-if="!classroom.is_archived" type="button" class="rounded-lg border border-gray-300 px-3 py-1.5 text-xs font-semibold hover:bg-gray-50" @click="openClassroomEdit(classroom)">Edit</button><button v-if="!classroom.is_archived" type="button" class="rounded-lg border border-amber-200 px-3 py-1.5 text-xs font-semibold text-amber-700 hover:bg-amber-50" @click="removeClassroom(classroom)">Archive</button><button v-else type="button" class="rounded-lg border border-emerald-200 px-3 py-1.5 text-xs font-semibold text-emerald-700 hover:bg-emerald-50" @click="restoreArchivedClassroom(classroom)">Restore</button></div></td>
-              </tr>
-            </tbody>
-          </table>
-        </div>
-        <PaginationControls :page="classroomPage" :count="classroomCount" :page-size="pageSize" :disabled="loading" @change="changeClassroomPage" />
-      </section>
-
-      <section v-if="activeSection === 'cameras'" id="cameras-panel" class="page-card classes-panel overflow-hidden" role="tabpanel" aria-labelledby="cameras-tab camera-setup-title">
-        <div class="classes-panel-heading border-b border-gray-200 p-5">
-          <h2 id="camera-setup-title" class="font-bold text-gray-900">Camera Setup</h2>
-          <p class="text-xs text-gray-500 mt-1">Assign each physical camera IP so sessions can verify and open the correct stream.</p>
-        </div>
-        <div v-if="!loading && !cameras.length" class="p-10 text-center text-sm text-gray-500">No cameras configured.</div>
-        <div v-else class="responsive-data-scroll overflow-x-auto">
-          <table class="app-data-table responsive-data-table classes-data-table w-full text-left text-sm">
-            <thead class="bg-gray-50 text-xs uppercase text-gray-500">
-              <tr><th class="px-5 py-3">Camera</th><th class="px-5 py-3">Classroom</th><th class="px-5 py-3">IP address</th><th class="px-5 py-3">Position</th><th class="px-5 py-3">Status</th><th v-if="isSystemAdmin" class="px-5 py-3">Organization</th><th v-if="canManage" class="px-5 py-3 text-right">Actions</th></tr>
-            </thead>
-            <tbody class="divide-y divide-gray-100">
-              <tr v-for="camera in cameras" :key="camera.id">
-                <td data-label="Camera" data-primary class="px-5 py-4 font-semibold text-gray-900">{{ camera.camera_name }} <span v-if="camera.is_archived" class="ml-2 rounded bg-gray-100 px-2 py-1 text-xs text-gray-600">Archived</span></td>
-                <td data-label="Classroom" class="px-5 py-4 text-gray-600">{{ camera.classroom_room_code }}</td>
-                <td data-label="IP address" class="px-5 py-4 font-mono text-gray-600">{{ camera.ip_address || 'Not set' }}</td>
-                <td data-label="Position" class="px-5 py-4 text-gray-600">{{ camera.position_label }}</td>
-                <td data-label="Status" class="px-5 py-4"><span :class="camera.status === 'active' ? 'bg-emerald-50 text-emerald-700' : 'bg-gray-100 text-gray-600'" class="inline-flex rounded-full px-2.5 py-1 text-xs font-semibold">{{ camera.status_label }}</span></td>
-                <td v-if="isSystemAdmin" data-label="Organization" class="px-5 py-4 text-gray-600">{{ camera.organization_name }}</td>
-                <td v-if="canManage" data-label="Actions" data-actions class="px-5 py-4"><div class="flex justify-end gap-2"><button v-if="!camera.is_archived" type="button" class="rounded-lg border border-gray-300 px-3 py-1.5 text-xs font-semibold hover:bg-gray-50" @click="openCameraEdit(camera)">Edit</button><button v-if="!camera.is_archived" type="button" class="rounded-lg border border-amber-200 px-3 py-1.5 text-xs font-semibold text-amber-700 hover:bg-amber-50" @click="removeCamera(camera)">Archive</button><button v-else type="button" class="rounded-lg border border-emerald-200 px-3 py-1.5 text-xs font-semibold text-emerald-700 hover:bg-emerald-50" @click="restoreArchivedCamera(camera)">Restore</button></div></td>
-              </tr>
-            </tbody>
-          </table>
-        </div>
-        <PaginationControls :page="cameraPage" :count="cameraCount" :page-size="pageSize" :disabled="loading || cameraPageLoading" @change="changeCameraPage" />
-      </section>
     </div>
 
     <AppDialog
@@ -824,7 +890,7 @@ onUnmounted(() => clearTimeout(classroomSearchTimer))
 
           <section class="border-t border-gray-200 pt-6">
             <div class="flex items-center justify-between gap-4">
-              <div><div class="flex items-center gap-3"><span class="flex h-7 w-7 items-center justify-center rounded-full bg-violet-100 text-xs font-bold text-violet-700">3</span><h3 class="font-bold text-gray-900">First subject</h3></div><p class="ml-10 mt-1 text-xs text-gray-500">Optional—you can add more subjects later.</p></div>
+              <div><div class="flex items-center gap-3"><span class="flex h-7 w-7 items-center justify-center rounded-full bg-violet-100 text-xs font-bold text-violet-700">3</span><h3 class="font-bold text-gray-900">First subject</h3></div><p class="ml-10 mt-1 text-xs text-gray-500">Optional; you can add more subjects later.</p></div>
               <label class="flex items-center gap-2 text-sm font-medium text-gray-700"><input v-model="quickForm.include_subject" type="checkbox" class="h-4 w-4 rounded border-gray-300 text-indigo-600">Add subject</label>
             </div>
             <div v-if="quickForm.include_subject" class="mt-4 grid gap-4 md:grid-cols-2">
@@ -836,10 +902,18 @@ onUnmounted(() => clearTimeout(classroomSearchTimer))
               </label>
             </div>
           </section>
+
+          <div class="app-review-summary" aria-label="Quick setup summary">
+            <span><span class="app-review-summary-label">Classroom:</span> <strong>{{ quickForm.mode === 'existing' ? (quickClassroomDetails?.room_code || 'Select classroom') : (quickForm.room_code || 'New room') }}</strong></span>
+            <span><span class="app-review-summary-label">Cameras:</span> <strong>{{ quickSelectedCameras.length ? quickSelectedCameras.map(c => c.label).join(', ') : 'None selected' }}</strong></span>
+            <span v-if="quickForm.include_subject"><span class="app-review-summary-label">Subject:</span> <strong>{{ quickForm.subject_code || 'Pending code' }}</strong></span>
+          </div>
         </div>
 
-        <div class="sticky bottom-0 flex items-center justify-between gap-3 border-t bg-white px-6 py-4">
-          <p class="text-xs text-gray-500">{{ quickSelectedCameras.length }} camera(s) selected<span v-if="quickForm.include_subject"> · 1 subject</span></p>
+        <div class="sticky bottom-0 flex flex-wrap items-center justify-between gap-3 border-t bg-white px-6 py-4">
+          <p class="text-xs text-gray-500">
+            {{ quickSelectedCameras.length ? `${quickSelectedCameras.length} camera(s) ready to save${quickForm.include_subject ? ' · 1 subject' : ''}` : 'Select at least one camera position to complete setup.' }}
+          </p>
           <div class="flex gap-3"><button type="button" class="rounded-xl border px-5 py-2.5 text-sm font-semibold" @click="closeModal">Cancel</button><button class="btn-primary" :disabled="saving || !quickSelectedCameras.length">{{ saving ? 'Saving everything…' : 'Complete Setup' }}</button></div>
         </div>
       </form>

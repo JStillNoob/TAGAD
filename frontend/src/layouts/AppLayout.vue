@@ -194,6 +194,7 @@ async function handleLogout() {
         <RouterLink
           to="/dashboard"
           title="Dashboard"
+          :aria-current="isActive('/dashboard') ? 'page' : undefined"
           :class="['nav-link', isActive('/dashboard') ? 'active' : '']"
         >
           <svg
@@ -217,6 +218,7 @@ async function handleLogout() {
           v-if="!isSystemAdmin"
           to="/session"
           title="Live Session"
+          :aria-current="isActive('/session') ? 'page' : undefined"
           :class="['nav-link', isActive('/session') ? 'active' : '']"
         >
           <svg
@@ -240,6 +242,7 @@ async function handleLogout() {
           v-if="isSystemAdmin"
           to="/organizations"
           title="Organizations"
+          :aria-current="isActive('/organizations') ? 'page' : undefined"
           :class="['nav-link', isActive('/organizations') ? 'active' : '']"
         >
           <svg xmlns="http://www.w3.org/2000/svg" class="w-5 h-5 flex-shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.8">
@@ -252,6 +255,7 @@ async function handleLogout() {
           v-if="isSystemAdmin"
           to="/plans"
           title="Plans & Billing"
+          :aria-current="isActive('/plans') ? 'page' : undefined"
           :class="['nav-link', isActive('/plans') ? 'active' : '']"
         >
           <svg xmlns="http://www.w3.org/2000/svg" class="w-5 h-5 flex-shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.8">
@@ -264,6 +268,7 @@ async function handleLogout() {
           v-if="!isSystemAdmin"
           to="/analytics"
           title="Analytics"
+          :aria-current="isActive('/analytics') ? 'page' : undefined"
           :class="['nav-link', isActive('/analytics') ? 'active' : '']"
         >
           <svg
@@ -287,6 +292,7 @@ async function handleLogout() {
           v-if="!isSystemAdmin"
           to="/classes"
           title="Classes"
+          :aria-current="isActive('/classes') ? 'page' : undefined"
           :class="['nav-link', isActive('/classes') ? 'active' : '']"
         >
           <svg
@@ -310,6 +316,7 @@ async function handleLogout() {
           v-if="canManageUsers"
           to="/users"
           :title="isSystemAdmin ? 'Organization Admins' : 'User Management'"
+          :aria-current="isActive('/users') ? 'page' : undefined"
           :class="['nav-link', isActive('/users') ? 'active' : '']"
         >
           <svg
@@ -333,6 +340,7 @@ async function handleLogout() {
           v-if="isOrgAdmin"
           to="/billing"
           title="Billing & Plan"
+          :aria-current="isActive('/billing') ? 'page' : undefined"
           :class="['nav-link', isActive('/billing') ? 'active' : '']"
         >
           <svg xmlns="http://www.w3.org/2000/svg" class="w-5 h-5 flex-shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.8">
@@ -352,6 +360,7 @@ async function handleLogout() {
             v-if="!isSystemAdmin"
             to="/reports"
             title="Reports"
+            :aria-current="isActive('/reports') ? 'page' : undefined"
             :class="['nav-link', isActive('/reports') ? 'active' : '']"
           >
             <svg
@@ -375,6 +384,7 @@ async function handleLogout() {
             v-if="!isSystemAdmin"
             to="/logs"
             title="System Logs"
+            :aria-current="isActive('/logs') ? 'page' : undefined"
             :class="['nav-link', isActive('/logs') ? 'active' : '']"
           >
             <svg
@@ -397,6 +407,7 @@ async function handleLogout() {
           <RouterLink
             to="/settings"
             title="Settings"
+            :aria-current="isActive('/settings') ? 'page' : undefined"
             :class="['nav-link', isActive('/settings') ? 'active' : '']"
           >
             <svg
