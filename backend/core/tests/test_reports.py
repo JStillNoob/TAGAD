@@ -428,6 +428,9 @@ class ReportTests(TestCase):
         options_search = self.client.get(reverse('report-options'), {'search': 'IT-309'}).json()
         self.assertEqual([item['id'] for item in options_search['results']], [older_session.pk])
 
+        options_selected = self.client.get(reverse('report-options'), {'selected': older_session.pk}).json()
+        self.assertEqual(options_selected['results'][0]['id'], older_session.pk)
+
         inline_pdf = self.client.get(reverse('report-download', args=[pdf_created['id']]), {'inline': '1'})
         self.assertEqual(inline_pdf.status_code, 200)
         self.assertEqual(inline_pdf['Content-Type'], 'application/pdf')

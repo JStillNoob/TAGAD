@@ -250,6 +250,8 @@ class ClassroomSessionSerializer(serializers.ModelSerializer):
     current_slide = serializers.SerializerMethodField()
     status = serializers.SerializerMethodField()
     duration_minutes = serializers.SerializerMethodField()
+    average_engagement = serializers.SerializerMethodField()
+    monitoring_windows = serializers.SerializerMethodField()
     is_archived = serializers.BooleanField(read_only=True)
     station_issue = serializers.SerializerMethodField()
     schedule = serializers.SerializerMethodField()
@@ -273,6 +275,8 @@ class ClassroomSessionSerializer(serializers.ModelSerializer):
             'ended_at',
             'status',
             'duration_minutes',
+            'average_engagement',
+            'monitoring_windows',
             'archived_at',
             'is_archived',
             'lesson',
@@ -329,3 +333,9 @@ class ClassroomSessionSerializer(serializers.ModelSerializer):
         if not session.started_at or not session.ended_at:
             return None
         return round((session.ended_at - session.started_at).total_seconds() / 60)
+
+    def get_average_engagement(self, session):
+        return getattr(session, '_average_engagement', None)
+
+    def get_monitoring_windows(self, session):
+        return getattr(session, '_monitoring_windows', 0)

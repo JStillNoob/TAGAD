@@ -7,16 +7,19 @@ from django.urls import reverse
 from django.utils import timezone
 
 from ..models import (
+    AcademicTerm,
     Camera,
     Classroom,
     ClassroomSession,
     EngagementAlert,
     EngagementSummary,
+    LessonProgress,
     Organization,
     OrganizationSubscription,
     PaymentRecord,
     Presentation,
     PresentationSlide,
+    ScheduledOccurrence,
     SlideEvent,
     Subject,
     SubscriptionPlan,
@@ -314,3 +317,62 @@ class DashboardTests(TestCase):
         })
         self.assertEqual(data['alerts_today'], 1)
         self.assertEqual(data['recent_sessions'][0]['average_engagement'], 80)
+
+    def test_teacher_dashboard_exposes_teacher_summary_without_leaking_to_org_admin(self):
+        term = AcademicTerm.objects.create(
+            organization=self.organization,
+            academic_year='2026-2027',
+            name='1st Sem',
+            start_date=self.today - timedelta(days=10),
+            end_date=self.today + timedelta(days=90),
+            status=AcademicTerm.Status.ACTIVE,
+        )
+        termed_subject = Subject.objects.create(
+            classroom=self.classroom,
+            teacher=self.teacher,
+            academic_term=term,
+            subject_code='IT-305',
+            subject_name='Security',
+            section='BSIT-3A',
+        )
+        upcoming = ScheduledOccurrence.objects.create(
+            subject=termed_subject,
+            local_date=self.today,
+            starts_at=self.now + timedelta(minutes=30),
+            ends_at=self.now + timedelta(minutes=120),
+            cancelled=False,
+        )
+        ScheduledOccurrence.objects.create(
+            subject=termed_subject,
+            local_date=self.today,
+            starts_at=self.now + timedelta(minutes=150),
+            ends_at=self.now + timedelta(minutes=210),
+            cancelled=True,
+        )
+        slide = PresentationSlide.objects.create(
+            presentation=self.presentation,
+            slide_number=1,
+            slide_title='Intro',
+        )
+        LessonProgress.objects.create(
+            organization=self.organization,
+            owner=self.teacher,
+            subject=termed_subject,
+            classroom=self.classroom,
+            presentation=self.presentation,
+            last_slide=slide,
+            state=LessonProgress.State.SAVED,
+        )
+
+        self.client.force_login(self.teacher)
+        teacher_data = self.client.get(self.url).json()
+        summary = teacher_data['teacher_summary']
+        self.assertEqual(summary['classes_today'], 1)
+        self.assertEqual(summary['saved_lessons'], 1)
+        self.assertEqual(summary['next_class']['id'], upcoming.pk)
+        self.assertEqual(summary['next_class']['subject_code'], 'IT-305')
+        self.assertEqual(summary['next_class']['room_code'], 'ROOM-101')
+
+        self.client.force_login(self.org_admin)
+        org_data = self.client.get(self.url).json()
+        self.assertNotIn('teacher_summary', org_data)

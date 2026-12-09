@@ -1,5 +1,6 @@
 <script setup>
 import { computed, onMounted, onUnmounted, reactive, ref, watch } from 'vue'
+import { useRoute } from 'vue-router'
 import AppLayout from '../layouts/AppLayout.vue'
 import AppConfirmDialog from '../components/AppConfirmDialog.vue'
 import PaginationControls from '../components/PaginationControls.vue'
@@ -19,6 +20,7 @@ import {
 import { lessonState, meetingOutcome } from '../sessionLabels'
 import { useConfirmation } from '../useConfirmation'
 
+const route = useRoute()
 const reports = ref([])
 const reportCount = ref(0)
 const reportPage = ref(1)
@@ -138,10 +140,15 @@ async function loadPage(page = reportPage.value) {
   loading.value = true
   error.value = ''
   filterError.value = ''
+  const requestedSession = typeof route.query.session === 'string' ? route.query.session.trim() : ''
   try {
     const [reportData, sessionData, summaryData] = await Promise.all([
       fetchReports(currentReportQuery(page)),
-      fetchReportOptions({ page: optionPage.value, search: optionSearch.value.trim() }),
+      fetchReportOptions({
+        page: optionPage.value,
+        search: optionSearch.value.trim(),
+        ...(requestedSession ? { selected: requestedSession } : {}),
+      }),
       fetchReportSummary().catch(() => null),
     ])
     reports.value = reportData.results
@@ -150,7 +157,11 @@ async function loadPage(page = reportPage.value) {
     summary.value = resolveReportSummary(summaryData || reportData)
     sessions.value = sessionData.results
     optionCount.value = sessionData.count
-    if (!selectedSessionId.value && sessions.value.length) selectedSessionId.value = String(sessions.value[0].id)
+    if (requestedSession && sessions.value.some((item) => String(item.id) === requestedSession)) {
+      selectedSessionId.value = requestedSession
+    } else if (!selectedSessionId.value && sessions.value.length) {
+      selectedSessionId.value = String(sessions.value[0].id)
+    }
   } catch (requestError) {
     error.value = requestError.message || 'Unable to load reports.'
   } finally {

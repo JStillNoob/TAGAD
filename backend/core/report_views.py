@@ -1,6 +1,6 @@
 from django.core.files.base import ContentFile
 from django.core.files.storage import default_storage
-from django.db.models import Count, Max, Q
+from django.db.models import Case, Count, IntegerField, Max, Q, Value, When
 from django.http import FileResponse, Http404
 from django.shortcuts import get_object_or_404
 from django.utils.dateparse import parse_date
@@ -90,6 +90,15 @@ class ReportOptionsView(APIView):
                 | Q(user__first_name__icontains=search)
                 | Q(user__last_name__icontains=search)
             )
+        selected = request.query_params.get('selected', '').strip()
+        if selected.isdigit() and not search:
+            sessions = sessions.annotate(
+                _selected_order=Case(
+                    When(pk=int(selected), then=Value(0)),
+                    default=Value(1),
+                    output_field=IntegerField(),
+                ),
+            ).order_by('_selected_order', '-started_at')
         return paginated_response(request, sessions, lambda page: [
             {
                 **meeting_context(session),

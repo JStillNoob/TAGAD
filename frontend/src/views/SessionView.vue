@@ -1,6 +1,6 @@
 <script setup>
 import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
-import { useRoute, useRouter } from 'vue-router'
+import { onBeforeRouteLeave, useRoute, useRouter } from 'vue-router'
 import { currentUser } from '../auth'
 import { apiRequest } from '../api'
 import { formatCalendarDate, formatScheduleTime } from '../calendarDates'
@@ -24,6 +24,15 @@ import {
 } from '../sessionReliability'
 import { createSessionCountdown } from '../sessionCountdown'
 import { lessonState, meetingOutcome } from '../sessionLabels'
+import {
+  buildSessionSetupGuide,
+  engagementBadgeMeta,
+  formatSessionCameras,
+  formatSessionDuration,
+  formatTodayClassTiming,
+  GUIDE_SCROLL_DURATION_MS,
+  smoothScrollToElement,
+} from '../sessionSetupGuide'
 import { cameraStateClass, cameraStateMessage, mergeCameraHealth } from '../cameraHealth'
 import AppLayout from '../layouts/AppLayout.vue'
 import AppConfirmDialog from '../components/AppConfirmDialog.vue'
@@ -74,7 +83,15 @@ const lessonsLoading = ref(false)
 const lessonsError = ref('')
 const selectedLesson = ref(null)
 const continuationRequestId = ref(null)
+const todaysClassesSection = ref(null)
+const sessionDetailsCard = ref(null)
 const setupHeading = ref(null)
+const subjectSelect = ref(null)
+const presentationSelect = ref(null)
+const camerasSection = ref(null)
+const prepareButton = ref(null)
+const uploadTitleInput = ref(null)
+const guidedTarget = ref('')
 const pendingAction = ref(null)
 const endDialogOpen = ref(false)
 const finishingSavedLesson = ref(null)
@@ -98,6 +115,9 @@ const sessionPageSize = 5
 const sessionPageLoading = ref(false)
 const historyHeading = ref(null)
 const sessionLifecycle = ref('active')
+const sessionSearch = ref('')
+const sessionStatusFilter = ref('')
+let sessionSearchTimer = null
 const supportPanel = ref(route.query.lesson ? 'history' : 'presentations')
 const selectedSubjectId = ref('')
 const todayClasses = ref([])
@@ -129,6 +149,7 @@ const liveAlert = ref(null)
 const socketStatus = ref('disconnected')
 const simulationRunning = ref(false)
 const countdownSeconds = ref(null)
+const countdownCancelArmed = ref(false)
 const cameraHealth = ref([])
 const cameraHealthStatus = ref('idle')
 const cameraAvailability = ref({})
@@ -145,10 +166,11 @@ let socketReconnectAttempts = 0
 let subjectSearchTimer = null
 const maximumSocketReconnectAttempts = 5
 const sessionCountdown = createSessionCountdown({
-  seconds: 5,
+  seconds: 3,
   onTick: value => { countdownSeconds.value = value },
   onComplete: () => {
     countdownSeconds.value = null
+    countdownCancelArmed.value = false
     startPreparedSession()
   },
 })
@@ -169,6 +191,9 @@ const selectedPresentation = computed(() => options.value.presentations.find(
 ))
 const availableCameras = computed(() => selectedSubject.value?.cameras || [])
 const monitoredSession = computed(() => activeSession.value || preparedSession.value)
+const hasGuardedSession = computed(() => Boolean(
+  activeSession.value || preparedSession.value || countdownSeconds.value !== null,
+))
 const previewCamera = ref(null)
 watch(() => monitoredSession.value?.id, () => { previewCamera.value = null }, { flush: 'sync' })
 const slides = computed(() => monitoredSession.value?.presentation?.slides || [])
@@ -222,6 +247,148 @@ const canStartPrepared = computed(() => (
   && countdownSeconds.value === null
   && !pendingAction.value
 ))
+const readyPresentationCount = computed(() => options.value.presentations.filter(
+  presentation => presentation.processing_status === 'ready' && !presentation.is_archived,
+).length)
+const showCompactSavedLessons = computed(() => (
+  !lessonsLoading.value && !lessonsError.value && !lessons.value.length
+))
+const hasHistoryFilters = computed(() => Boolean(
+  sessionSearch.value.trim() || sessionStatusFilter.value || sessionLifecycle.value !== 'active',
+))
+const setupGuide = computed(() => buildSessionSetupGuide({
+  hasSubject: Boolean(selectedSubject.value),
+  subjectLabel: selectedSubject.value
+    ? `${selectedSubject.value.code} · Room ${selectedSubject.value.classroom?.room_code || ''}`.replace(/\s·\sRoom\s$/, '')
+    : '',
+  scheduleEnabled: scheduleEnabled.value,
+  selectedOccurrence: selectedOccurrence.value || null,
+  hasReadyPresentation: selectedPresentation.value?.processing_status === 'ready',
+  presentationTitle: selectedPresentation.value?.title || '',
+  readyPresentationCount: readyPresentationCount.value,
+  availableCameraCount: availableCameras.value.length,
+  selectedCameraCount: selectedCameraIds.value.length,
+  selectedCamerasAvailable: selectedCamerasAvailable.value,
+  subscriptionBlocked: Boolean(options.value.subscription_blocked),
+  subscriptionMessage: options.value.subscription_message || '',
+  canPrepare: Boolean(canPrepare.value),
+}))
+const activeMissingStepId = computed(() => {
+  const firstPending = setupGuide.value.steps.find(step => !step.done)
+  return firstPending ? firstPending.id : ''
+})
+
+function setGuidedHighlight(target) {
+  guidedTarget.value = target
+}
+
+async function focusSetupTarget(target) {
+  if (!target) return
+  if (target === 'upload') {
+    supportPanel.value = 'presentations'
+  }
+  setGuidedHighlight(target)
+  await nextTick()
+
+  const elementByTarget = {
+    'todays-classes': todaysClassesSection.value,
+    subject: subjectSelect.value || setupHeading.value,
+    presentation: presentationSelect.value || setupHeading.value,
+    cameras: camerasSection.value || setupHeading.value,
+    prepare: prepareButton.value || setupHeading.value,
+    upload: uploadTitleInput.value,
+  }
+  const targetElement = elementByTarget[target] || sessionDetailsCard.value || setupHeading.value
+  await smoothScrollToElement(targetElement, { durationMs: GUIDE_SCROLL_DURATION_MS })
+  if (targetElement && !targetElement.disabled && typeof targetElement.focus === 'function') {
+    targetElement.focus({ preventScroll: true })
+  }
+}
+
+async function guideToNextMissingStep() {
+  await nextTick()
+  const target = setupGuide.value.nextTarget || 'prepare'
+  await focusSetupTarget(target)
+}
+
+async function reuseSessionSetup(session) {
+  if (
+    !session
+    || session.is_archived
+    || scheduleEnabled.value
+    || selectedLesson.value
+    || actionBusy.value
+    || pendingAction.value
+  ) return
+  error.value = ''
+
+  let subject = options.value.subjects.find(item => item.id === session.subject)
+  if (!subject) {
+    actionBusy.value = true
+    try {
+      const data = await fetchSessionSubjectPage({ selected: session.subject })
+      subject = data.results.find(item => item.id === session.subject)
+      if (!subject) throw new Error('This subject is no longer available for new sessions.')
+      options.value.subjects = [subject, ...options.value.subjects.filter(item => item.id !== subject.id)]
+    } catch (requestError) {
+      error.value = messageFrom(requestError)
+      actionBusy.value = false
+      return
+    }
+    actionBusy.value = false
+  }
+
+  selectedSubjectId.value = subject.id
+  const deck = session.presentation
+  if (deck && deck.processing_status === 'ready' && !deck.is_archived) {
+    if (!options.value.presentations.some(item => item.id === deck.id)) {
+      options.value.presentations = [deck, ...options.value.presentations]
+    }
+    selectedPresentationId.value = deck.id
+  }
+  notice.value = `Loaded setup from ${session.subject_code} (${session.presentation_title}). Review cameras and prepare when ready.`
+  await guideToNextMissingStep()
+}
+
+function resetHistoryFilters() {
+  sessionSearch.value = ''
+  sessionStatusFilter.value = ''
+  sessionLifecycle.value = 'active'
+  sessionPage.value = 1
+  changeSessionPage(1)
+}
+
+async function usePresentationInSession(presentation) {
+  if (
+    !presentation
+    || presentation.processing_status !== 'ready'
+    || presentation.is_archived
+    || selectedLesson.value
+    || actionBusy.value
+    || pendingAction.value
+  ) return
+  if (!options.value.presentations.some(item => item.id === presentation.id)) {
+    options.value.presentations = [presentation, ...options.value.presentations]
+  }
+  selectedPresentationId.value = presentation.id
+  await guideToNextMissingStep()
+}
+
+watch(
+  () => [setupGuide.value.nextTarget, canPrepare.value],
+  () => {
+    if (!guidedTarget.value) return
+    const stepMap = {
+      subject: setupGuide.value.steps[0]?.done,
+      presentation: setupGuide.value.steps[1]?.done,
+      upload: setupGuide.value.steps[1]?.done,
+      cameras: setupGuide.value.steps[2]?.done,
+    }
+    if (stepMap[guidedTarget.value]) {
+      guidedTarget.value = ''
+    }
+  },
+)
 const elapsedDisplay = computed(() => {
   const hours = Math.floor(elapsedSeconds.value / 3600)
   const minutes = Math.floor((elapsedSeconds.value % 3600) / 60)
@@ -277,27 +444,39 @@ async function refreshSchedule() {
 
 async function chooseScheduledClass(row) {
   if (activeSession.value || preparedSession.value || actionBusy.value || pendingAction.value || row.cancelled) return
-  actionBusy.value = true
   error.value = ''
-  try {
-    if (['live', 'preparing'].includes(row.meeting_status)) {
+  if (['live', 'preparing'].includes(row.meeting_status)) {
+    actionBusy.value = true
+    try {
       await applyMeetingState(await fetchClassroomSession(row.meeting_id))
+    } catch (requestError) {
+      error.value = messageFrom(requestError)
+    } finally {
+      actionBusy.value = false
+    }
+    return
+  }
+
+  let subject = options.value.subjects.find(item => item.id === row.subject.id)
+  if (!subject) {
+    actionBusy.value = true
+    try {
+      const data = await fetchSessionSubjectPage({ selected: row.subject.id })
+      subject = data.results.find(item => item.id === row.subject.id)
+      if (!subject) throw new Error('This class is unavailable. Ask your organization admin to review its assignment.')
+      options.value.subjects = [subject, ...options.value.subjects.filter(item => item.id !== subject.id)]
+    } catch (requestError) {
+      error.value = messageFrom(requestError)
+      actionBusy.value = false
       return
     }
-    const data = await fetchSessionSubjectPage({ selected: row.subject.id })
-    const subject = data.results.find(item => item.id === row.subject.id)
-    if (!subject) throw new Error('This class is unavailable. Ask your organization admin to review its assignment.')
-    if (selectedLesson.value?.subject !== subject.id) clearSavedSelection(true)
-    options.value.subjects = [subject, ...options.value.subjects.filter(item => item.id !== subject.id)]
-    selectedOccurrenceId.value = row.id
-    selectedSubjectId.value = subject.id
-    await nextTick()
-    setupHeading.value?.focus()
-  } catch (requestError) {
-    error.value = messageFrom(requestError)
-  } finally {
     actionBusy.value = false
   }
+
+  if (selectedLesson.value?.subject !== subject.id) clearSavedSelection(true)
+  selectedOccurrenceId.value = row.id
+  selectedSubjectId.value = subject.id
+  await guideToNextMissingStep()
 }
 
 async function loadLessons(page = lessonPage.value) {
@@ -389,8 +568,9 @@ async function chooseSavedLesson(lesson, occurrence = null) {
     continuationRequestId.value = null
     notice.value = 'Saved lesson selected. Review the cameras, then prepare your continuation.'
     if (selectedCameraIds.value.length !== previous.cameras.length) notice.value += ' Some previous cameras are no longer active.'
-    await nextTick()
-    setupHeading.value?.focus()
+    actionBusy.value = false
+    await guideToNextMissingStep()
+    return
   } catch (requestError) {
     error.value = messageFrom(requestError)
     loadLessons()
@@ -773,7 +953,14 @@ async function changeSessionPage(page) {
   sessionPageLoading.value = true
   error.value = ''
   try {
-    const data = await fetchSessionPage({ page, page_size: sessionPageSize, lifecycle: sessionLifecycle.value, lesson: route.query.lesson })
+    const data = await fetchSessionPage({
+      page,
+      page_size: sessionPageSize,
+      lifecycle: sessionLifecycle.value,
+      lesson: route.query.lesson,
+      ...(sessionSearch.value.trim() ? { search: sessionSearch.value.trim() } : {}),
+      ...(sessionStatusFilter.value ? { status: sessionStatusFilter.value } : {}),
+    })
     sessionPage.value = page
     sessions.value = data.results
     sessionCount.value = data.count
@@ -838,6 +1025,8 @@ async function submitUpload() {
     if (fileInput.value) fileInput.value.value = ''
     if (presentation.processing_status === 'failed') {
       error.value = presentation.processing_error || 'The presentation could not be converted.'
+    } else if (presentation.processing_status === 'ready') {
+      await guideToNextMissingStep()
     }
   } catch (requestError) {
     error.value = messageFrom(requestError)
@@ -953,9 +1142,16 @@ watch(presentationLifecycle, () => {
   changePresentationPage(1)
 })
 
-watch(sessionLifecycle, () => {
+watch([sessionLifecycle, sessionStatusFilter], () => {
   sessionPage.value = 1
   changeSessionPage(1)
+})
+watch(sessionSearch, () => {
+  clearTimeout(sessionSearchTimer)
+  sessionSearchTimer = setTimeout(() => {
+    sessionPage.value = 1
+    changeSessionPage(1)
+  }, 250)
 })
 
 async function prepareSession() {
@@ -1001,7 +1197,24 @@ async function prepareSession() {
 
 function beginPreparedSession() {
   if (!canStartPrepared.value || pendingAction.value) return
+  countdownCancelArmed.value = false
   sessionCountdown.start()
+}
+
+function startPreparedSessionNow() {
+  if (countdownSeconds.value === null || actionBusy.value || pendingAction.value) return
+  sessionCountdown.cancel()
+  countdownSeconds.value = null
+  countdownCancelArmed.value = false
+  startPreparedSession()
+}
+
+function requestCountdownCancel() {
+  if (!countdownCancelArmed.value) {
+    countdownCancelArmed.value = true
+    return
+  }
+  cancelSessionCountdown()
 }
 
 async function startPreparedSession() {
@@ -1061,6 +1274,7 @@ async function cancelPreparation() {
 }
 
 function cancelSessionCountdown() {
+  countdownCancelArmed.value = false
   if (!sessionCountdown.cancel()) return
   countdownSeconds.value = null
 }
@@ -1198,9 +1412,29 @@ watch(subjectSearch, () => {
   }, 250)
 })
 
+function handleBeforeUnload(event) {
+  if (!hasGuardedSession.value) return
+  event.preventDefault()
+  event.returnValue = ''
+}
+
+onBeforeRouteLeave(async () => {
+  if (!hasGuardedSession.value) return true
+  const isLive = Boolean(activeSession.value)
+  return requestConfirmation({
+    title: isLive ? 'Leave active classroom session?' : 'Leave prepared classroom session?',
+    description: isLive
+      ? 'Your class session is still live and monitoring. Stay here to keep presenting slides, or leave and return anytime from Live Session.'
+      : 'Your classroom cameras are already prepared to start. Are you sure you want to leave this page?',
+    confirmLabel: 'Leave page',
+    cancelLabel: 'Stay in session',
+  })
+})
+
 onMounted(() => {
   document.addEventListener('keydown', handlePresentationKey)
   document.addEventListener('fullscreenchange', syncFullscreenState)
+  window.addEventListener('beforeunload', handleBeforeUnload)
   loadPage()
   refreshSchedule()
   scheduleTimer = setInterval(refreshSchedule, 5000)
@@ -1209,7 +1443,9 @@ onMounted(() => {
 onUnmounted(() => {
   document.removeEventListener('keydown', handlePresentationKey)
   document.removeEventListener('fullscreenchange', syncFullscreenState)
+  window.removeEventListener('beforeunload', handleBeforeUnload)
   clearTimeout(subjectSearchTimer)
+  clearTimeout(sessionSearchTimer)
   clearInterval(timer)
   clearInterval(scheduleTimer)
   clearInterval(scheduleClock)
@@ -1266,21 +1502,42 @@ onUnmounted(() => {
       Your monthly subscription is in its renewal grace period.
       <RouterLink to="/billing" class="ml-2 font-semibold underline">Renew in Billing &amp; Plan</RouterLink>
     </div>
-    <section v-if="currentUser?.role === 'teacher'" class="page-card mb-6 p-6" role="region" aria-labelledby="todays-classes-title">
+    <section v-if="currentUser?.role === 'teacher'" ref="todaysClassesSection" class="page-card mb-6 p-6" role="region" aria-labelledby="todays-classes-title">
       <div class="flex flex-wrap items-center justify-between gap-3">
-        <div><h2 id="todays-classes-title" class="font-semibold text-navy">Today’s Classes</h2><p class="mt-1 text-sm text-gray-500">Choose a class to load its room and session details.</p></div>
+        <div><h2 id="todays-classes-title" class="font-semibold text-navy">Today’s Classes</h2><p class="mt-1 text-sm text-gray-500">Choose a class to load its room and jump straight to the next missing setup step.</p></div>
         <button class="btn-secondary" type="button" @click="refreshSchedule">Refresh Classes</button>
       </div>
       <p v-if="scheduleError" class="mt-3 text-sm text-red-700" role="alert">{{ scheduleError }}</p>
       <p v-else-if="!todayClasses.length" class="mt-3 text-sm text-gray-500">No published classes are scheduled for today.</p>
       <div v-else class="mt-4 grid gap-4 md:grid-cols-2">
-        <article v-for="row in todayClasses" :key="row.id" class="rounded-xl border border-gray-200 p-4">
-          <div class="flex flex-wrap items-start justify-between gap-2"><h3 class="font-semibold text-navy">{{ row.subject.code }} · {{ row.subject.section }}</h3><span class="rounded-full bg-indigo-50 px-2 py-1 text-xs font-semibold text-indigo-700">{{ scheduledClassStatus(row) }}</span></div>
+        <article
+          v-for="row in todayClasses"
+          :key="row.id"
+          class="session-today-card rounded-xl border p-4"
+          :class="selectedOccurrenceId === row.id ? 'session-today-card-selected' : 'border-gray-200'"
+        >
+          <div class="flex flex-wrap items-start justify-between gap-2">
+            <h3 class="font-semibold text-navy">{{ row.subject.code }} · {{ row.subject.section }}</h3>
+            <div class="flex flex-wrap items-center gap-1.5">
+              <span v-if="selectedOccurrenceId === row.id" class="session-selected-pill">Selected</span>
+              <span class="rounded-full bg-indigo-50 px-2.5 py-1 text-xs font-semibold text-indigo-700">{{ scheduledClassStatus(row) }}</span>
+            </div>
+          </div>
           <p class="mt-1 text-sm">{{ row.subject.name }} · Room {{ row.subject.room }}</p>
-          <p class="mt-1 text-sm text-gray-500"><time :datetime="row.date">{{ formatCalendarDate(row.date, { weekday: true }) }}</time> · {{ formatScheduleTime(row.starts_at) }}–{{ formatScheduleTime(row.ends_at) }}</p>
+          <p class="mt-1 text-sm text-gray-500">
+            <time :datetime="row.date">{{ formatCalendarDate(row.date, { weekday: true }) }}</time> · {{ formatScheduleTime(row.starts_at) }}–{{ formatScheduleTime(row.ends_at) }}
+            <span v-if="formatTodayClassTiming(row, scheduleNow)" class="session-today-timing"> · {{ formatTodayClassTiming(row, scheduleNow) }}</span>
+          </p>
           <p v-if="row.blocker && !['preparing', 'live'].includes(row.meeting_status)" class="mt-2 text-sm text-gray-500">{{ row.blocker.detail }}</p>
           <div v-if="!row.cancelled && row.blocker?.code !== 'slot_ended'" class="mt-3 flex flex-wrap gap-2">
-            <button class="btn-secondary" type="button" :disabled="actionBusy || Boolean(pendingAction)" @click="chooseScheduledClass(row)">{{ row.meeting_status === 'live' ? 'Return to Session' : row.meeting_status === 'preparing' ? 'Open Preparation' : 'View Class' }}</button>
+            <button
+              :class="selectedOccurrenceId === row.id ? 'btn-primary' : 'btn-secondary'"
+              type="button"
+              :disabled="actionBusy || Boolean(pendingAction)"
+              @click="chooseScheduledClass(row)"
+            >
+              {{ row.meeting_status === 'live' ? 'Return to Session' : row.meeting_status === 'preparing' ? 'Open Preparation' : selectedOccurrenceId === row.id ? 'Selected · Go to Setup' : 'View Class' }}
+            </button>
             <template v-if="scheduleEnabled && !['preparing', 'live'].includes(row.meeting_status)">
               <button v-for="lesson in lessons.filter(item => item.subject === row.subject.id && item.can_continue)" :key="lesson.id" class="btn-secondary" type="button" :disabled="actionBusy || Boolean(pendingAction)" @click="chooseSavedLesson(lesson, row)">Continue Lesson · Slide {{ lesson.last_slide_number }}</button>
             </template>
@@ -1289,44 +1546,85 @@ onUnmounted(() => {
         </article>
       </div>
     </section>
-    <section class="page-card mb-6 p-6" role="region" aria-labelledby="saved-lessons-title">
-      <div class="flex flex-wrap items-center justify-between gap-3">
-        <div>
-          <h2 id="saved-lessons-title" class="font-semibold text-navy">Saved for Later</h2>
-          <p class="mt-1 text-sm text-gray-500">Continue an unfinished lesson from its saved slide.</p>
+    <section
+      class="page-card mb-6"
+      :class="showCompactSavedLessons ? 'session-saved-compact' : 'p-6'"
+      role="region"
+      aria-labelledby="saved-lessons-title"
+    >
+      <div v-if="showCompactSavedLessons" class="flex flex-wrap items-center justify-between gap-3">
+        <div class="flex flex-wrap items-baseline gap-x-2 gap-y-0.5">
+          <h2 id="saved-lessons-title" class="text-sm font-semibold text-navy">Saved for Later</h2>
+          <p class="text-xs text-gray-500">No unfinished lessons saved yet — classes you save mid-lesson appear here to resume.</p>
         </div>
-        <button type="button" class="btn-secondary" :disabled="lessonsLoading || actionBusy || Boolean(pendingAction)" @click="loadLessons()">Refresh lessons</button>
+        <button type="button" class="btn-secondary text-xs" :disabled="lessonsLoading || actionBusy || Boolean(pendingAction)" @click="loadLessons()">Refresh lessons</button>
       </div>
-      <p v-if="lessonsError" class="mt-4 text-sm text-red-700" role="alert">{{ lessonsError }} <button type="button" class="font-semibold underline" @click="loadLessons()">Retry lessons</button></p>
-      <p v-if="lessonsLoading" class="mt-5 text-sm text-gray-500">Loading saved lessons…</p>
-      <p v-else-if="!lessons.length && !lessonsError" class="mt-5 text-sm text-gray-500">Lessons you save will appear here.</p>
-      <div v-else class="mt-5 grid gap-4 md:grid-cols-2">
-        <article v-for="lesson in lessons" :key="lesson.id" class="rounded-xl border border-gray-200 p-4" :aria-label="lesson.presentation_title">
-          <h3 class="font-semibold text-navy break-words">{{ lesson.presentation_title }}</h3>
-          <p class="mt-1 text-sm text-gray-500">{{ lesson.subject_name }} · {{ lesson.classroom_name }}</p>
-          <p class="mt-3 text-sm font-semibold">Slide {{ lesson.last_slide_number }} of {{ lesson.total_slides }}</p>
-          <p class="mt-1 text-xs text-gray-500">Last taught {{ formatDate(lesson.last_taught_at) }}</p>
-          <p v-if="lesson.blocking_reason" class="mt-3 text-sm text-gray-500">{{ lesson.blocking_reason }}</p>
-          <div class="mt-4 flex flex-wrap gap-3">
-            <button type="button" class="btn-secondary" :disabled="actionBusy || Boolean(pendingAction) || (!lesson.can_continue && !lesson.prepared_session && !lesson.active_session)" @click="chooseSavedLesson(lesson)">{{ lesson.prepared_session ? 'Open Preparation' : 'Continue Lesson' }}</button>
-            <button type="button" class="btn-secondary" :disabled="actionBusy || Boolean(pendingAction) || Boolean(lesson.prepared_session || lesson.active_session)" @click="openEndDialog(lesson)">Finish Lesson</button>
-            <button type="button" class="btn-secondary" @click="showLessonHistory(lesson.id)">Class history</button>
+      <template v-else>
+        <div class="flex flex-wrap items-center justify-between gap-3">
+          <div>
+            <h2 id="saved-lessons-title" class="font-semibold text-navy">Saved for Later</h2>
+            <p class="mt-1 text-sm text-gray-500">Continue an unfinished lesson from its saved slide.</p>
           </div>
-        </article>
-      </div>
-      <PaginationControls v-if="lessonCount > 4" class="mt-4" :page="lessonPage" :count="lessonCount" :page-size="4" :disabled="lessonsLoading || actionBusy || Boolean(pendingAction)" @change="loadLessons" />
+          <button type="button" class="btn-secondary" :disabled="lessonsLoading || actionBusy || Boolean(pendingAction)" @click="loadLessons()">Refresh lessons</button>
+        </div>
+        <p v-if="lessonsError" class="mt-4 text-sm text-red-700" role="alert">{{ lessonsError }} <button type="button" class="font-semibold underline" @click="loadLessons()">Retry lessons</button></p>
+        <p v-if="lessonsLoading" class="mt-5 text-sm text-gray-500">Loading saved lessons…</p>
+        <div v-else class="mt-5 grid gap-4 md:grid-cols-2">
+          <article v-for="lesson in lessons" :key="lesson.id" class="rounded-xl border border-gray-200 p-4" :aria-label="lesson.presentation_title">
+            <h3 class="font-semibold text-navy break-words">{{ lesson.presentation_title }}</h3>
+            <p class="mt-1 text-sm text-gray-500">{{ lesson.subject_name }} · {{ lesson.classroom_name }}</p>
+            <p class="mt-3 text-sm font-semibold">Slide {{ lesson.last_slide_number }} of {{ lesson.total_slides }}</p>
+            <p class="mt-1 text-xs text-gray-500">Last taught {{ formatDate(lesson.last_taught_at) }}</p>
+            <p v-if="lesson.blocking_reason" class="mt-3 text-sm text-gray-500">{{ lesson.blocking_reason }}</p>
+            <div class="mt-4 flex flex-wrap gap-3">
+              <button type="button" class="btn-secondary" :disabled="actionBusy || Boolean(pendingAction) || (!lesson.can_continue && !lesson.prepared_session && !lesson.active_session)" @click="chooseSavedLesson(lesson)">{{ lesson.prepared_session ? 'Open Preparation' : 'Continue Lesson' }}</button>
+              <button type="button" class="btn-secondary" :disabled="actionBusy || Boolean(pendingAction) || Boolean(lesson.prepared_session || lesson.active_session)" @click="openEndDialog(lesson)">Finish Lesson</button>
+              <button type="button" class="btn-secondary" @click="showLessonHistory(lesson.id)">Class history</button>
+            </div>
+          </article>
+        </div>
+        <PaginationControls v-if="lessonCount > 4" class="mt-4" :page="lessonPage" :count="lessonCount" :page-size="4" :disabled="lessonsLoading || actionBusy || Boolean(pendingAction)" @change="loadLessons" />
+      </template>
     </section>
     <div class="grid grid-cols-1 xl:grid-cols-3 gap-5" :class="isTeacher ? 'teacher-session-layout' : ''">
       <div class="xl:col-span-2 space-y-5">
-        <section class="page-card p-6" :class="isTeacher ? 'teacher-session-details' : ''" role="region" aria-labelledby="session-details-title">
-          <div class="teacher-session-card-heading mb-5">
-            <span v-if="isTeacher" class="teacher-panel-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="5" y="4" width="14" height="18" rx="2" /><path d="M9 4.5V3h6v1.5M9 10h6m-6 4h6m-6 4h4" /></svg></span>
-            <h2 id="session-details-title" ref="setupHeading" tabindex="-1" class="font-semibold text-navy">Session Details</h2>
+        <section ref="sessionDetailsCard" class="page-card p-6" :class="isTeacher ? 'teacher-session-details' : ''" role="region" aria-labelledby="session-details-title">
+          <div class="mb-4 flex flex-wrap items-center justify-between gap-3">
+            <div class="teacher-session-card-heading">
+              <span v-if="isTeacher" class="teacher-panel-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="5" y="4" width="14" height="18" rx="2" /><path d="M9 4.5V3h6v1.5M9 10h6m-6 4h6m-6 4h4" /></svg></span>
+              <h2 id="session-details-title" ref="setupHeading" tabindex="-1" class="font-semibold text-navy">Session Details</h2>
+            </div>
+            <span class="session-guide-progress" :class="{ ready: setupGuide.allStepsReady }">
+              {{ setupGuide.allStepsReady ? 'All 3 steps ready' : `${setupGuide.readyCount} of ${setupGuide.totalSteps} ready` }}
+            </span>
           </div>
-          <div v-if="selectedOccurrence" class="mb-4 rounded-xl border border-gray-200 p-4">
-            <p class="font-semibold">{{ selectedOccurrence.subject.code }} · {{ selectedOccurrence.subject.section }} · Room {{ selectedOccurrence.subject.room }}</p>
+
+          <nav class="session-guide-strip mb-5" aria-label="Session setup checklist">
+            <ol class="session-guide-steps">
+              <li v-for="step in setupGuide.steps" :key="step.id">
+                <button
+                  type="button"
+                  class="session-guide-step"
+                  :class="{
+                    done: step.done,
+                    current: !step.done && activeMissingStepId === step.id,
+                  }"
+                  @click="focusSetupTarget(step.target)"
+                >
+                  <span class="session-guide-step-num" aria-hidden="true">{{ step.done ? '✓' : step.step }}</span>
+                  <span class="session-guide-step-copy">
+                    <strong>{{ step.label }}</strong>
+                    <small>{{ step.note }}</small>
+                  </span>
+                </button>
+              </li>
+            </ol>
+          </nav>
+
+          <div v-if="selectedOccurrence" class="mb-4 rounded-xl border border-indigo-200 bg-indigo-50/40 p-4">
+            <p class="font-semibold text-navy">{{ selectedOccurrence.subject.code }} · {{ selectedOccurrence.subject.section }} · Room {{ selectedOccurrence.subject.room }}</p>
             <p class="text-sm text-gray-500"><time :datetime="selectedOccurrence.date">{{ formatCalendarDate(selectedOccurrence.date, { weekday: true }) }}</time> · {{ formatScheduleTime(selectedOccurrence.starts_at) }}–{{ formatScheduleTime(selectedOccurrence.ends_at) }}</p>
-            <p v-if="selectedOccurrence.blocker" class="mt-2 text-sm" role="status">{{ selectedOccurrence.blocker.detail }}</p>
+            <p v-if="selectedOccurrence.blocker" class="mt-2 text-sm text-amber-800" role="status">{{ selectedOccurrence.blocker.detail }}</p>
           </div>
           <p v-else-if="scheduleEnabled" class="mb-4 text-sm text-gray-500">{{ currentUser?.role === 'teacher' ? 'Choose a class from Today’s Classes before preparing.' : 'Scheduled sessions are prepared by the assigned teacher.' }}</p>
           <div v-if="selectedLesson" class="mb-5 rounded-xl border border-gray-200 p-4">
@@ -1335,14 +1633,22 @@ onUnmounted(() => {
             <button type="button" class="btn-secondary mt-3" :disabled="actionBusy || Boolean(pendingAction)" @click="clearSavedSelection()">Choose a different lesson</button>
           </div>
           <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
-            <div role="region" aria-labelledby="session-subject-title">
+            <div
+              role="region"
+              aria-labelledby="session-subject-title"
+              class="session-guided-field"
+              :class="{ 'is-highlighted': guidedTarget === 'subject' }"
+            >
               <label class="block text-sm font-medium text-gray-600">
-                <span id="session-subject-title">Subject and classroom</span>
+                <span class="session-field-label-row">
+                  <span id="session-subject-title">Subject and classroom</span>
+                  <span v-if="!setupGuide.steps[0].done && guidedTarget === 'subject'" class="session-required-pill">Required next</span>
+                </span>
                 <span v-if="!scheduleEnabled" class="teacher-session-subject-search">
                   <svg v-if="isTeacher" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><circle cx="11" cy="11" r="7" /><path d="m16 16 4 4" /></svg>
                   <input v-model="subjectSearch" type="search" :disabled="Boolean(selectedLesson) || actionBusy || Boolean(pendingAction)" placeholder="Search subjects…" class="mt-1.5 w-full rounded-xl border border-gray-200 bg-white px-4 py-2.5 text-navy">
                 </span>
-                <select v-model="selectedSubjectId" :disabled="scheduleEnabled || Boolean(selectedLesson) || actionBusy || Boolean(pendingAction)" class="mt-2 w-full rounded-xl border border-gray-200 bg-white px-4 py-3 text-navy">
+                <select ref="subjectSelect" v-model="selectedSubjectId" :disabled="scheduleEnabled || Boolean(selectedLesson) || actionBusy || Boolean(pendingAction)" class="mt-2 w-full rounded-xl border border-gray-200 bg-white px-4 py-3 text-navy">
                   <option value="">Select a subject</option>
                   <option v-for="subject in options.subjects" :key="subject.id" :value="subject.id">
                     {{ [subject.code, subject.name, subject.section, subject.academic_term_name, subject.classroom.room_code].filter(Boolean).join(' · ') }}
@@ -1351,28 +1657,52 @@ onUnmounted(() => {
               </label>
               <PaginationControls v-if="!scheduleEnabled && subjectCount > subjectPageSize" class="mt-3 rounded-xl border border-gray-100" :page="subjectPage" :count="subjectCount" :page-size="subjectPageSize" :disabled="subjectPageLoading || actionBusy" @change="changeSubjectPage" />
             </div>
-            <label class="block text-sm font-medium text-gray-600">
-              Presentation
-              <select v-model="selectedPresentationId" :disabled="Boolean(selectedLesson) || actionBusy || Boolean(pendingAction)" class="mt-1.5 w-full rounded-xl border border-gray-200 bg-white px-4 py-3 text-navy">
-                <option value="">Select a ready presentation</option>
-                <option
-                  v-for="presentation in options.presentations"
-                  :key="presentation.id"
-                  :value="presentation.id"
-                  :disabled="presentation.processing_status !== 'ready'"
-                >
-                  {{ presentation.title }} · {{ presentation.processing_status === 'ready' ? `${presentation.total_slides} slides` : presentation.processing_status }}
-                </option>
-              </select>
-            </label>
+            <div
+              class="session-guided-field"
+              :class="{ 'is-highlighted': guidedTarget === 'presentation' }"
+            >
+              <label class="block text-sm font-medium text-gray-600">
+                <span class="session-field-label-row">
+                  <span>Presentation</span>
+                  <span v-if="!setupGuide.steps[1].done && (guidedTarget === 'presentation' || setupGuide.steps[0].done)" class="session-required-pill">Required next</span>
+                </span>
+                <select ref="presentationSelect" v-model="selectedPresentationId" :disabled="Boolean(selectedLesson) || actionBusy || Boolean(pendingAction)" class="mt-1.5 w-full rounded-xl border border-gray-200 bg-white px-4 py-3 text-navy">
+                  <option value="">Select a ready presentation</option>
+                  <option
+                    v-for="presentation in options.presentations"
+                    :key="presentation.id"
+                    :value="presentation.id"
+                    :disabled="presentation.processing_status !== 'ready'"
+                  >
+                    {{ presentation.title }} · {{ presentation.processing_status === 'ready' ? `${presentation.total_slides} slides` : presentation.processing_status }}
+                  </option>
+                </select>
+              </label>
+              <button
+                v-if="!readyPresentationCount && !selectedLesson"
+                type="button"
+                class="mt-2 text-xs font-semibold text-brand hover:underline"
+                @click="focusSetupTarget('upload')"
+              >
+                No ready decks yet — Upload a presentation →
+              </button>
+            </div>
           </div>
 
-          <div class="mt-5 rounded-xl border border-gray-200 p-4" :class="isTeacher ? 'teacher-session-cameras' : ''">
+          <div
+            ref="camerasSection"
+            tabindex="-1"
+            class="session-guided-field mt-5 rounded-xl border border-gray-200 p-4"
+            :class="[isTeacher ? 'teacher-session-cameras' : '', { 'is-highlighted': guidedTarget === 'cameras' }]"
+          >
             <div class="flex items-center justify-between gap-3">
               <div class="teacher-session-camera-heading">
                 <span v-if="isTeacher" class="teacher-session-small-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"><rect x="3" y="6" width="13" height="12" rx="2" /><path d="m16 10 5-3v10l-5-3" /></svg></span>
                 <div>
-                <h3 class="text-sm font-semibold text-navy">Session cameras</h3>
+                <h3 class="text-sm font-semibold text-navy">
+                  Session cameras
+                  <span v-if="!setupGuide.steps[2].done && setupGuide.steps[0].done && setupGuide.steps[1].done" class="session-required-pill ml-2">Required next</span>
+                </h3>
                 <p class="text-xs text-gray-400 mt-1">Connections are checked automatically before preparation. Camera video is never shown.</p>
                 </div>
               </div>
@@ -1406,10 +1736,27 @@ onUnmounted(() => {
             <p v-else class="mt-4 text-sm text-gray-400">Select a subject to load its classroom cameras.</p>
           </div>
 
-          <button type="button" class="btn-primary mt-5 w-full justify-center disabled:cursor-not-allowed disabled:opacity-50 disabled:shadow-none sm:w-auto" :disabled="!canPrepare" @click="prepareSession">
-            <svg class="h-5 w-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m7 4 13 8-13 8V4Z" /></svg>
-            {{ actionBusy ? 'Preparing…' : selectedLesson ? 'Prepare Continuation' : 'Prepare Session' }}
-          </button>
+          <div class="session-prepare-row mt-5">
+            <button
+              ref="prepareButton"
+              type="button"
+              class="btn-primary w-full justify-center disabled:cursor-not-allowed disabled:opacity-50 disabled:shadow-none sm:w-auto"
+              :class="{ 'session-prepare-spotlight': guidedTarget === 'prepare' && canPrepare }"
+              :disabled="!canPrepare"
+              @click="prepareSession"
+            >
+              <svg class="h-5 w-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m7 4 13 8-13 8V4Z" /></svg>
+              {{ actionBusy ? 'Preparing…' : selectedLesson ? 'Prepare Continuation' : 'Prepare Session' }}
+            </button>
+            <p
+              v-if="setupGuide.blockerMessage"
+              class="session-prepare-hint"
+              :class="{ ready: canPrepare }"
+              role="status"
+            >
+              {{ setupGuide.blockerMessage }}
+            </p>
+          </div>
         </section>
 
         <section class="page-card p-6" :class="isTeacher ? 'teacher-session-preview' : ''">
@@ -1438,15 +1785,16 @@ onUnmounted(() => {
           <button id="history-tab" type="button" role="tab" :aria-selected="supportPanel === 'history'" aria-controls="history-panel" :class="{ active: supportPanel === 'history' }" @click="supportPanel = 'history'">Class history</button>
         </div>
         <div v-if="supportPanel === 'presentations'" id="presentations-panel" class="space-y-5" role="tabpanel" aria-labelledby="presentations-tab">
-        <section class="page-card p-5" :class="isTeacher ? 'teacher-session-upload' : ''">
+        <section class="page-card p-5 session-guided-field" :class="[isTeacher ? 'teacher-session-upload' : '', { 'is-highlighted': guidedTarget === 'upload' }]">
           <div class="teacher-session-card-heading">
             <span v-if="isTeacher" class="teacher-panel-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 18H5a3 3 0 0 1-.4-6A7.5 7.5 0 0 1 19 10.5a3.8 3.8 0 0 1 0 7.5h-1M12 21V10m-4 4 4-4 4 4" /></svg></span>
             <h2 class="font-semibold text-navy">Upload Presentation</h2>
+            <span v-if="guidedTarget === 'upload'" class="session-required-pill ml-auto">Required next</span>
           </div>
           <p class="text-xs text-gray-400 mt-1 mb-4">PDF or PPTX, up to 50 MB. The original file is preserved.</p>
           <label class="block text-sm font-medium text-gray-600">
             Title
-            <input v-model="uploadTitle" type="text" maxlength="150" class="mt-1.5 w-full rounded-xl border border-gray-200 px-4 py-2.5" placeholder="Lecture title">
+            <input ref="uploadTitleInput" v-model="uploadTitle" type="text" maxlength="150" class="mt-1.5 w-full rounded-xl border border-gray-200 px-4 py-2.5" placeholder="Lecture title">
           </label>
           <label class="block text-sm font-medium text-gray-600 mt-3">
             File
@@ -1499,6 +1847,16 @@ onUnmounted(() => {
                 <p v-else-if="presentation.processing_error" class="mt-2 text-xs leading-5 text-red-600">{{ presentation.processing_error }}</p>
                 <p v-if="presentation.in_use" class="mt-2 text-xs text-gray-400">Used by a recorded session · permanent deletion protected</p>
                 <div class="mt-3 flex flex-wrap items-center gap-3 text-xs font-semibold">
+                  <button
+                    v-if="presentation.processing_status === 'ready' && !presentation.is_archived && !selectedLesson"
+                    type="button"
+                    class="session-library-use-btn"
+                    :class="{ selected: Number(selectedPresentationId) === presentation.id }"
+                    :disabled="actionBusy || Boolean(pendingAction)"
+                    @click="usePresentationInSession(presentation)"
+                  >
+                    {{ Number(selectedPresentationId) === presentation.id ? 'Selected' : 'Use in session' }}
+                  </button>
                   <a v-if="presentation.preview_url" :href="presentation.preview_url" target="_blank" rel="noopener" class="text-brand hover:underline">Preview</a>
                   <button v-if="presentation.processing_status === 'failed' && !presentation.is_archived" type="button" class="text-brand hover:underline disabled:opacity-50" :disabled="presentationBusyId === presentation.id" @click="retryPresentation(presentation)">
                     {{ presentationBusyId === presentation.id ? 'Retrying…' : 'Retry conversion' }}
@@ -1519,44 +1877,119 @@ onUnmounted(() => {
         </div>
 
         <section v-if="supportPanel === 'history'" id="history-panel" class="page-card p-5" :class="isTeacher ? 'teacher-session-recent' : ''" role="tabpanel" aria-labelledby="history-tab recent-sessions-title">
-          <div class="mb-3 flex items-center justify-between gap-3">
+          <div class="mb-3 flex flex-wrap items-center justify-between gap-2">
             <div class="teacher-session-card-heading">
               <span v-if="isTeacher" class="teacher-panel-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9" /><path d="M12 7v5l3 2" /></svg></span>
               <h2 id="recent-sessions-title" ref="historyHeading" tabindex="-1" class="font-semibold text-navy">{{ route.query.lesson ? 'Lesson Class History' : 'Recent Sessions' }}</h2>
             </div>
-            <select v-model="sessionLifecycle" aria-label="Session records" class="rounded-lg border border-gray-200 bg-white px-2 py-1 text-xs text-gray-600">
-              <option value="active">Active</option>
-              <option value="archived">Archived</option>
-              <option value="all">All</option>
-            </select>
+            <span class="session-history-count-pill">{{ sessionCount }} {{ sessionCount === 1 ? 'session' : 'sessions' }}</span>
           </div>
-          <div v-if="route.query.lesson" class="mb-4 text-xs text-gray-500">
-            <p>Lesson #{{ route.query.lesson }} · Meetings in teaching order. Each has its own timing and results.</p>
-            <button type="button" class="btn-secondary mt-2" @click="showLessonHistory(null)">Show recent classes</button>
+
+          <div class="session-history-filters mb-4">
+            <input
+              v-model="sessionSearch"
+              type="search"
+              aria-label="Search class history"
+              placeholder="Search subject, deck, or room…"
+              class="session-history-search"
+            >
+            <div class="session-history-selects">
+              <select v-model="sessionStatusFilter" aria-label="Filter sessions by status" class="session-history-select">
+                <option value="">All statuses</option>
+                <option value="completed">Completed</option>
+                <option value="saved">Saved for Later</option>
+                <option value="ongoing">Ongoing</option>
+              </select>
+              <select v-model="sessionLifecycle" aria-label="Session records" class="session-history-select">
+                <option value="active">Active</option>
+                <option value="archived">Archived</option>
+                <option value="all">All</option>
+              </select>
+              <button v-if="hasHistoryFilters" type="button" class="session-history-reset" @click="resetHistoryFilters">Reset</button>
+            </div>
+          </div>
+
+          <div v-if="route.query.lesson" class="mb-4 rounded-xl border border-indigo-200 bg-indigo-50/40 p-3 text-xs text-gray-600">
+            <p class="font-medium text-navy">Lesson #{{ route.query.lesson }} · Meetings in teaching order</p>
+            <p class="mt-0.5">Each meeting keeps its own timing, engagement results, and reports.</p>
+            <button type="button" class="btn-secondary mt-2 text-xs" @click="showLessonHistory(null)">Show all recent classes</button>
           </div>
           <div v-if="!sessions.length" class="py-6 text-center text-sm text-gray-400" :class="isTeacher ? 'teacher-session-list-empty' : ''">
             <img v-if="isTeacher" src="/illustrations/teacher-sessions-empty.webp" width="960" height="640" loading="lazy" alt="" aria-hidden="true">
-            <p>{{ route.query.lesson ? 'No class meetings match this filter.' : 'No sessions recorded yet.' }}</p>
+            <p>{{ hasHistoryFilters || route.query.lesson ? 'No class meetings match this filter.' : 'No sessions recorded yet.' }}</p>
+            <button v-if="hasHistoryFilters" type="button" class="mt-2 text-xs font-semibold text-brand hover:underline" @click="resetHistoryFilters">Reset filters</button>
           </div>
           <div v-else class="space-y-3">
-            <div v-for="session in sessions" :key="session.id" class="rounded-lg border border-gray-100 p-3">
-              <div class="flex justify-between gap-3">
-                <p class="text-sm font-medium text-navy">{{ session.subject_code }}</p>
-                <span class="text-xs font-semibold" :class="session.is_archived ? 'text-gray-500' : session.status === 'completed' ? 'text-emerald-600' : 'text-brand'">{{ session.is_archived ? 'Archived · ' : '' }}{{ meetingOutcome(session) }}</span>
+            <article v-for="session in sessions" :key="session.id" class="session-history-card">
+              <div class="session-history-card-top">
+                <div class="flex flex-wrap items-center gap-1.5 min-w-0">
+                  <span class="session-history-code">{{ session.subject_code }}</span>
+                  <span v-if="session.classroom" class="session-history-room">Room {{ session.classroom }}</span>
+                </div>
+                <div class="flex flex-wrap items-center justify-end gap-1.5">
+                  <span
+                    v-if="engagementBadgeMeta(session.average_engagement, session.status)"
+                    class="session-history-engagement"
+                    :class="`is-${engagementBadgeMeta(session.average_engagement, session.status).tone}`"
+                  >
+                    {{ engagementBadgeMeta(session.average_engagement, session.status).label }}
+                  </span>
+                  <span
+                    class="session-history-status"
+                    :class="session.is_archived ? 'is-archived' : session.status === 'completed' ? 'is-completed' : 'is-live'"
+                  >
+                    {{ session.is_archived ? 'Archived · ' : '' }}{{ meetingOutcome(session) }}
+                  </span>
+                </div>
               </div>
-              <p v-if="!session.schedule" class="text-xs text-gray-400 mt-1">{{ formatDate(session.started_at) }}</p>
-              <SessionTiming :session="session" />
-              <p class="mt-1 text-xs text-gray-500">Class #{{ session.id }}<template v-if="session.lesson"> · Lesson {{ lessonState(session) }}</template></p>
-              <p v-if="session.continued_from" class="mt-1 text-xs text-gray-500">Continued from class #{{ session.continued_from }}</p>
-              <div class="mt-3 flex flex-wrap gap-3 text-xs font-semibold">
-                <RouterLink class="text-brand underline" :to="{ path: '/analytics', query: { session: session.id } }">View analytics</RouterLink>
-                <button v-if="session.lesson && !route.query.lesson" type="button" class="text-brand underline" @click="showLessonHistory(session.lesson.id)">Lesson history</button>
+
+              <h3 class="session-history-title">{{ session.presentation_title || session.subject_name || `Class #${session.id}` }}</h3>
+
+              <div class="session-history-meta">
+                <p v-if="!session.schedule">{{ formatDate(session.started_at) }}</p>
+                <SessionTiming :session="session" />
+                <div class="session-history-chips">
+                  <span v-if="formatSessionDuration(session.duration_minutes)">{{ formatSessionDuration(session.duration_minutes) }}</span>
+                  <span>{{ formatSessionCameras(session.cameras) }}</span>
+                  <span v-if="session.lesson">Lesson {{ lessonState(session) }}</span>
+                  <span v-if="session.continued_from">Cont. of #{{ session.continued_from }}</span>
+                </div>
               </div>
-              <div v-if="session.status === 'completed'" class="mt-2 text-right text-xs font-semibold">
-                <button v-if="!session.is_archived" type="button" class="text-amber-700 hover:underline" @click="archiveSession(session)">Archive</button>
-                <button v-else type="button" class="text-emerald-700 hover:underline" @click="restoreArchivedSession(session)">Restore</button>
+
+              <div class="session-history-actions">
+                <div class="flex flex-wrap items-center gap-2">
+                  <RouterLink class="session-history-action-primary" :to="{ path: '/analytics', query: { session: session.id } }">Analytics</RouterLink>
+                  <RouterLink
+                    v-if="session.status === 'completed' && !session.is_archived"
+                    class="session-history-action"
+                    :to="{ path: '/reports', query: { session: session.id } }"
+                  >
+                    Reports
+                  </RouterLink>
+                  <button
+                    v-if="!session.is_archived && !scheduleEnabled && !selectedLesson"
+                    type="button"
+                    class="session-history-action"
+                    :disabled="actionBusy || Boolean(pendingAction)"
+                    @click="reuseSessionSetup(session)"
+                  >
+                    Reuse setup
+                  </button>
+                  <button
+                    v-if="session.lesson && !route.query.lesson"
+                    type="button"
+                    class="session-history-action"
+                    @click="showLessonHistory(session.lesson.id)"
+                  >
+                    Lesson history
+                  </button>
+                </div>
+                <div v-if="session.status === 'completed'" class="session-history-lifecycle">
+                  <button v-if="!session.is_archived" type="button" class="text-amber-700 hover:underline" @click="archiveSession(session)">Archive</button>
+                  <button v-else type="button" class="text-emerald-700 hover:underline" @click="restoreArchivedSession(session)">Restore</button>
+                </div>
               </div>
-            </div>
+            </article>
           </div>
           <PaginationControls v-if="sessionCount > sessionPageSize" class="-mx-5 -mb-5 mt-5" :page="sessionPage" :count="sessionCount" :page-size="sessionPageSize" :disabled="loading || sessionPageLoading || actionBusy" @change="changeSessionPage" />
         </section>
@@ -1708,14 +2141,24 @@ onUnmounted(() => {
       labelledby="session-countdown-title"
       describedby="session-countdown-description"
       panel-class="session-countdown-panel"
-      initial-focus="[data-countdown-cancel]"
-      @close="cancelSessionCountdown"
+      initial-focus="[data-countdown-start]"
+      :busy="true"
     >
-      <p class="session-countdown-eyebrow">Get Ready</p>
+      <p class="session-countdown-eyebrow">Starting Session</p>
       <h2 id="session-countdown-title">Your classroom session is about to begin</h2>
       <p class="session-countdown-value" aria-live="assertive">{{ countdownSeconds }}</p>
-      <p id="session-countdown-description" class="session-countdown-description">Session timing and analytics will start after the countdown.</p>
-      <button type="button" class="session-countdown-cancel" data-countdown-cancel @click="cancelSessionCountdown">Cancel session start</button>
+      <p id="session-countdown-description" class="session-countdown-description">Do not close this tab — camera monitoring, slides, and session timing are starting.</p>
+      <div class="session-countdown-actions">
+        <button type="button" class="btn-primary session-countdown-start" data-countdown-start @click="startPreparedSessionNow">Start Now</button>
+        <button
+          type="button"
+          class="session-countdown-back"
+          :class="{ armed: countdownCancelArmed }"
+          @click="requestCountdownCancel"
+        >
+          {{ countdownCancelArmed ? 'Click again to cancel start' : 'Need to go back?' }}
+        </button>
+      </div>
     </AppDialog>
   </AppLayout>
 </template>

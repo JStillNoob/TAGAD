@@ -1095,3 +1095,91 @@ class ClassManagementTests(TestCase):
         self.assertEqual([item['id'] for item in by_ip], [cam_left.pk])
         self.assertEqual([item['id'] for item in by_room], [cam_left.pk])
         self.assertEqual([item['id'] for item in by_position], [cam_left.pk])
+
+    def test_classrooms_cameras_and_subjects_support_table_filters_and_sorting(self):
+        empty_room = Classroom.objects.create(
+            organization=self.organization,
+            room_code='AAA-100',
+            building='Alpha Hall',
+            capacity=20,
+        )
+        cam_only_room = Classroom.objects.create(
+            organization=self.organization,
+            room_code='ZZZ-900',
+            building='Zeta Hall',
+            capacity=60,
+        )
+        cam_with_ip = Camera.objects.create(
+            classroom=self.classroom,
+            camera_name='Alpha Front',
+            ip_address='192.168.10.50',
+            position=Camera.Position.FRONT,
+            status=Camera.Status.ACTIVE,
+        )
+        cam_missing_ip = Camera.objects.create(
+            classroom=cam_only_room,
+            camera_name='Zeta Left',
+            ip_address=None,
+            position=Camera.Position.LEFT,
+            status=Camera.Status.INACTIVE,
+        )
+        second_teacher = User.objects.create_user(
+            username='second.teacher',
+            password='Password123!',
+            first_name='Zara',
+            last_name='Instructor',
+            organization=self.organization,
+            role=User.Role.TEACHER,
+            status=User.Status.ACTIVE,
+        )
+        second_subject = Subject.objects.create(
+            classroom=empty_room,
+            teacher=second_teacher,
+            subject_code='ZZ-999',
+            subject_name='Zeta Robotics',
+        )
+        # Re-create truly empty room since empty_room now has second_subject (so empty_room needs camera).
+        truly_empty = Classroom.objects.create(
+            organization=self.organization,
+            room_code='MMM-500',
+            building='Middle Hall',
+            capacity=30,
+        )
+
+        self.client.force_login(self.org_admin)
+
+        ready_rooms = self.client.get(reverse('classroom-list'), {'readiness': 'ready'}).json()['results']
+        needs_cam = self.client.get(reverse('classroom-list'), {'readiness': 'camera'}).json()['results']
+        needs_subj = self.client.get(reverse('classroom-list'), {'readiness': 'subject'}).json()['results']
+        needs_setup = self.client.get(reverse('classroom-list'), {'readiness': 'setup'}).json()['results']
+        rooms_desc = self.client.get(reverse('classroom-list'), {'ordering': '-room_code'}).json()['results']
+
+        self.assertEqual([r['id'] for r in ready_rooms], [self.classroom.pk])
+        self.assertEqual([r['id'] for r in needs_cam], [empty_room.pk])
+        self.assertEqual([r['id'] for r in needs_subj], [cam_only_room.pk])
+        self.assertEqual([r['id'] for r in needs_setup], [truly_empty.pk])
+        self.assertEqual(rooms_desc[0]['room_code'], 'ZZZ-900')
+        self.assertEqual(rooms_desc[-1]['room_code'], 'AAA-100')
+
+        missing_ip_cams = self.client.get(reverse('camera-list'), {'ip_state': 'missing'}).json()['results']
+        set_ip_cams = self.client.get(reverse('camera-list'), {'ip_state': 'set'}).json()['results']
+        room_cams = self.client.get(
+            reverse('camera-list'),
+            {'classroom': cam_only_room.pk, 'position': 'left', 'status': 'inactive'},
+        ).json()['results']
+        cams_desc = self.client.get(reverse('camera-list'), {'ordering': '-camera_name'}).json()['results']
+
+        self.assertEqual([c['id'] for c in missing_ip_cams], [cam_missing_ip.pk])
+        self.assertEqual([c['id'] for c in set_ip_cams], [cam_with_ip.pk])
+        self.assertEqual([c['id'] for c in room_cams], [cam_missing_ip.pk])
+        self.assertEqual([c['id'] for c in cams_desc], [cam_missing_ip.pk, cam_with_ip.pk])
+
+        by_room_subjs = self.client.get(
+            reverse('subject-list'),
+            {'classroom': empty_room.pk, 'teacher': second_teacher.pk},
+        ).json()['results']
+        subjs_desc = self.client.get(reverse('subject-list'), {'ordering': '-subject_code'}).json()['results']
+
+        self.assertEqual([s['id'] for s in by_room_subjs], [second_subject.pk])
+        self.assertEqual(subjs_desc[0]['id'], second_subject.pk)
+        self.assertEqual(subjs_desc[-1]['id'], self.subject.pk)

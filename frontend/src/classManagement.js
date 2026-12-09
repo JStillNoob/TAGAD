@@ -133,3 +133,24 @@ export function defaultClassSection({ canManage = false, canSchedule = false, re
   if (requestedSection && allowed.includes(requestedSection)) return requestedSection
   return canManage ? 'classrooms' : 'subjects'
 }
+
+export function nextTableSort(currentOrdering = '', field = '') {
+  if (!field) return ''
+  if (currentOrdering === field) return `-${field}`
+  if (currentOrdering === `-${field}`) return ''
+  return field
+}
+
+export function sortDirection(currentOrdering = '', field = '') {
+  if (!field) return 'none'
+  if (currentOrdering === field) return 'ascending'
+  if (currentOrdering === `-${field}`) return 'descending'
+  return 'none'
+}
+
+export function sortArrow(currentOrdering = '', field = '') {
+  const dir = sortDirection(currentOrdering, field)
+  if (dir === 'ascending') return '↑'
+  if (dir === 'descending') return '↓'
+  return '↕'
+}

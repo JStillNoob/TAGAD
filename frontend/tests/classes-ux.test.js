@@ -4,7 +4,10 @@ import { readFile } from 'node:fs/promises'
 import {
   classroomReadiness,
   defaultClassSection,
+  nextTableSort,
   orderedClassSections,
+  sortArrow,
+  sortDirection,
 } from '../src/classManagement.js'
 import { edgeStationLaunchCommand } from '../src/edgeStations.js'
 
@@ -67,17 +70,39 @@ test('edgeStationLaunchCommand produces a clean copyable PowerShell command', ()
   )
 })
 
-test('StudentsView keeps hero consistent, renders setup guide + readiness shortcuts, and wires camera search', () => {
+test('table sort helpers cycle ascending, descending, and default cleanly', () => {
+  assert.equal(nextTableSort('', 'room_code'), 'room_code')
+  assert.equal(nextTableSort('room_code', 'room_code'), '-room_code')
+  assert.equal(nextTableSort('-room_code', 'room_code'), '')
+  assert.equal(nextTableSort('room_code', 'capacity'), 'capacity')
+  assert.equal(sortDirection('room_code', 'room_code'), 'ascending')
+  assert.equal(sortDirection('-room_code', 'room_code'), 'descending')
+  assert.equal(sortDirection('capacity', 'room_code'), 'none')
+  assert.equal(sortArrow('room_code', 'room_code'), '↑')
+  assert.equal(sortArrow('-room_code', 'room_code'), '↓')
+  assert.equal(sortArrow('', 'room_code'), '↕')
+})
+
+test('StudentsView keeps hero consistent, renders setup guide + readiness shortcuts, and exposes usable admin tables', () => {
   assert.match(classesViewSource, /<section class="app-page-hero classes-hero page-card">/)
   assert.match(classesViewSource, /classes-setup-guide/)
   assert.match(classesViewSource, /classroomReadiness\(classroom\)/)
   assert.match(classesViewSource, /openCameraCreate\(classroom\)/)
   assert.match(classesViewSource, /openSubjectCreate\(classroom\)/)
-  assert.match(classesViewSource, /fetchCameras\(\{ page: cameraPage\.value, search: search\.value\.trim\(\), lifecycle: lifecycleFilter\.value \}\)/)
-  assert.match(classesViewSource, /fetchCameras\(\{ page, search: search\.value\.trim\(\), lifecycle: lifecycleFilter\.value \}\)/)
+  assert.match(classesViewSource, /buildCameraQuery\(/)
+  assert.match(classesViewSource, /buildClassroomQuery\(/)
+  assert.match(classesViewSource, /buildSubjectQuery\(/)
+  assert.match(classesViewSource, /jumpToRoomCameras\(classroom\)/)
+  assert.match(classesViewSource, /jumpToRoomSubjects\(classroom\)/)
+  assert.match(classesViewSource, /startInlineIpEdit\(camera\)/)
+  assert.match(classesViewSource, /toggleCameraStatus\(camera\)/)
+  assert.match(classesViewSource, /v-else-if="canManage" class="responsive-data-scroll overflow-x-auto"/)
+  assert.match(classesViewSource, /classes-table-filters/)
   assert.match(classesViewSource, /previous === 'schedule'/)
   assert.match(schedulePanelSource, /automatically use their classroom’s cameras/)
   assert.doesNotMatch(classesViewSource, /linear-gradient|radial-gradient|bg-gradient-/)
+  assert.match(mainCssSource, /\.classes-table-filters\b/)
+  assert.match(mainCssSource, /\.classes-inline-ip-input\b/)
 })
 
 test('EdgeStationsPanel loads active classrooms independently and exposes plain-English setup guidance', () => {

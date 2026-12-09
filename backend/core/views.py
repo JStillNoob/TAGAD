@@ -18,9 +18,11 @@ from .models import (
     ClassroomSession,
     EngagementAlert,
     EngagementSummary,
+    LessonProgress,
     Organization,
     OrganizationSubscription,
     PaymentRecord,
+    ScheduledOccurrence,
     Subject,
     SystemLog,
     User,
@@ -620,6 +622,58 @@ class ConfigurationLookupView(APIView):
         return paginated_response(request, queryset, serialize)
 
 
+def _parse_positive_int(value):
+    try:
+        parsed = int(str(value).strip())
+    except (TypeError, ValueError):
+        return None
+    return parsed if parsed > 0 else None
+
+
+def _apply_ordering(queryset, raw_ordering, ordering_map, default_ordering):
+    key = (raw_ordering or '').strip()
+    fields = ordering_map.get(key, default_ordering)
+    return queryset.order_by(*fields)
+
+
+CLASSROOM_ORDERING_MAP = {
+    'room_code': ('room_code', 'pk'),
+    '-room_code': ('-room_code', '-pk'),
+    'building': ('building', 'room_code', 'pk'),
+    '-building': ('-building', 'room_code', 'pk'),
+    'capacity': ('capacity', 'room_code', 'pk'),
+    '-capacity': ('-capacity', 'room_code', 'pk'),
+    'subject_count': ('_subject_count', 'room_code', 'pk'),
+    '-subject_count': ('-_subject_count', 'room_code', 'pk'),
+    'camera_count': ('_camera_count', 'room_code', 'pk'),
+    '-camera_count': ('-_camera_count', 'room_code', 'pk'),
+}
+
+SUBJECT_ORDERING_MAP = {
+    'subject_code': ('subject_code', 'pk'),
+    '-subject_code': ('-subject_code', '-pk'),
+    'subject_name': ('subject_name', 'subject_code', 'pk'),
+    '-subject_name': ('-subject_name', 'subject_code', 'pk'),
+    'classroom': ('classroom__room_code', 'subject_code', 'pk'),
+    '-classroom': ('-classroom__room_code', 'subject_code', 'pk'),
+    'teacher': ('teacher__first_name', 'teacher__last_name', 'teacher__username', 'pk'),
+    '-teacher': ('-teacher__first_name', '-teacher__last_name', '-teacher__username', '-pk'),
+    'session_count': ('_session_count', 'subject_code', 'pk'),
+    '-session_count': ('-_session_count', 'subject_code', 'pk'),
+}
+
+CAMERA_ORDERING_MAP = {
+    'camera_name': ('camera_name', 'pk'),
+    '-camera_name': ('-camera_name', '-pk'),
+    'classroom': ('classroom__room_code', 'position', 'pk'),
+    '-classroom': ('-classroom__room_code', 'position', 'pk'),
+    'position': ('position', 'classroom__room_code', 'pk'),
+    '-position': ('-position', 'classroom__room_code', 'pk'),
+    'status': ('status', 'classroom__room_code', 'position', 'pk'),
+    '-status': ('-status', 'classroom__room_code', 'position', 'pk'),
+}
+
+
 class ClassroomMixin:
     permission_classes = [CanAccessClassManagement]
     serializer_class = ClassroomSerializer
@@ -639,7 +693,7 @@ class ClassroomMixin:
                 filter=Q(cameras__archived_at__isnull=True),
                 distinct=True,
             ),
-        ).order_by('room_code', 'pk')
+        )
         user = self.request.user
         if user.role == User.Role.ORG_ADMIN:
             classrooms = classrooms.filter(organization=user.organization)
@@ -656,14 +710,37 @@ class ClassroomMixin:
                     organization__status=Organization.Status.ACTIVE,
                     organization__archived_at__isnull=True,
                 )
-        search = self.request.query_params.get('search', '').strip()
-        if search:
-            classrooms = classrooms.filter(
-                Q(room_code__icontains=search)
-                | Q(building__icontains=search)
-                | Q(organization__organization_name__icontains=search)
+            readiness = self.request.query_params.get('readiness', '').strip().lower()
+            if readiness == 'ready':
+                classrooms = classrooms.filter(
+                    archived_at__isnull=True, _camera_count__gt=0, _subject_count__gt=0,
+                )
+            elif readiness == 'camera':
+                classrooms = classrooms.filter(
+                    archived_at__isnull=True, _camera_count=0, _subject_count__gt=0,
+                )
+            elif readiness == 'subject':
+                classrooms = classrooms.filter(
+                    archived_at__isnull=True, _camera_count__gt=0, _subject_count=0,
+                )
+            elif readiness == 'setup':
+                classrooms = classrooms.filter(
+                    archived_at__isnull=True, _camera_count=0, _subject_count=0,
+                )
+            search = self.request.query_params.get('search', '').strip()
+            if search:
+                classrooms = classrooms.filter(
+                    Q(room_code__icontains=search)
+                    | Q(building__icontains=search)
+                    | Q(organization__organization_name__icontains=search)
+                )
+            return _apply_ordering(
+                classrooms,
+                self.request.query_params.get('ordering'),
+                CLASSROOM_ORDERING_MAP,
+                ('room_code', 'pk'),
             )
-        return classrooms
+        return classrooms.order_by('room_code', 'pk')
 
 
 class ClassroomListCreateView(ClassroomMixin, generics.ListCreateAPIView):
@@ -773,18 +850,30 @@ class SubjectMixin:
                     classroom__organization__archived_at__isnull=True,
                     classroom__organization__status=Organization.Status.ACTIVE,
                 )
-        search = self.request.query_params.get('search', '').strip()
-        if search:
-            subjects = subjects.filter(
-                Q(subject_code__icontains=search)
-                | Q(subject_name__icontains=search)
-                | Q(section__icontains=search)
-                | Q(classroom__room_code__icontains=search)
-                | Q(classroom__building__icontains=search)
-                | Q(classroom__organization__organization_name__icontains=search)
-                | Q(teacher__username__icontains=search)
-                | Q(teacher__first_name__icontains=search)
-                | Q(teacher__last_name__icontains=search)
+            classroom_id = _parse_positive_int(self.request.query_params.get('classroom'))
+            if classroom_id is not None:
+                subjects = subjects.filter(classroom_id=classroom_id)
+            teacher_id = _parse_positive_int(self.request.query_params.get('teacher'))
+            if teacher_id is not None:
+                subjects = subjects.filter(teacher_id=teacher_id)
+            search = self.request.query_params.get('search', '').strip()
+            if search:
+                subjects = subjects.filter(
+                    Q(subject_code__icontains=search)
+                    | Q(subject_name__icontains=search)
+                    | Q(section__icontains=search)
+                    | Q(classroom__room_code__icontains=search)
+                    | Q(classroom__building__icontains=search)
+                    | Q(classroom__organization__organization_name__icontains=search)
+                    | Q(teacher__username__icontains=search)
+                    | Q(teacher__first_name__icontains=search)
+                    | Q(teacher__last_name__icontains=search)
+                )
+            return _apply_ordering(
+                subjects,
+                self.request.query_params.get('ordering'),
+                SUBJECT_ORDERING_MAP,
+                ('subject_code', 'pk'),
             )
         return subjects
 
@@ -1012,6 +1101,20 @@ class CameraMixin:
                     classroom__organization__archived_at__isnull=True,
                     classroom__organization__status=Organization.Status.ACTIVE,
                 )
+            classroom_id = _parse_positive_int(self.request.query_params.get('classroom'))
+            if classroom_id is not None:
+                cameras = cameras.filter(classroom_id=classroom_id)
+            position = self.request.query_params.get('position', '').strip().lower()
+            if position in Camera.Position.values:
+                cameras = cameras.filter(position=position)
+            camera_status = self.request.query_params.get('status', '').strip().lower()
+            if camera_status in Camera.Status.values:
+                cameras = cameras.filter(status=camera_status)
+            ip_state = self.request.query_params.get('ip_state', '').strip().lower()
+            if ip_state == 'missing':
+                cameras = cameras.filter(ip_address__isnull=True)
+            elif ip_state == 'set':
+                cameras = cameras.filter(ip_address__isnull=False)
             search = self.request.query_params.get('search', '').strip()
             if search:
                 cameras = cameras.filter(
@@ -1021,6 +1124,12 @@ class CameraMixin:
                     | Q(classroom__room_code__icontains=search)
                     | Q(classroom__building__icontains=search)
                 )
+            return _apply_ordering(
+                cameras,
+                self.request.query_params.get('ordering'),
+                CAMERA_ORDERING_MAP,
+                ('classroom__room_code', 'position', 'pk'),
+            )
         return cameras
 
 
@@ -1223,7 +1332,7 @@ class DashboardSummaryView(APIView):
                 'status': 'completed' if session.ended_at else 'ongoing',
             })
 
-        return Response({
+        payload = {
             'counts': {
                 'classrooms': classrooms.count(),
                 'subjects': subjects.count(),
@@ -1236,4 +1345,38 @@ class DashboardSummaryView(APIView):
                 summary__event__session__in=today_sessions,
                 created_at__date=today,
             ).count(),
-        })
+        }
+        if user.role == User.Role.TEACHER:
+            now = timezone.now()
+            todays_classes = list(
+                ScheduledOccurrence.objects.filter(
+                    subject__teacher=user,
+                    subject__archived_at__isnull=True,
+                    subject__classroom__archived_at__isnull=True,
+                    subject__academic_term__status=AcademicTerm.Status.ACTIVE,
+                    cancelled=False,
+                    local_date=today,
+                )
+                .select_related('subject', 'subject__classroom')
+                .order_by('starts_at', 'pk')
+            )
+            upcoming = next((row for row in todays_classes if row.ends_at > now), None)
+            payload['teacher_summary'] = {
+                'classes_today': len(todays_classes),
+                'next_class': (
+                    {
+                        'id': upcoming.pk,
+                        'subject_code': upcoming.subject.subject_code,
+                        'subject_name': upcoming.subject.subject_name,
+                        'room_code': upcoming.subject.classroom.room_code,
+                        'starts_at': upcoming.starts_at.isoformat(),
+                        'ends_at': upcoming.ends_at.isoformat(),
+                    }
+                    if upcoming else None
+                ),
+                'saved_lessons': LessonProgress.objects.filter(
+                    owner=user,
+                    state=LessonProgress.State.SAVED,
+                ).count(),
+            }
+        return Response(payload)

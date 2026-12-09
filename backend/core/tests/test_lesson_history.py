@@ -137,3 +137,26 @@ class LessonHistoryTests(LessonFixtures, TestCase):
         with patch('core.report_generation.build_session_analytics', wraps=build_session_analytics) as build:
             self.assertEqual(self.post('report-list-create', {'session': current.pk, 'report_type': 'csv'}).status_code, 201)
         self.assertIsNone(build.call_args.kwargs['previous_session'])
+
+    def test_session_history_exposes_engagement_snapshots_and_saved_status_filter(self):
+        first, second = self.two_meetings()
+        empty_session = ClassroomSession.objects.create(
+            user=self.teacher,
+            subject=self.subject,
+            presentation=self.presentation,
+            session_date=second.session_date,
+            started_at=second.ended_at + timedelta(minutes=5),
+            ended_at=second.ended_at + timedelta(minutes=35),
+        )
+        self.client.force_login(self.teacher)
+        all_rows = self.client.get(reverse('session-list')).json()['results']
+        by_id = {row['id']: row for row in all_rows}
+        self.assertEqual(by_id[first.pk]['average_engagement'], 100.0)
+        self.assertEqual(by_id[first.pk]['monitoring_windows'], 1)
+        self.assertEqual(by_id[second.pk]['average_engagement'], 0.0)
+        self.assertEqual(by_id[second.pk]['monitoring_windows'], 1)
+        self.assertIsNone(by_id[empty_session.pk]['average_engagement'])
+        self.assertEqual(by_id[empty_session.pk]['monitoring_windows'], 0)
+
+        saved_only = self.client.get(reverse('session-list'), {'status': 'saved'}).json()['results']
+        self.assertEqual([row['id'] for row in saved_only], [first.pk])

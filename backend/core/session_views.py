@@ -4,7 +4,7 @@ from concurrent.futures import ThreadPoolExecutor
 from datetime import timedelta
 
 from django.db import IntegrityError, transaction
-from django.db.models import Case, IntegerField, Q, Value, When
+from django.db.models import Case, Count, IntegerField, Q, Sum, Value, When
 from django.conf import settings
 from django.http import FileResponse, Http404
 from django.shortcuts import get_object_or_404
@@ -25,6 +25,7 @@ from .models import (
     Camera,
     CameraAvailability,
     ClassroomSession,
+    EngagementSummary,
     LessonProgress,
     Presentation,
     ScheduleStation,
@@ -434,6 +435,44 @@ class SessionSubjectListView(APIView):
         ])
 
 
+def _attach_engagement_snapshots(page):
+    items = list(page)
+    session_ids = [session.pk for session in items]
+    if not session_ids:
+        return items
+    rows = (
+        EngagementSummary.objects.filter(event__session_id__in=session_ids)
+        .values('event__session_id')
+        .annotate(
+            windows=Count('id'),
+            engaged=Sum('engaged_count'),
+            attentive=Sum('attentive_count'),
+            confused=Sum('confused_count'),
+            bored=Sum('bored_count'),
+            disengaged=Sum('disengaged_count'),
+        )
+    )
+    by_session = {}
+    for row in rows:
+        engaged = row['engaged'] or 0
+        classified = (
+            engaged
+            + (row['attentive'] or 0)
+            + (row['confused'] or 0)
+            + (row['bored'] or 0)
+            + (row['disengaged'] or 0)
+        )
+        by_session[row['event__session_id']] = (
+            round(engaged * 100 / classified, 1) if classified else None,
+            row['windows'] or 0,
+        )
+    for session in items:
+        average, windows = by_session.get(session.pk, (None, 0))
+        session._average_engagement = average
+        session._monitoring_windows = windows
+    return items
+
+
 class SessionListCreateView(APIView):
     permission_classes = [IsOrganizationUser]
 
@@ -467,6 +506,12 @@ class SessionListCreateView(APIView):
         elif session_status == 'completed':
             sessions = sessions.filter(ended_at__isnull=False)
             sessions = sessions.order_by('-started_at', '-pk')
+        elif session_status == 'saved':
+            sessions = sessions.filter(
+                ended_at__isnull=False,
+                end_action=ClassroomSession.EndAction.SAVE,
+            )
+            sessions = sessions.order_by('-started_at', '-pk')
         else:
             sessions = sessions.filter(started_at__isnull=False)
             sessions = sessions.order_by('-started_at', '-pk')
@@ -475,7 +520,9 @@ class SessionListCreateView(APIView):
         return paginated_response(
             request,
             sessions,
-            lambda page: ClassroomSessionSerializer(page, many=True).data,
+            lambda page: ClassroomSessionSerializer(
+                _attach_engagement_snapshots(page), many=True,
+            ).data,
         )
 
     def post(self, request):

@@ -3,7 +3,7 @@ import { lessonState, meetingOutcome } from '../sessionLabels'
 import { computed, onMounted, ref } from 'vue'
 import { currentUser } from '../auth'
 import { formatPhp } from '../billing'
-import { fetchDashboardSummary } from '../dashboard'
+import { buildDashboardStatCards, fetchDashboardSummary } from '../dashboard'
 import AppLayout from '../layouts/AppLayout.vue'
 
 const dashboard = ref({
@@ -22,6 +22,7 @@ const dashboard = ref({
     collected_this_month_php: '0.00',
   },
   counts: { classrooms: 0, subjects: 0, cameras: 0, sessions_today: 0 },
+  teacher_summary: { classes_today: 0, next_class: null, saved_lessons: 0 },
   recent_sessions: [],
   engagement: {
     has_data: false,
@@ -41,6 +42,7 @@ const displayName = computed(() => {
   return fullName || currentUser.value?.username || 'User'
 })
 const isSystemAdmin = computed(() => currentUser.value?.role === 'system_admin')
+const isTeacherRole = computed(() => currentUser.value?.role === 'teacher')
 const isTeacher = computed(() => ['org_admin', 'teacher'].includes(currentUser.value?.role))
 
 const greeting = computed(() => {
@@ -50,12 +52,10 @@ const greeting = computed(() => {
   return 'Good evening'
 })
 
-const statCards = computed(() => [
-  { icon: 'classroom', label: 'Classrooms', value: dashboard.value.counts.classrooms, hint: 'Available to your account' },
-  { icon: 'book', label: 'Subjects', value: dashboard.value.counts.subjects, hint: 'Available to your account' },
-  { icon: 'camera', label: 'Cameras', value: dashboard.value.counts.cameras, hint: 'Configured classroom cameras' },
-  { icon: 'calendar', label: 'Sessions Today', value: dashboard.value.counts.sessions_today, hint: 'Recorded today' },
-])
+const statCards = computed(() => buildDashboardStatCards({
+  role: currentUser.value?.role,
+  dashboard: dashboard.value,
+}))
 
 const platformBilling = computed(() => dashboard.value.billing || {
   active_subscriptions: 0,
@@ -264,12 +264,21 @@ onMounted(loadDashboard)
     <template v-else>
       <div :class="isTeacher ? 'teacher-dashboard' : ''">
       <div class="grid grid-cols-2 xl:grid-cols-4 gap-5 mb-6" :class="isTeacher ? 'teacher-stats' : ''">
-        <div v-for="card in statCards" :key="card.label" class="stat-card" :class="isTeacher ? `teacher-stat-card teacher-stat-${card.icon}` : ''">
+        <RouterLink
+          v-for="card in statCards"
+          :key="card.label"
+          :to="card.to"
+          :aria-label="`Open ${card.label}`"
+          class="stat-card"
+          :class="isTeacher ? `teacher-stat-card teacher-stat-link teacher-stat-${card.icon}` : ''"
+        >
           <span v-if="isTeacher" class="teacher-stat-icon" aria-hidden="true">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
               <template v-if="card.icon === 'classroom'"><path d="M3 4h18v13H3zM8 21l4-4 4 4M8 9h8M8 12h5" /></template>
               <template v-else-if="card.icon === 'book'"><path d="M12 6C9.5 4.5 6.5 4 3 4v14c3.5 0 6.5.5 9 2 2.5-1.5 5.5-2 9-2V4c-3.5 0-6.5.5-9 2Zm0 0v14" /></template>
               <template v-else-if="card.icon === 'camera'"><rect x="3" y="6" width="13" height="12" rx="2" /><path d="m16 10 5-3v10l-5-3" /></template>
+              <template v-else-if="card.icon === 'bookmark'"><path d="M6 4h12a1 1 0 0 1 1 1v16l-7-4-7 4V5a1 1 0 0 1 1-1Z" /></template>
+              <template v-else-if="card.icon === 'spark'"><path d="m13 2-8 11h6l-1 9 9-12h-6V2Z" /></template>
               <template v-else><rect x="3" y="5" width="18" height="16" rx="2" /><path d="M7 3v4m10-4v4M3 10h18m-13 4h4" /></template>
             </svg>
           </span>
@@ -278,7 +287,7 @@ onMounted(loadDashboard)
             <h3 class="text-3xl font-bold text-navy mb-1 text-right">{{ card.value }}</h3>
             <p class="text-xs text-gray-400">{{ card.hint }}</p>
           </div>
-        </div>
+        </RouterLink>
       </div>
 
       <div class="grid grid-cols-1 xl:grid-cols-3 gap-6" :class="isTeacher ? 'teacher-dashboard-grid' : ''">
@@ -372,7 +381,7 @@ onMounted(loadDashboard)
             <div class="space-y-1 text-sm teacher-action-list">
               <RouterLink to="/session" class="block rounded-lg px-3 py-2.5 text-gray-600 hover:bg-gray-50">Start Monitoring<span v-if="isTeacher" class="teacher-action-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"><path d="m7 4 13 8-13 8V4Z" /></svg></span><span v-if="isTeacher" class="teacher-action-arrow" aria-hidden="true">→</span></RouterLink>
               <RouterLink to="/reports" class="block rounded-lg px-3 py-2.5 text-gray-600 hover:bg-gray-50">View Reports<span v-if="isTeacher" class="teacher-action-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 20h3v-6H4v6Zm6 0h3V9h-3v11Zm6 0h3V4h-3v16Z" /></svg></span><span v-if="isTeacher" class="teacher-action-arrow" aria-hidden="true">→</span></RouterLink>
-              <RouterLink to="/classes" class="block rounded-lg px-3 py-2.5 text-gray-600 hover:bg-gray-50">View Classes<span v-if="isTeacher" class="teacher-action-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 4h18v13H3zM8 21l4-4 4 4" /></svg></span><span v-if="isTeacher" class="teacher-action-arrow" aria-hidden="true">→</span></RouterLink>
+              <RouterLink :to="isTeacherRole ? { path: '/classes', query: { section: 'my_schedule' } } : '/classes'" class="block rounded-lg px-3 py-2.5 text-gray-600 hover:bg-gray-50">{{ isTeacherRole ? 'My Schedule' : 'View Classes' }}<span v-if="isTeacher" class="teacher-action-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 4h18v13H3zM8 21l4-4 4 4" /></svg></span><span v-if="isTeacher" class="teacher-action-arrow" aria-hidden="true">→</span></RouterLink>
             </div>
           </div>
         </div>
