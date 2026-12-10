@@ -179,39 +179,39 @@ onMounted(loadDashboard)
         </div>
       </div>
 
-      <div class="platform-stats grid grid-cols-2 xl:grid-cols-4 gap-5 mb-6">
+      <div class="platform-stats grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4 mb-6">
         <RouterLink
           v-for="card in platformCards"
           :key="card.label"
           :to="card.to"
           :aria-label="`View ${card.label}`"
           class="platform-stat-card stat-card"
-          :class="{ 'platform-stat-card-currency': card.currency }"
+          :class="{ 'platform-stat-card-currency': card.currency, 'kpi-is-warning': card.attention }"
         >
-          <div class="platform-stat-heading">
-            <span class="platform-stat-icon" aria-hidden="true">
-              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
-                <template v-if="card.icon === 'building'">
-                  <path d="M4 21V4.5A1.5 1.5 0 0 1 5.5 3h13A1.5 1.5 0 0 1 20 4.5V21M2.5 21h19M8 7h2m4 0h2M8 11h2m4 0h2M8 15h2m4 0h2M10 21v-3h4v3" />
-                </template>
-                <template v-else-if="card.icon === 'invoice'">
-                  <path d="M6 3h9l4 4v14H6zM15 3v4h4M9 12h6M9 16h4" />
-                </template>
-                <template v-else-if="card.icon === 'users'">
-                  <circle cx="9" cy="8" r="3" /><path d="M2.5 20v-1a5.5 5.5 0 0 1 11 0v1h-11Z" /><circle cx="17.5" cy="8" r="2.5" /><path d="M15.5 15a5 5 0 0 1 6 4.9V20h-6" />
-                </template>
-                <template v-else-if="card.icon === 'wallet'">
-                  <rect x="2.5" y="5.5" width="19" height="13" rx="2.5" /><path d="M2.5 10.5h19M7 15h4" />
-                </template>
-                <template v-else>
-                  <circle cx="9" cy="8" r="3" /><path d="M2.5 20v-1a5.5 5.5 0 0 1 11 0v1h-11ZM18 5v7m-3.5-3.5h7" />
-                </template>
-              </svg>
-            </span>
+          <span class="platform-stat-icon" aria-hidden="true">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+              <template v-if="card.icon === 'building'">
+                <path d="M4 21V4.5A1.5 1.5 0 0 1 5.5 3h13A1.5 1.5 0 0 1 20 4.5V21M2.5 21h19M8 7h2m4 0h2M8 11h2m4 0h2M8 15h2m4 0h2M10 21v-3h4v3" />
+              </template>
+              <template v-else-if="card.icon === 'invoice'">
+                <path d="M6 3h9l4 4v14H6zM15 3v4h4M9 12h6M9 16h4" />
+              </template>
+              <template v-else-if="card.icon === 'users'">
+                <circle cx="9" cy="8" r="3" /><path d="M2.5 20v-1a5.5 5.5 0 0 1 11 0v1h-11Z" /><circle cx="17.5" cy="8" r="2.5" /><path d="M15.5 15a5 5 0 0 1 6 4.9V20h-6" />
+              </template>
+              <template v-else-if="card.icon === 'wallet'">
+                <rect x="2.5" y="5.5" width="19" height="13" rx="2.5" /><path d="M2.5 10.5h19M7 15h4" />
+              </template>
+              <template v-else>
+                <circle cx="9" cy="8" r="3" /><path d="M2.5 20v-1a5.5 5.5 0 0 1 11 0v1h-11ZM18 5v7m-3.5-3.5h7" />
+              </template>
+            </svg>
+          </span>
+          <div class="platform-stat-copy">
             <p class="text-sm font-medium text-gray-500">{{ card.label }}</p>
+            <h3 class="text-3xl font-bold text-navy text-right">{{ card.value }}</h3>
+            <p class="text-xs text-gray-400">{{ card.hint }}</p>
           </div>
-          <h3 class="text-3xl font-bold text-navy mb-1 text-right">{{ card.value }}</h3>
-          <p class="text-xs text-gray-400">{{ card.hint }}</p>
         </RouterLink>
       </div>
 
@@ -263,7 +263,7 @@ onMounted(loadDashboard)
 
     <template v-else>
       <div :class="isTeacher ? 'teacher-dashboard' : ''">
-      <div class="grid grid-cols-2 xl:grid-cols-4 gap-5 mb-6" :class="isTeacher ? 'teacher-stats' : ''">
+      <div class="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4 mb-6" :class="isTeacher ? 'teacher-stats' : ''">
         <RouterLink
           v-for="card in statCards"
           :key="card.label"
@@ -291,7 +291,7 @@ onMounted(loadDashboard)
       </div>
 
       <div class="grid grid-cols-1 xl:grid-cols-3 gap-6" :class="isTeacher ? 'teacher-dashboard-grid' : ''">
-        <div class="xl:col-span-2 page-card overflow-x-auto responsive-data-scroll" :class="isTeacher ? 'teacher-recent-sessions' : ''">
+        <div class="xl:col-span-2 page-card overflow-hidden" :class="isTeacher ? 'teacher-recent-sessions' : ''">
           <div class="flex items-center justify-between px-6 py-4 border-b border-gray-100">
             <div class="teacher-panel-heading">
               <span v-if="isTeacher" class="teacher-panel-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9" /><path d="M12 7v5l3 2" /></svg></span>
@@ -306,42 +306,44 @@ onMounted(loadDashboard)
             <img v-if="isTeacher" class="teacher-sessions-empty-art" src="/illustrations/teacher-sessions-empty.webp" width="960" height="640" loading="lazy" alt="" aria-hidden="true">
             <p>No classroom sessions have been recorded yet.</p>
           </div>
-          <table v-else class="app-data-table responsive-data-table w-full min-w-[760px] text-sm" :class="isTeacher ? 'teacher-sessions-table' : ''">
-            <thead>
-              <tr class="border-b border-gray-100">
-                <th class="text-left px-6 py-3 text-xs font-semibold text-gray-400 uppercase">Subject</th>
-                <th class="text-left px-6 py-3 text-xs font-semibold text-gray-400 uppercase">Class</th>
-                <th class="text-left px-6 py-3 text-xs font-semibold text-gray-400 uppercase">Date</th>
-                <th class="text-left px-6 py-3 text-xs font-semibold text-gray-400 uppercase">Duration</th>
-                <th class="text-left px-6 py-3 text-xs font-semibold text-gray-400 uppercase">Avg. Eng.</th>
-                <th class="text-left px-6 py-3 text-xs font-semibold text-gray-400 uppercase">Status</th>
-              </tr>
-            </thead>
-            <tbody class="divide-y divide-gray-100">
-              <tr v-for="session in dashboard.recent_sessions" :key="session.id" class="hover:bg-gray-50">
-                <td class="px-6 py-3.5 font-medium text-navy" data-label="Subject" data-primary>
-                  {{ session.subject_name }}
-                  <span class="block text-xs font-normal text-gray-400">{{ session.subject_code }}</span>
-                </td>
-                <td class="px-6 py-3.5 text-gray-500" data-label="Class">{{ session.classroom }}</td>
-                <td class="px-6 py-3.5 text-gray-500" data-label="Date">{{ formatDate(session.date) }}</td>
-                <td class="px-6 py-3.5 text-gray-500" data-label="Duration">{{ formatDuration(session.duration_minutes) }}</td>
-                <td class="px-6 py-3.5 font-semibold text-brand" data-label="Average engagement">
-                  {{ session.average_engagement === null ? '—' : `${session.average_engagement}%` }}
-                </td>
-                <td class="px-6 py-3.5" data-label="Status">
-                  <span :class="session.status === 'completed' ? 'badge-engaged' : 'badge-attentive'">
-                    {{ meetingOutcome(session) }}
-                  </span>
-                  <p v-if="session.lesson_id" class="mt-1 text-xs text-gray-500">Lesson {{ lessonState(session) }}</p>
-                </td>
-              </tr>
-            </tbody>
-          </table>
+          <div v-else class="responsive-data-scroll overflow-x-auto">
+            <table class="app-data-table responsive-data-table w-full min-w-[760px] text-sm" :class="isTeacher ? 'teacher-sessions-table' : ''">
+              <thead>
+                <tr>
+                  <th class="text-left px-6 py-3">Subject</th>
+                  <th class="text-left px-6 py-3">Class</th>
+                  <th class="text-left px-6 py-3">Date</th>
+                  <th class="text-left px-6 py-3">Duration</th>
+                  <th class="text-left px-6 py-3">Avg. Eng.</th>
+                  <th class="text-left px-6 py-3">Status</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr v-for="session in dashboard.recent_sessions" :key="session.id">
+                  <td class="px-6 py-3.5 font-medium text-navy" data-label="Subject" data-primary>
+                    {{ session.subject_name }}
+                    <span class="block text-xs font-normal text-gray-400">{{ session.subject_code }}</span>
+                  </td>
+                  <td class="px-6 py-3.5 text-gray-500" data-label="Class">{{ session.classroom }}</td>
+                  <td class="px-6 py-3.5 text-gray-500" data-label="Date">{{ formatDate(session.date) }}</td>
+                  <td class="px-6 py-3.5 text-gray-500" data-label="Duration">{{ formatDuration(session.duration_minutes) }}</td>
+                  <td class="px-6 py-3.5 font-semibold text-brand" data-label="Average engagement">
+                    {{ session.average_engagement === null ? '—' : `${session.average_engagement}%` }}
+                  </td>
+                  <td class="px-6 py-3.5" data-label="Status">
+                    <span :class="session.status === 'completed' ? 'badge-engaged' : 'badge-attentive'">
+                      {{ meetingOutcome(session) }}
+                    </span>
+                    <p v-if="session.lesson_id" class="mt-1 text-xs text-gray-500">Lesson {{ lessonState(session) }}</p>
+                  </td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
         </div>
 
-        <div class="flex flex-col gap-5" :class="isTeacher ? 'teacher-side-panels' : ''">
-          <div class="page-card p-5" :class="isTeacher ? 'teacher-engagement-panel' : ''">
+        <aside class="page-card p-5 flex flex-col justify-between" :class="isTeacher ? 'teacher-side-panels' : ''">
+          <div :class="isTeacher ? 'teacher-engagement-panel' : ''">
             <div class="flex items-start justify-between mb-4">
               <div class="teacher-panel-heading">
                 <span v-if="isTeacher" class="teacher-panel-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m13 2-8 11h6l-1 9 9-12h-6V2Z" /></svg></span>
@@ -367,24 +369,21 @@ onMounted(loadDashboard)
                 </div>
               </div>
             </div>
-            <div v-else class="teacher-engagement-empty py-8 text-center text-sm text-gray-500">
+            <div v-else class="teacher-engagement-empty py-6 text-center text-sm text-gray-500">
               <img v-if="isTeacher" src="/illustrations/teacher-engagement-empty.webp" width="960" height="640" loading="lazy" alt="" aria-hidden="true">
               <p>No engagement data has been recorded today.</p>
             </div>
           </div>
 
-          <div class="page-card p-5" :class="isTeacher ? 'teacher-actions-panel' : ''">
-            <div class="teacher-panel-heading mb-4">
-              <span v-if="isTeacher" class="teacher-panel-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m12 2 9 5-9 5-9-5 9-5Zm-9 9 9 5 9-5m-18 5 9 5 9-5" /></svg></span>
-              <h3 class="text-sm font-semibold text-navy">Quick Actions</h3>
-            </div>
+          <div class="mt-5 border-t border-gray-200 pt-5" :class="isTeacher ? 'teacher-actions-panel' : ''">
+            <h3 class="text-xs font-semibold uppercase tracking-wide text-gray-400 mb-3">Quick Actions</h3>
             <div class="space-y-1 text-sm teacher-action-list">
               <RouterLink to="/session" class="block rounded-lg px-3 py-2.5 text-gray-600 hover:bg-gray-50">Start Monitoring<span v-if="isTeacher" class="teacher-action-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"><path d="m7 4 13 8-13 8V4Z" /></svg></span><span v-if="isTeacher" class="teacher-action-arrow" aria-hidden="true">→</span></RouterLink>
               <RouterLink to="/reports" class="block rounded-lg px-3 py-2.5 text-gray-600 hover:bg-gray-50">View Reports<span v-if="isTeacher" class="teacher-action-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 20h3v-6H4v6Zm6 0h3V9h-3v11Zm6 0h3V4h-3v16Z" /></svg></span><span v-if="isTeacher" class="teacher-action-arrow" aria-hidden="true">→</span></RouterLink>
               <RouterLink :to="isTeacherRole ? { path: '/classes', query: { section: 'my_schedule' } } : '/classes'" class="block rounded-lg px-3 py-2.5 text-gray-600 hover:bg-gray-50">{{ isTeacherRole ? 'My Schedule' : 'View Classes' }}<span v-if="isTeacher" class="teacher-action-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 4h18v13H3zM8 21l4-4 4 4" /></svg></span><span v-if="isTeacher" class="teacher-action-arrow" aria-hidden="true">→</span></RouterLink>
             </div>
           </div>
-        </div>
+        </aside>
       </div>
       </div>
     </template>

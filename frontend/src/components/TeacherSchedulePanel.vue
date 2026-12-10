@@ -113,7 +113,7 @@ onMounted(() => loadTimetable({ term: '', start: '' }))
 </script>
 
 <template>
-  <section id="my_schedule-panel" class="page-card space-y-5 p-5" role="tabpanel" aria-labelledby="my_schedule-tab my-schedule-title">
+  <section id="my_schedule-panel" class="space-y-5 p-5" role="tabpanel" aria-labelledby="my_schedule-tab my-schedule-title">
     <div class="flex flex-wrap items-start justify-between gap-3">
       <div>
         <h2 id="my-schedule-title" class="text-lg font-semibold text-navy">My Teaching Schedule</h2>

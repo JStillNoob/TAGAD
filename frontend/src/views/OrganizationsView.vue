@@ -97,10 +97,14 @@ async function saveOrganization() {
   formError.value = ''
   fieldErrors.value = {}
   try {
-    editingId.value
+    const editing = Boolean(editingId.value)
+    const orgLabel = `${form.organization_name} (${form.organization_code})`
+    editing
       ? await updateOrganization(editingId.value, form)
       : await createOrganization(form)
-    success.value = editingId.value ? 'Organization updated.' : 'Organization created.'
+    success.value = editing
+      ? `Updated organization ${orgLabel}.`
+      : `Created organization ${orgLabel}.`
     showForm.value = false
     await loadOrganizations(1)
   } catch (error) {
@@ -124,7 +128,7 @@ async function archiveRecord(organization) {
   success.value = ''
   try {
     await archiveOrganization(organization.id)
-    success.value = 'Organization archived.'
+    success.value = `Archived ${organization.organization_name} (${organization.organization_code}). Users cannot sign in until restored.`
     await loadOrganizations(page.value)
   } catch (error) {
     pageError.value = error.message
@@ -136,7 +140,7 @@ async function restoreRecord(organization) {
   success.value = ''
   try {
     await restoreOrganization(organization.id)
-    success.value = 'Organization restored.'
+    success.value = `Restored ${organization.organization_name} (${organization.organization_code}) to active organizations.`
     await loadOrganizations(page.value)
   } catch (error) {
     pageError.value = error.message
@@ -167,8 +171,14 @@ onUnmounted(() => clearTimeout(filterTimer))
         <img src="/illustrations/organizations.webp" width="960" height="640" alt="" aria-hidden="true" class="platform-management-hero-art">
       </section>
 
-      <p v-if="pageError" class="rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700" role="alert">{{ pageError }}</p>
-      <p v-if="success" class="rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm text-emerald-700" role="status">{{ success }}</p>
+      <div v-if="pageError" class="flex items-center justify-between gap-3 rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700" role="alert">
+        <span>{{ pageError }}</span>
+        <button type="button" class="text-xs font-semibold underline flex-shrink-0" @click="pageError = ''">Dismiss</button>
+      </div>
+      <div v-if="success" class="flex items-center justify-between gap-3 rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm text-emerald-800" role="status" aria-live="polite">
+        <span>{{ success }}</span>
+        <button type="button" class="text-xs font-semibold underline flex-shrink-0" @click="success = ''">Dismiss</button>
+      </div>
 
       <section class="platform-data-panel page-card" aria-label="Organizations">
         <div class="platform-filter-panel platform-organization-filters" role="group" aria-label="Organization filters">
@@ -191,8 +201,8 @@ onUnmounted(() => clearTimeout(filterTimer))
 
         <div v-if="loading" class="p-10 text-center text-sm text-gray-500">Loading organizations…</div>
         <div v-else-if="!organizations.length" class="p-10 text-center text-sm text-gray-500">No organizations match these filters.</div>
-        <div v-else class="platform-table-scroll">
-          <table class="platform-data-table w-full min-w-[780px] text-left text-sm">
+        <div v-else class="platform-table-scroll responsive-data-scroll">
+          <table class="platform-data-table responsive-data-table w-full min-w-[780px] text-left text-sm">
             <thead>
               <tr>
                 <th>Organization</th>
@@ -203,7 +213,7 @@ onUnmounted(() => clearTimeout(filterTimer))
             </thead>
             <tbody>
               <tr v-for="organization in organizations" :key="organization.id">
-                <td>
+                <td data-label="Organization" data-primary>
                   <div class="platform-record-identity">
                     <span class="platform-record-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m2.5 9 9.5-5 9.5 5-9.5 5-9.5-5Z" /><path d="M6 11v5c3.3 2.8 8.7 2.8 12 0v-5M21.5 9v6" /></svg></span>
                     <span><strong>{{ organization.organization_name }}</strong><small>{{ organization.organization_code }}<template v-if="organization.address"> · {{ organization.address }}</template></small></span>
@@ -218,7 +228,7 @@ onUnmounted(() => clearTimeout(filterTimer))
                     {{ organization.is_archived ? 'Archived' : 'Active' }}
                   </span>
                 </td>
-                <td data-label="Actions">
+                <td data-label="Actions" data-actions>
                   <div class="platform-row-actions">
                     <button v-if="!organization.is_archived" type="button" class="platform-action-button" @click="openEdit(organization)"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m4 20 4.5-1 10-10a2.1 2.1 0 0 0-3-3l-10 10L4 20ZM13.5 7.5l3 3" /></svg>Edit</button>
                     <button v-if="!organization.is_archived" type="button" class="platform-action-button is-alert" @click="archiveRecord(organization)"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="4" y="8" width="16" height="12" rx="2" /><path d="M3 4h18v4H3zm7 10h4" /></svg>Archive</button>

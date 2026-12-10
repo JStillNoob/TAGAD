@@ -409,265 +409,295 @@ onMounted(loadAll)
         <img src="/illustrations/platform-hero.webp" width="960" height="640" alt="" aria-hidden="true" class="platform-management-hero-art">
       </section>
 
-      <p v-if="pageError" class="rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700" role="alert">{{ pageError }}</p>
-      <p v-if="success" class="rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm text-emerald-700" role="status">{{ success }}</p>
-
-      <section class="grid gap-4 sm:grid-cols-2 lg:grid-cols-4" aria-label="Subscription status summary">
-        <button type="button" class="stat-card page-card platform-billing-stat-btn p-5 text-left" @click="selectTab('subscriptions', 'all')">
-          <p class="text-xs font-semibold uppercase tracking-wider text-gray-500">Active &amp; Trial</p>
-          <p class="mt-2 text-2xl font-semibold text-gray-900">{{ activeAndTrialCount }}</p>
-          <p class="mt-1 text-xs text-gray-500">{{ subSummary.active }} active · {{ subSummary.trial }} trial</p>
-        </button>
-        <button type="button" class="stat-card page-card platform-billing-stat-btn p-5 text-left" @click="selectTab('payments', 'pending')">
-          <p class="text-xs font-semibold uppercase tracking-wider text-gray-500">Pending Invoices</p>
-          <p class="mt-2 text-2xl font-semibold text-gray-900">{{ pendingInvoiceCount }}</p>
-          <p class="mt-1 text-xs text-gray-500">{{ pendingInvoiceCount > 0 ? 'Click to review & approve' : 'All caught up' }}</p>
-        </button>
-        <button type="button" class="stat-card page-card platform-billing-stat-btn p-5 text-left" @click="selectTab('subscriptions', 'at_risk')">
-          <p class="text-xs font-semibold uppercase tracking-wider text-gray-500">At-Risk Schools</p>
-          <p class="mt-2 text-2xl font-semibold text-gray-900">{{ atRiskCount }}</p>
-          <p class="mt-1 text-xs text-gray-500">{{ subSummary.past_due }} past due · {{ subSummary.suspended }} suspended</p>
-        </button>
-        <button type="button" class="stat-card page-card platform-billing-stat-btn p-5 text-left" @click="selectTab('payments', 'paid')">
-          <p class="text-xs font-semibold uppercase tracking-wider text-gray-500">Total Collected</p>
-          <p class="mt-2 text-2xl font-semibold text-gray-900">{{ formatPhp(subSummary.collected_total_php) }}</p>
-          <p class="mt-1 text-xs text-gray-500">Confirmed paid invoices</p>
-        </button>
-      </section>
-
-      <div class="classes-section-switcher page-card" role="tablist" aria-label="Platform billing sections">
-        <div class="classes-section-tabs">
-          <button
-            type="button"
-            role="tab"
-            :aria-selected="activeTab === 'subscriptions'"
-            :class="{ active: activeTab === 'subscriptions' }"
-            @click="selectTab('subscriptions')"
-          >
-            Subscriptions <span>{{ subSummary.total }}</span>
-          </button>
-          <button
-            type="button"
-            role="tab"
-            :aria-selected="activeTab === 'payments'"
-            :class="{ active: activeTab === 'payments' }"
-            @click="selectTab('payments')"
-          >
-            Invoices &amp; Payments <span>{{ pendingInvoiceCount > 0 ? `${pendingInvoiceCount} pending` : paymentCount }}</span>
-          </button>
-          <button
-            type="button"
-            role="tab"
-            :aria-selected="activeTab === 'plans'"
-            :class="{ active: activeTab === 'plans' }"
-            @click="selectTab('plans')"
-          >
-            Monthly Plans <span>{{ plans.length }}</span>
-          </button>
-        </div>
-        <div class="flex flex-wrap gap-2">
-          <button v-if="activeTab === 'payments'" type="button" class="btn-secondary" @click="openRecordPayment(null)">Record Offline Payment</button>
-          <button v-else-if="activeTab === 'plans'" type="button" class="btn-secondary" @click="openCreatePlan">+ New Plan</button>
-        </div>
+      <div v-if="pageError" class="flex items-center justify-between gap-3 rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700" role="alert">
+        <span>{{ pageError }}</span>
+        <button type="button" class="text-xs font-semibold underline flex-shrink-0" @click="pageError = ''">Dismiss</button>
+      </div>
+      <div v-if="success" class="flex items-center justify-between gap-3 rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm text-emerald-800" role="status" aria-live="polite">
+        <span>{{ success }}</span>
+        <button type="button" class="text-xs font-semibold underline flex-shrink-0" @click="success = ''">Dismiss</button>
       </div>
 
-      <div v-if="loading" class="page-card p-10 text-center text-sm text-gray-500">Loading platform billing…</div>
-
-      <!-- Subscriptions Tab -->
-      <section v-else-if="activeTab === 'subscriptions'" class="platform-data-panel page-card" aria-label="Organization subscriptions">
-        <div class="platform-filter-panel platform-organization-filters" role="group" aria-label="Subscription filters">
-          <label class="platform-filter-field">
-            <span>Search</span>
-            <span class="platform-search-field">
-              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="11" cy="11" r="7" /><path d="m16 16 4 4" /></svg>
-              <input v-model="subSearch" type="search" placeholder="School name, code, or plan…" />
-            </span>
-          </label>
-          <label class="platform-filter-field">
-            <span>Status</span>
-            <select v-model="subStatus">
-              <option value="all">All statuses</option>
-              <option value="active">Active</option>
-              <option value="trial">Trial</option>
-              <option value="at_risk">Past Due or Suspended</option>
-              <option value="past_due">Past Due</option>
-              <option value="suspended">Suspended</option>
-            </select>
-          </label>
-        </div>
-
-        <div v-if="!subscriptions.length" class="p-10 text-center text-sm text-gray-500">No organization subscriptions match these filters.</div>
-        <div v-else class="responsive-data-scroll overflow-x-auto">
-          <table class="app-data-table responsive-data-table w-full text-left text-sm">
-            <thead>
-              <tr>
-                <th class="px-5 py-3">Organization</th>
-                <th class="px-5 py-3">Plan</th>
-                <th class="px-5 py-3">Usage (Rooms / Cams / Teachers)</th>
-                <th class="px-5 py-3">Renewal</th>
-                <th class="px-5 py-3">Status</th>
-                <th class="px-5 py-3 text-right">Actions</th>
-              </tr>
-            </thead>
-            <tbody>
-              <tr v-for="sub in subscriptions" :key="sub.id">
-                <td data-label="Organization" data-primary class="px-5 py-4 font-semibold text-gray-900">
-                  {{ sub.organization_name }}
-                  <div class="text-xs font-normal text-gray-500">{{ sub.organization_code }}</div>
-                </td>
-                <td data-label="Plan" class="px-5 py-4 text-gray-800">
-                  <div class="font-semibold">{{ sub.plan.name }}</div>
-                  <div class="text-xs text-gray-500">{{ formatPhp(sub.plan.price_php) }} / mo</div>
-                </td>
-                <td data-label="Usage" class="px-5 py-4 text-xs text-gray-700">
-                  {{ sub.usage.classrooms.used }}/{{ sub.usage.classrooms.limit }} rooms ·
-                  {{ sub.usage.cameras.used }}/{{ sub.usage.cameras.limit }} cams ·
-                  {{ sub.usage.teachers.used }}/{{ sub.usage.teachers.limit }} teachers
-                </td>
-                <td data-label="Renewal" class="px-5 py-4 text-xs text-gray-600">
-                  {{ formatBillingDate(sub.current_period_end) }}
-                  <div v-if="sub.days_remaining >= 0">{{ sub.days_remaining }} day(s) left</div>
-                  <div v-else class="text-amber-700">{{ Math.abs(sub.days_remaining) }} day(s) overdue</div>
-                </td>
-                <td data-label="Status" class="px-5 py-4">
-                  <span :class="subscriptionStatusMeta(sub.status).badgeClass" class="inline-flex rounded-full px-2.5 py-1 text-xs font-semibold">
-                    {{ sub.status_label }}
-                  </span>
-                </td>
-                <td data-label="Actions" data-actions class="px-5 py-4">
-                  <div class="flex flex-wrap justify-end gap-2">
-                    <button type="button" class="btn-secondary min-h-11 px-3 py-1.5 text-xs" @click="openManageSub(sub)">Manage</button>
-                    <button type="button" class="btn-secondary min-h-11 px-3 py-1.5 text-xs" @click="openRecordPayment(sub)">Record Payment</button>
-                  </div>
-                </td>
-              </tr>
-            </tbody>
-          </table>
-        </div>
-      </section>
-
-      <!-- Payments Tab -->
-      <section v-else-if="activeTab === 'payments'" class="platform-data-panel page-card" aria-label="Invoices and payments">
-        <div class="platform-filter-panel platform-admin-filters" role="group" aria-label="Payment filters">
-          <label class="platform-filter-field">
-            <span>Search</span>
-            <span class="platform-search-field">
-              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="11" cy="11" r="7" /><path d="m16 16 4 4" /></svg>
-              <input v-model="paymentSearch" type="search" placeholder="Invoice #, reference, or school…" />
-            </span>
-          </label>
-          <label class="platform-filter-field">
-            <span>Status</span>
-            <select v-model="paymentStatus">
-              <option value="all">All statuses</option>
-              <option value="pending">Pending approval</option>
-              <option value="paid">Paid</option>
-              <option value="void">Void</option>
-              <option value="failed">Failed</option>
-            </select>
-          </label>
-          <label class="platform-filter-field">
-            <span>Method</span>
-            <select v-model="paymentMethod">
-              <option value="all">All methods</option>
-              <option value="stripe">Stripe Online / Card</option>
-              <option value="institutional_invoice">Institutional Invoice / PO</option>
-              <option value="admin_grant">System Admin Grant</option>
-            </select>
-          </label>
-        </div>
-
-        <div v-if="!payments.length" class="p-10 text-center text-sm text-gray-500">No payment records match these filters.</div>
-        <div v-else class="responsive-data-scroll overflow-x-auto">
-          <table class="app-data-table responsive-data-table w-full text-left text-sm">
-            <thead>
-              <tr>
-                <th class="px-5 py-3">Invoice</th>
-                <th class="px-5 py-3">Organization</th>
-                <th class="px-5 py-3">Plan</th>
-                <th class="px-5 py-3">Amount</th>
-                <th class="px-5 py-3">Method</th>
-                <th class="px-5 py-3">Status</th>
-                <th class="px-5 py-3 text-right">Actions</th>
-              </tr>
-            </thead>
-            <tbody>
-              <tr v-for="record in payments" :key="record.id">
-                <td data-label="Invoice" data-primary class="px-5 py-4 font-mono text-xs font-semibold text-gray-900">
-                  {{ record.invoice_number }}
-                  <div v-if="record.reference_number && record.reference_number !== record.invoice_number" class="mt-0.5 font-sans font-normal text-gray-500">
-                    Ref: {{ record.reference_number }}
-                  </div>
-                </td>
-                <td data-label="Organization" class="px-5 py-4 text-gray-800">{{ record.organization_name }}</td>
-                <td data-label="Plan" class="px-5 py-4 text-gray-800">{{ record.plan_name }}</td>
-                <td data-label="Amount" class="px-5 py-4 font-semibold text-gray-900">{{ formatPhp(record.amount_php) }}</td>
-                <td data-label="Method" class="px-5 py-4 text-gray-600">{{ record.method_label }}</td>
-                <td data-label="Status" class="px-5 py-4">
-                  <span :class="paymentStatusMeta(record.status).badgeClass" class="inline-flex rounded-full px-2.5 py-1 text-xs font-semibold">
-                    {{ record.status_label }}
-                  </span>
-                </td>
-                <td data-label="Actions" data-actions class="px-5 py-4">
-                  <div class="flex flex-wrap justify-end gap-2">
-                    <button v-if="record.status === 'pending'" type="button" class="btn-primary min-h-11 px-3 py-1.5 text-xs" @click="handleApprovePayment(record)">Approve</button>
-                    <button v-if="record.status === 'pending'" type="button" class="btn-secondary min-h-11 px-3 py-1.5 text-xs" @click="handleRejectPayment(record)">Void</button>
-                    <button type="button" class="btn-secondary min-h-11 px-3 py-1.5 text-xs" @click="selectedPayment = record">Details</button>
-                  </div>
-                </td>
-              </tr>
-            </tbody>
-          </table>
-        </div>
-        <PaginationControls class="platform-pagination" :page="paymentPage" :count="paymentCount" :page-size="20" :disabled="loading" @change="loadPayments" />
-      </section>
-
-      <!-- Plans Tab -->
-      <section v-else class="platform-data-panel page-card" aria-label="Monthly plans">
-        <div class="flex flex-wrap items-center justify-between gap-3 border-b border-gray-200 px-6 py-4">
+      <section class="classes-stats grid gap-4 sm:grid-cols-2 lg:grid-cols-4" aria-label="Subscription status summary">
+        <button type="button" class="stat-card classes-stat-card platform-billing-stat-btn text-left" @click="selectTab('subscriptions', 'all')">
+          <span class="classes-stat-icon" aria-hidden="true">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m5 12 4.5 4.5L19 7" /></svg>
+          </span>
           <div>
-            <h2 class="text-base font-semibold text-navy">Monthly Subscription Tiers</h2>
-            <p class="mt-0.5 text-xs text-gray-500">Define classroom, camera, and teacher limits for each monthly plan.</p>
+            <p>Active &amp; Trial</p>
+            <strong class="text-right tabular-nums">{{ activeAndTrialCount }}</strong>
+            <small>{{ subSummary.active }} active · {{ subSummary.trial }} trial</small>
           </div>
-          <button type="button" class="btn-primary" @click="openCreatePlan">+ New Plan</button>
+        </button>
+        <button type="button" class="stat-card classes-stat-card platform-billing-stat-btn text-left" :class="{ 'kpi-is-warning': pendingInvoiceCount > 0 }" @click="selectTab('payments', 'pending')">
+          <span class="classes-stat-icon" aria-hidden="true">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9" /><path d="M12 7v5l3 2" /></svg>
+          </span>
+          <div>
+            <p>Pending Invoices</p>
+            <strong class="text-right tabular-nums">{{ pendingInvoiceCount }}</strong>
+            <small>{{ pendingInvoiceCount > 0 ? 'Click to review & approve' : 'All caught up' }}</small>
+          </div>
+        </button>
+        <button type="button" class="stat-card classes-stat-card platform-billing-stat-btn text-left" :class="{ 'kpi-is-alert': atRiskCount > 0 }" @click="selectTab('subscriptions', 'at_risk')">
+          <span class="classes-stat-icon" aria-hidden="true">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 9v4m0 4h.01M10.3 3.9 2.6 17a2 2 0 0 0 1.7 3h15.4a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0Z" /></svg>
+          </span>
+          <div>
+            <p>At-Risk Schools</p>
+            <strong class="text-right tabular-nums">{{ atRiskCount }}</strong>
+            <small>{{ subSummary.past_due }} past due · {{ subSummary.suspended }} suspended</small>
+          </div>
+        </button>
+        <button type="button" class="stat-card classes-stat-card platform-billing-stat-btn text-left" @click="selectTab('payments', 'paid')">
+          <span class="classes-stat-icon" aria-hidden="true">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="6" width="18" height="12" rx="2" /><path d="M3 10h18M7 14h3" /></svg>
+          </span>
+          <div>
+            <p>Total Collected</p>
+            <strong class="text-right tabular-nums" style="font-size: clamp(1.1rem, 1.5vw, 1.45rem);">{{ formatPhp(subSummary.collected_total_php) }}</strong>
+            <small>Confirmed paid invoices</small>
+          </div>
+        </button>
+      </section>
+
+      <section class="platform-data-panel page-card overflow-hidden" aria-label="Platform billing records">
+        <div class="classes-section-switcher border-b border-gray-200 px-4 py-3" role="tablist" aria-label="Platform billing sections">
+          <div class="classes-section-tabs">
+            <button
+              type="button"
+              role="tab"
+              :aria-selected="activeTab === 'subscriptions'"
+              :class="{ active: activeTab === 'subscriptions' }"
+              @click="selectTab('subscriptions')"
+            >
+              Subscriptions <span>{{ subSummary.total }}</span>
+            </button>
+            <button
+              type="button"
+              role="tab"
+              :aria-selected="activeTab === 'payments'"
+              :class="{ active: activeTab === 'payments' }"
+              @click="selectTab('payments')"
+            >
+              Invoices &amp; Payments <span>{{ pendingInvoiceCount > 0 ? `${pendingInvoiceCount} pending` : paymentCount }}</span>
+            </button>
+            <button
+              type="button"
+              role="tab"
+              :aria-selected="activeTab === 'plans'"
+              :class="{ active: activeTab === 'plans' }"
+              @click="selectTab('plans')"
+            >
+              Monthly Plans <span>{{ plans.length }}</span>
+            </button>
+          </div>
+          <div class="flex flex-wrap gap-2">
+            <button v-if="activeTab === 'payments'" type="button" class="btn-secondary" @click="openRecordPayment(null)">Record Offline Payment</button>
+            <button v-else-if="activeTab === 'plans'" type="button" class="btn-secondary" @click="openCreatePlan">+ New Plan</button>
+          </div>
         </div>
-        <div class="responsive-data-scroll overflow-x-auto">
-          <table class="app-data-table responsive-data-table w-full text-left text-sm">
-            <thead>
-              <tr>
-                <th class="px-5 py-3">Plan</th>
-                <th class="px-5 py-3">Monthly Price</th>
-                <th class="px-5 py-3">Cycle</th>
-                <th class="px-5 py-3">Quotas (Rooms / Cams / Teachers)</th>
-                <th class="px-5 py-3">Visibility</th>
-                <th class="px-5 py-3 text-right">Actions</th>
-              </tr>
-            </thead>
-            <tbody>
-              <tr v-for="plan in plans" :key="plan.id">
-                <td data-label="Plan" data-primary class="px-5 py-4 font-semibold text-gray-900">
-                  {{ plan.name }}
-                  <div class="text-xs font-normal text-gray-500">{{ plan.code }}</div>
-                </td>
-                <td data-label="Monthly Price" class="px-5 py-4 font-semibold text-gray-900">{{ formatPhp(plan.price_php) }}</td>
-                <td data-label="Cycle" class="px-5 py-4 text-gray-600">{{ plan.duration_days }} days</td>
-                <td data-label="Quotas" class="px-5 py-4 text-gray-700">
-                  {{ plan.max_classrooms }} / {{ plan.max_cameras }} / {{ plan.max_teachers }}
-                </td>
-                <td data-label="Visibility" class="px-5 py-4">
-                  <span
-                    class="inline-flex rounded-full px-2.5 py-1 text-xs font-semibold"
-                    :class="plan.is_active ? 'bg-emerald-50 text-emerald-700' : 'bg-gray-100 text-gray-600'"
-                  >
-                    {{ plan.is_active ? (plan.is_public ? 'Active · Public' : 'Active · Private') : 'Inactive' }}
-                  </span>
-                </td>
-                <td data-label="Actions" data-actions class="px-5 py-4 text-right">
-                  <button type="button" class="btn-secondary min-h-11 px-3 py-1.5 text-xs" @click="openEditPlan(plan)">Edit Plan</button>
-                </td>
-              </tr>
-            </tbody>
-          </table>
+
+        <div v-if="loading" class="p-10 text-center text-sm text-gray-500">Loading platform billing…</div>
+
+        <!-- Subscriptions Tab -->
+        <div v-else-if="activeTab === 'subscriptions'" role="tabpanel" aria-label="Organization subscriptions">
+          <div class="platform-filter-panel platform-organization-filters" role="group" aria-label="Subscription filters">
+            <label class="platform-filter-field">
+              <span>Search</span>
+              <span class="platform-search-field">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="11" cy="11" r="7" /><path d="m16 16 4 4" /></svg>
+                <input v-model="subSearch" type="search" placeholder="School name, code, or plan…" />
+              </span>
+            </label>
+            <label class="platform-filter-field">
+              <span>Status</span>
+              <select v-model="subStatus">
+                <option value="all">All statuses</option>
+                <option value="active">Active</option>
+                <option value="trial">Trial</option>
+                <option value="at_risk">Past Due or Suspended</option>
+                <option value="past_due">Past Due</option>
+                <option value="suspended">Suspended</option>
+              </select>
+            </label>
+          </div>
+
+          <div v-if="!subscriptions.length" class="p-10 text-center text-sm text-gray-500">No organization subscriptions match these filters.</div>
+          <div v-else class="responsive-data-scroll overflow-x-auto">
+            <table class="app-data-table responsive-data-table w-full text-left text-sm">
+              <thead>
+                <tr>
+                  <th class="px-5 py-3">Organization</th>
+                  <th class="px-5 py-3">Plan</th>
+                  <th class="px-5 py-3">Usage (Rooms / Cams / Teachers)</th>
+                  <th class="px-5 py-3">Renewal</th>
+                  <th class="px-5 py-3">Status</th>
+                  <th class="px-5 py-3 text-right">Actions</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr v-for="sub in subscriptions" :key="sub.id">
+                  <td data-label="Organization" data-primary class="px-5 py-4 font-semibold text-gray-900">
+                    {{ sub.organization_name }}
+                    <div class="text-xs font-normal text-gray-500">{{ sub.organization_code }}</div>
+                  </td>
+                  <td data-label="Plan" class="px-5 py-4 text-gray-800">
+                    <div class="font-semibold">{{ sub.plan.name }}</div>
+                    <div class="text-xs text-gray-500">{{ formatPhp(sub.plan.price_php) }} / mo</div>
+                  </td>
+                  <td data-label="Usage" class="px-5 py-4 text-xs text-gray-700">
+                    {{ sub.usage.classrooms.used }}/{{ sub.usage.classrooms.limit }} rooms ·
+                    {{ sub.usage.cameras.used }}/{{ sub.usage.cameras.limit }} cams ·
+                    {{ sub.usage.teachers.used }}/{{ sub.usage.teachers.limit }} teachers
+                  </td>
+                  <td data-label="Renewal" class="px-5 py-4 text-xs text-gray-600">
+                    {{ formatBillingDate(sub.current_period_end) }}
+                    <div v-if="sub.days_remaining >= 0">{{ sub.days_remaining }} day(s) left</div>
+                    <div v-else class="text-amber-700">{{ Math.abs(sub.days_remaining) }} day(s) overdue</div>
+                  </td>
+                  <td data-label="Status" class="px-5 py-4">
+                    <span :class="subscriptionStatusMeta(sub.status).badgeClass" class="inline-flex rounded-full px-2.5 py-1 text-xs font-semibold">
+                      {{ sub.status_label }}
+                    </span>
+                  </td>
+                  <td data-label="Actions" data-actions class="px-5 py-4">
+                    <div class="platform-row-actions">
+                      <button type="button" class="platform-action-button" @click="openManageSub(sub)">Manage</button>
+                      <button type="button" class="platform-action-button" @click="openRecordPayment(sub)">Record Payment</button>
+                    </div>
+                  </td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
+
+        <!-- Payments Tab -->
+        <div v-else-if="activeTab === 'payments'" role="tabpanel" aria-label="Invoices and payments">
+          <div class="platform-filter-panel platform-admin-filters" role="group" aria-label="Payment filters">
+            <label class="platform-filter-field">
+              <span>Search</span>
+              <span class="platform-search-field">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="11" cy="11" r="7" /><path d="m16 16 4 4" /></svg>
+                <input v-model="paymentSearch" type="search" placeholder="Invoice #, reference, or school…" />
+              </span>
+            </label>
+            <label class="platform-filter-field">
+              <span>Status</span>
+              <select v-model="paymentStatus">
+                <option value="all">All statuses</option>
+                <option value="pending">Pending approval</option>
+                <option value="paid">Paid</option>
+                <option value="void">Void</option>
+                <option value="failed">Failed</option>
+              </select>
+            </label>
+            <label class="platform-filter-field">
+              <span>Method</span>
+              <select v-model="paymentMethod">
+                <option value="all">All methods</option>
+                <option value="stripe">Stripe Online / Card</option>
+                <option value="institutional_invoice">Institutional Invoice / PO</option>
+                <option value="admin_grant">System Admin Grant</option>
+              </select>
+            </label>
+          </div>
+
+          <div v-if="!payments.length" class="p-10 text-center text-sm text-gray-500">No payment records match these filters.</div>
+          <div v-else class="responsive-data-scroll overflow-x-auto">
+            <table class="app-data-table responsive-data-table w-full text-left text-sm">
+              <thead>
+                <tr>
+                  <th class="px-5 py-3">Invoice</th>
+                  <th class="px-5 py-3">Organization</th>
+                  <th class="px-5 py-3">Plan</th>
+                  <th class="px-5 py-3">Amount</th>
+                  <th class="px-5 py-3">Method</th>
+                  <th class="px-5 py-3">Status</th>
+                  <th class="px-5 py-3 text-right">Actions</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr v-for="record in payments" :key="record.id">
+                  <td data-label="Invoice" data-primary class="px-5 py-4 font-mono text-xs font-semibold text-gray-900">
+                    {{ record.invoice_number }}
+                    <div v-if="record.reference_number && record.reference_number !== record.invoice_number" class="mt-0.5 font-sans font-normal text-gray-500">
+                      Ref: {{ record.reference_number }}
+                    </div>
+                  </td>
+                  <td data-label="Organization" class="px-5 py-4 text-gray-800">{{ record.organization_name }}</td>
+                  <td data-label="Plan" class="px-5 py-4 text-gray-800">{{ record.plan_name }}</td>
+                  <td data-label="Amount" class="px-5 py-4 font-semibold tabular-nums text-gray-900">{{ formatPhp(record.amount_php) }}</td>
+                  <td data-label="Method" class="px-5 py-4 text-gray-600">{{ record.method_label }}</td>
+                  <td data-label="Status" class="px-5 py-4">
+                    <span :class="paymentStatusMeta(record.status).badgeClass" class="inline-flex rounded-full px-2.5 py-1 text-xs font-semibold">
+                      {{ record.status_label }}
+                    </span>
+                  </td>
+                  <td data-label="Actions" data-actions class="px-5 py-4">
+                    <div class="platform-row-actions">
+                      <button v-if="record.status === 'pending'" type="button" class="btn-primary min-h-10 px-3.5 py-1.5 text-xs" @click="handleApprovePayment(record)">Approve</button>
+                      <button v-if="record.status === 'pending'" type="button" class="platform-action-button is-alert" @click="handleRejectPayment(record)">Void</button>
+                      <button type="button" class="platform-action-button" @click="selectedPayment = record">Details</button>
+                    </div>
+                  </td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+          <PaginationControls class="platform-pagination" :page="paymentPage" :count="paymentCount" :page-size="20" :disabled="loading" @change="loadPayments" />
+        </div>
+
+        <!-- Plans Tab -->
+        <div v-else role="tabpanel" aria-label="Monthly plans">
+          <div class="flex flex-wrap items-center justify-between gap-3 border-b border-gray-200 px-6 py-4">
+            <div>
+              <h2 class="text-base font-semibold text-navy">Monthly Subscription Tiers</h2>
+              <p class="mt-0.5 text-xs text-gray-500">Define classroom, camera, and teacher limits for each monthly plan.</p>
+            </div>
+            <button type="button" class="btn-primary" @click="openCreatePlan">+ New Plan</button>
+          </div>
+          <div class="responsive-data-scroll overflow-x-auto">
+            <table class="app-data-table responsive-data-table w-full text-left text-sm">
+              <thead>
+                <tr>
+                  <th class="px-5 py-3">Plan</th>
+                  <th class="px-5 py-3">Monthly Price</th>
+                  <th class="px-5 py-3">Cycle</th>
+                  <th class="px-5 py-3">Quotas (Rooms / Cams / Teachers)</th>
+                  <th class="px-5 py-3">Visibility</th>
+                  <th class="px-5 py-3 text-right">Actions</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr v-for="plan in plans" :key="plan.id">
+                  <td data-label="Plan" data-primary class="px-5 py-4 font-semibold text-gray-900">
+                    {{ plan.name }}
+                    <div class="text-xs font-normal text-gray-500">{{ plan.code }}</div>
+                  </td>
+                  <td data-label="Monthly Price" class="px-5 py-4 font-semibold tabular-nums text-gray-900">{{ formatPhp(plan.price_php) }}</td>
+                  <td data-label="Cycle" class="px-5 py-4 text-gray-600">{{ plan.duration_days }} days</td>
+                  <td data-label="Quotas" class="px-5 py-4 tabular-nums text-gray-700">
+                    {{ plan.max_classrooms }} / {{ plan.max_cameras }} / {{ plan.max_teachers }}
+                  </td>
+                  <td data-label="Visibility" class="px-5 py-4">
+                    <span
+                      class="inline-flex rounded-full px-2.5 py-1 text-xs font-semibold"
+                      :class="plan.is_active ? 'bg-emerald-50 text-emerald-700' : 'bg-gray-100 text-gray-600'"
+                    >
+                      {{ plan.is_active ? (plan.is_public ? 'Active · Public' : 'Active · Private') : 'Inactive' }}
+                    </span>
+                  </td>
+                  <td data-label="Actions" data-actions class="px-5 py-4">
+                    <div class="platform-row-actions">
+                      <button type="button" class="platform-action-button" @click="openEditPlan(plan)">Edit Plan</button>
+                    </div>
+                  </td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
         </div>
       </section>
     </div>

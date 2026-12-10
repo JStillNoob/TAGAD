@@ -57,6 +57,7 @@ const options = ref({ camera_positions: [], camera_statuses: [], summary: {} })
 const loading = ref(true)
 const saving = ref(false)
 const pageError = ref('')
+const pageSuccess = ref('')
 const formError = ref('')
 const fieldErrors = ref({})
 const search = ref('')
@@ -632,12 +633,17 @@ async function saveClassroom() {
     capacity: classroomForm.capacity === '' ? null : Number(classroomForm.capacity),
   }
   try {
-    isEditing.value
+    const editing = isEditing.value
+    const roomLabel = payload.room_code
+    editing
       ? await updateClassroom(editingId.value, payload)
       : await createClassroom(payload)
-    if (!isEditing.value) classroomPage.value = 1
+    if (!editing) classroomPage.value = 1
     await Promise.all([refreshClassroomCounts(), refreshClassManagementOptions()])
     modal.value = null
+    pageSuccess.value = editing
+      ? `Updated classroom ${roomLabel}.`
+      : `Created classroom ${roomLabel}.`
   } catch (error) {
     formError.value = error.message
     fieldErrors.value = error.fields || {}
@@ -657,12 +663,17 @@ async function saveSubject() {
       classroom: Number(subjectForm.classroom),
       teacher: Number(subjectForm.teacher),
     }
-    isEditing.value
+    const editing = isEditing.value
+    const subjectLabel = `${payload.subject_code} (${payload.subject_name})`
+    editing
       ? await updateSubject(editingId.value, payload)
       : await createSubject(payload)
-    if (!isEditing.value) subjectPage.value = 1
+    if (!editing) subjectPage.value = 1
     await Promise.all([refreshClassroomCounts(), refreshSubjectPage()])
     modal.value = null
+    pageSuccess.value = editing
+      ? `Updated subject ${subjectLabel}.`
+      : `Created subject ${subjectLabel}.`
   } catch (error) {
     formError.value = error.message
     fieldErrors.value = error.fields || {}
@@ -682,11 +693,16 @@ async function saveCamera() {
       classroom: Number(cameraForm.classroom),
       ip_address: cameraForm.ip_address || null,
     }
-    isEditing.value
+    const editing = isEditing.value
+    const cameraLabel = payload.camera_name
+    editing
       ? await updateCamera(editingId.value, payload)
       : await createCamera(payload)
     await Promise.all([refreshClassroomCounts(), refreshCameraPage()])
     modal.value = null
+    pageSuccess.value = editing
+      ? `Updated camera ${cameraLabel}.`
+      : `Added camera ${cameraLabel}.`
   } catch (error) {
     formError.value = error.message
     fieldErrors.value = error.fields || {}
@@ -726,8 +742,15 @@ async function saveQuickSetup() {
 
   try {
     await createQuickSetup(payload)
+    const roomSummary = quickForm.mode === 'existing'
+      ? (quickClassroomDetails.value?.room_code || 'selected classroom')
+      : quickForm.room_code
+    const subjectSummary = quickForm.include_subject && quickForm.subject_code
+      ? ` and subject ${quickForm.subject_code}`
+      : ''
     modal.value = null
     await loadPage()
+    pageSuccess.value = `Quick setup saved for ${roomSummary} with ${selectedCameras.length} camera(s)${subjectSummary}.`
   } catch (error) {
     formError.value = error.message
     fieldErrors.value = error.fields || {}
@@ -844,6 +867,7 @@ async function removeClassroom(classroom) {
   })
   if (!confirmed) return
   pageError.value = ''
+  pageSuccess.value = ''
   try {
     await deleteClassroom(classroom.id)
     classrooms.value = classrooms.value.filter((item) => item.id !== classroom.id)
@@ -851,6 +875,7 @@ async function removeClassroom(classroom) {
     const finalPage = Math.max(1, Math.ceil(classroomCount.value / pageSize))
     classroomPage.value = Math.min(classroomPage.value, finalPage)
     await Promise.all([refreshClassroomCounts(), refreshClassManagementOptions()])
+    pageSuccess.value = `Archived classroom ${classroom.room_code}. Historical records remain available.`
   } catch (error) {
     pageError.value = error.message
   }
@@ -858,9 +883,11 @@ async function removeClassroom(classroom) {
 
 async function restoreArchivedClassroom(classroom) {
   pageError.value = ''
+  pageSuccess.value = ''
   try {
     await restoreClassroom(classroom.id)
     await Promise.all([refreshClassroomCounts(), refreshClassManagementOptions()])
+    pageSuccess.value = `Restored classroom ${classroom.room_code} to active records.`
   } catch (error) {
     pageError.value = error.message
   }
@@ -874,12 +901,14 @@ async function removeSubject(subject) {
   })
   if (!confirmed) return
   pageError.value = ''
+  pageSuccess.value = ''
   try {
     await deleteSubject(subject.id)
     subjectCount.value = Math.max(0, subjectCount.value - 1)
     const finalPage = Math.max(1, Math.ceil(subjectCount.value / pageSize))
     subjectPage.value = Math.min(subjectPage.value, finalPage)
     await Promise.all([refreshClassroomCounts(), refreshSubjectPage()])
+    pageSuccess.value = `Archived subject ${subject.subject_code}. Its sessions and analytics remain available.`
   } catch (error) {
     pageError.value = error.message
   }
@@ -887,9 +916,11 @@ async function removeSubject(subject) {
 
 async function restoreArchivedSubject(subject) {
   pageError.value = ''
+  pageSuccess.value = ''
   try {
     await restoreSubject(subject.id)
     await Promise.all([refreshClassroomCounts(), refreshSubjectPage()])
+    pageSuccess.value = `Restored subject ${subject.subject_code} to active records.`
   } catch (error) {
     pageError.value = error.message
   }
@@ -903,12 +934,14 @@ async function removeCamera(camera) {
   })
   if (!confirmed) return
   pageError.value = ''
+  pageSuccess.value = ''
   try {
     await deleteCamera(camera.id)
     cameraCount.value = Math.max(0, cameraCount.value - 1)
     const finalPage = Math.max(1, Math.ceil(cameraCount.value / pageSize))
     cameraPage.value = Math.min(cameraPage.value, finalPage)
     await Promise.all([refreshClassroomCounts(), refreshCameraPage()])
+    pageSuccess.value = `Archived camera ${camera.camera_name}. Historical sessions remain available.`
   } catch (error) {
     pageError.value = error.message
   }
@@ -916,9 +949,11 @@ async function removeCamera(camera) {
 
 async function restoreArchivedCamera(camera) {
   pageError.value = ''
+  pageSuccess.value = ''
   try {
     await restoreCamera(camera.id)
     await Promise.all([refreshClassroomCounts(), refreshCameraPage()])
+    pageSuccess.value = `Restored camera ${camera.camera_name} to active records.`
   } catch (error) {
     pageError.value = error.message
   }
@@ -963,353 +998,362 @@ onUnmounted(() => clearTimeout(classroomSearchTimer))
         </ol>
       </nav>
 
-      <div v-if="pageError" class="rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700" role="alert">{{ pageError }}</div>
+      <div v-if="pageError" class="flex items-center justify-between gap-3 rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700" role="alert">
+        <span>{{ pageError }}</span>
+        <button type="button" class="text-xs font-semibold underline flex-shrink-0" @click="pageError = ''">Dismiss</button>
+      </div>
+      <div v-if="pageSuccess" class="flex items-center justify-between gap-3 rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm text-emerald-800" role="status" aria-live="polite">
+        <span>{{ pageSuccess }}</span>
+        <button type="button" class="text-xs font-semibold underline flex-shrink-0" @click="pageSuccess = ''">Dismiss</button>
+      </div>
 
-      <div v-if="canManage && !['schedule', 'stations'].includes(activeSection)" class="classes-stats grid grid-cols-2 lg:grid-cols-4 gap-4">
-        <div class="stat-card classes-stat-card"><span class="classes-stat-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M3 21h18M5 21V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2v16M9 7h2m2 0h2M9 11h2m2 0h2M9 15h6" /></svg></span><div><p>Classrooms</p><strong class="text-right">{{ classroomCount }}</strong><small>Accessible records</small></div></div>
-        <div class="stat-card classes-stat-card"><span class="classes-stat-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M4 5.5A2.5 2.5 0 0 1 6.5 3H11v16H6.5A2.5 2.5 0 0 0 4 21.5v-16Zm16 0A2.5 2.5 0 0 0 17.5 3H13v16h4.5a2.5 2.5 0 0 1 2.5 2.5v-16Z" /></svg></span><div><p>Subjects</p><strong class="text-right">{{ subjectCount }}</strong><small>Accessible records</small></div></div>
+      <div v-if="canManage && !['schedule', 'stations'].includes(activeSection)" class="classes-stats grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+        <div class="stat-card classes-stat-card"><span class="classes-stat-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M3 21h18M5 21V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2v16M9 7h2m2 0h2M9 11h2m2 0h2M9 15h6" /></svg></span><div><p>Classrooms</p><strong class="text-right">{{ classroomCount }}</strong><small>{{ lifecycleFilter === 'archived' ? 'Archived rooms' : lifecycleFilter === 'all' ? 'All classroom records' : 'Active classrooms' }}</small></div></div>
+        <div class="stat-card classes-stat-card"><span class="classes-stat-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M4 5.5A2.5 2.5 0 0 1 6.5 3H11v16H6.5A2.5 2.5 0 0 0 4 21.5v-16Zm16 0A2.5 2.5 0 0 0 17.5 3H13v16h4.5a2.5 2.5 0 0 1 2.5 2.5v-16Z" /></svg></span><div><p>Subjects</p><strong class="text-right">{{ subjectCount }}</strong><small>{{ lifecycleFilter === 'archived' ? 'Archived subjects' : lifecycleFilter === 'all' ? 'All subject records' : 'Active subjects' }}</small></div></div>
         <div class="stat-card classes-stat-card"><span class="classes-stat-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M4 20v-7h16v7M7 13V8h10v5M8 20v-3m8 3v-3M7 4h10" /></svg></span><div><p>Seats</p><strong class="text-right">{{ totalCapacity }}</strong><small>Combined room capacity</small></div></div>
         <div class="stat-card classes-stat-card"><span class="classes-stat-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="3" y="6" width="13" height="12" rx="2" /><path d="m16 10 5-3v10l-5-3" /></svg></span><div><p>Cameras</p><strong class="text-right">{{ cameraCount }}</strong><small>Configured sources</small></div></div>
       </div>
 
-      <div class="classes-section-switcher page-card" role="tablist" aria-label="Class management sections">
-        <div class="classes-section-tabs">
-          <button v-for="section in sections" :id="`${section.id}-tab`" :key="section.id" type="button" role="tab" :aria-selected="activeSection === section.id" :aria-controls="`${section.id}-panel`" :class="{ active: activeSection === section.id }" @click="selectSection(section.id)">{{ section.label }} <span v-if="section.count !== undefined">{{ section.count }}</span></button>
-        </div>
-        <label v-if="!['schedule', 'stations', 'my_schedule'].includes(activeSection)" class="classes-section-search"><span class="sr-only">Search the selected records</span><input v-model="search" type="search" placeholder="Search records…"></label>
-      </div>
-
-      <ClassSchedulePanel v-if="activeSection === 'schedule' && canSchedule" />
-      <EdgeStationsPanel v-if="activeSection === 'stations' && canSchedule" :classrooms="classrooms" />
-      <TeacherSchedulePanel v-if="activeSection === 'my_schedule' && isTeacher" @go-subjects="selectSection('subjects')" />
-
-      <section v-if="activeSection === 'subjects'" id="subjects-panel" class="page-card classes-panel overflow-hidden" role="tabpanel" aria-labelledby="subjects-tab subjects-title">
-        <div class="classes-panel-heading classes-panel-header">
-          <div>
-            <h2 id="subjects-title" class="font-bold text-gray-900">{{ canManage ? 'Subjects' : 'My Subjects' }}</h2>
-            <p class="text-xs text-gray-500 mt-1">{{ canManage ? 'On-demand and term classes assigned to teachers. Filter by classroom or teacher, or sort any column.' : 'Subjects assigned to your account. Open any active subject to launch a live session.' }}</p>
+      <div class="platform-data-panel page-card overflow-hidden">
+        <div class="classes-section-switcher border-b border-gray-200 px-4 py-3" role="tablist" aria-label="Class management sections">
+          <div class="classes-section-tabs">
+            <button v-for="section in sections" :id="`${section.id}-tab`" :key="section.id" type="button" role="tab" :aria-selected="activeSection === section.id" :aria-controls="`${section.id}-panel`" :class="{ active: activeSection === section.id }" @click="selectSection(section.id)">{{ section.label }} <span v-if="section.count !== undefined">{{ section.count }}</span></button>
           </div>
-          <div v-if="canManage" class="classes-panel-actions">
-            <span class="classes-count-pill">{{ subjectCount }} {{ subjectCount === 1 ? 'subject' : 'subjects' }}</span>
-            <button type="button" class="btn-secondary justify-center disabled:opacity-50" :disabled="lifecycleFilter !== 'active' || !classroomFilterOptions.length" @click="openSubjectCreate()">+ Add Subject</button>
-          </div>
+          <label v-if="!['schedule', 'stations', 'my_schedule'].includes(activeSection)" class="classes-section-search"><span class="sr-only">Search the selected records</span><input v-model="search" type="search" placeholder="Search records…"></label>
         </div>
-        <div v-if="canManage" class="classes-table-filters">
-          <label class="classes-filter-field">
-            <span>Records</span>
-            <select v-model="lifecycleFilter" aria-label="Filter subject records">
-              <option value="active">Active</option>
-              <option value="archived">Archived</option>
-              <option value="all">All</option>
-            </select>
-          </label>
-          <label class="classes-filter-field">
-            <span>Classroom</span>
-            <select v-model="subjectFilters.classroom" aria-label="Filter subjects by classroom">
-              <option value="">All classrooms</option>
-              <option v-for="room in classroomFilterOptions" :key="room.id" :value="String(room.id)">{{ room.room_code || room.label }}</option>
-            </select>
-          </label>
-          <label class="classes-filter-field">
-            <span>Teacher</span>
-            <select v-model="subjectFilters.teacher" aria-label="Filter subjects by teacher">
-              <option value="">All teachers</option>
-              <option v-for="teacher in filterTeachers" :key="teacher.id" :value="String(teacher.id)">{{ teacher.label }}</option>
-            </select>
-          </label>
-          <button v-if="hasSubjectFilters" type="button" class="classes-filter-reset" @click="resetSubjectFilters">Reset</button>
-        </div>
-        <div v-if="loading" class="p-10 text-center text-sm text-gray-500">Loading classes…</div>
-        <div v-else-if="!filteredSubjects.length" class="p-10 text-center text-sm text-gray-500">
-          No subjects match the current view.
-          <button v-if="canManage && hasSubjectFilters" type="button" class="ml-2 font-semibold text-indigo-700 underline" @click="resetSubjectFilters">Reset filters</button>
-        </div>
-        <div v-else-if="canManage" class="responsive-data-scroll overflow-x-auto">
-          <table class="app-data-table responsive-data-table classes-data-table w-full text-left text-sm">
-            <thead class="bg-gray-50 text-xs uppercase text-gray-500">
-              <tr>
-                <th class="px-5 py-3" :aria-sort="sortDirection(subjectFilters.ordering, 'subject_code')">
-                  <button type="button" class="classes-sort-btn" :class="{ active: sortDirection(subjectFilters.ordering, 'subject_code') !== 'none' }" @click="toggleSubjectSort('subject_code')">Subject <span aria-hidden="true">{{ sortArrow(subjectFilters.ordering, 'subject_code') }}</span></button>
-                </th>
-                <th class="px-5 py-3" :aria-sort="sortDirection(subjectFilters.ordering, 'classroom')">
-                  <button type="button" class="classes-sort-btn" :class="{ active: sortDirection(subjectFilters.ordering, 'classroom') !== 'none' }" @click="toggleSubjectSort('classroom')">Classroom <span aria-hidden="true">{{ sortArrow(subjectFilters.ordering, 'classroom') }}</span></button>
-                </th>
-                <th class="px-5 py-3" :aria-sort="sortDirection(subjectFilters.ordering, 'teacher')">
-                  <button type="button" class="classes-sort-btn" :class="{ active: sortDirection(subjectFilters.ordering, 'teacher') !== 'none' }" @click="toggleSubjectSort('teacher')">Teacher <span aria-hidden="true">{{ sortArrow(subjectFilters.ordering, 'teacher') }}</span></button>
-                </th>
-                <th class="px-5 py-3" :aria-sort="sortDirection(subjectFilters.ordering, 'session_count')">
-                  <button type="button" class="classes-sort-btn" :class="{ active: sortDirection(subjectFilters.ordering, 'session_count') !== 'none' }" @click="toggleSubjectSort('session_count')">Sessions <span aria-hidden="true">{{ sortArrow(subjectFilters.ordering, 'session_count') }}</span></button>
-                </th>
-                <th v-if="isSystemAdmin" class="px-5 py-3">Organization</th>
-                <th class="px-5 py-3 text-right">Actions</th>
-              </tr>
-            </thead>
-            <tbody class="divide-y divide-gray-100">
-              <tr v-for="subject in filteredSubjects" :key="subject.id">
-                <td data-label="Subject" data-primary class="px-5 py-4">
-                  <div class="classes-subject-cell">
-                    <div class="flex flex-wrap items-center gap-1.5">
-                      <span class="rounded-md bg-indigo-50 px-2 py-0.5 text-xs font-bold text-indigo-700">{{ subject.subject_code }}</span>
-                      <span v-if="subject.section" class="rounded-md bg-slate-100 px-2 py-0.5 text-xs font-medium text-slate-600">{{ subject.section }}</span>
-                      <span v-if="subject.is_archived" class="rounded bg-gray-100 px-2 py-0.5 text-xs text-gray-600">Archived</span>
-                    </div>
-                    <strong class="text-sm font-semibold text-gray-900">{{ subject.subject_name }}</strong>
-                  </div>
-                </td>
-                <td data-label="Classroom" class="px-5 py-4 text-gray-600">
-                  <span class="font-medium text-gray-800">{{ subject.classroom_room_code }}</span>
-                  <span v-if="subject.building" class="block text-xs text-gray-500">{{ subject.building }}</span>
-                </td>
-                <td data-label="Teacher" class="px-5 py-4 text-gray-700">{{ subject.teacher_name }}</td>
-                <td data-label="Sessions" class="px-5 py-4 text-gray-600">{{ subject.session_count }}</td>
-                <td v-if="isSystemAdmin" data-label="Organization" class="px-5 py-4 text-gray-600">{{ subject.organization_name }}</td>
-                <td data-label="Actions" data-actions class="px-5 py-4">
-                  <div class="flex flex-wrap justify-end gap-2">
-                    <RouterLink v-if="!subject.is_archived" :to="`/session?subject=${subject.id}`" class="rounded-lg border border-indigo-200 px-3 py-1.5 text-xs font-semibold text-indigo-700 hover:bg-indigo-50">Start Session</RouterLink>
-                    <button v-if="!subject.is_archived" type="button" class="rounded-lg border border-gray-300 px-3 py-1.5 text-xs font-semibold hover:bg-gray-50" @click="openSubjectEdit(subject)">Edit</button>
-                    <button v-if="!subject.is_archived" type="button" class="rounded-lg border border-amber-200 px-3 py-1.5 text-xs font-semibold text-amber-700 hover:bg-amber-50" @click="removeSubject(subject)">Archive</button>
-                    <button v-else type="button" class="rounded-lg border border-emerald-200 px-3 py-1.5 text-xs font-semibold text-emerald-700 hover:bg-emerald-50" @click="restoreArchivedSubject(subject)">Restore</button>
-                  </div>
-                </td>
-              </tr>
-            </tbody>
-          </table>
-        </div>
-        <div v-else class="grid gap-5 p-5 md:grid-cols-2 xl:grid-cols-3">
-          <article v-for="subject in filteredSubjects" :key="subject.id" class="classes-subject-card rounded-xl border border-gray-200 p-5">
-            <div class="flex items-start justify-between gap-3">
-              <div><span class="rounded-md bg-indigo-50 px-2 py-1 text-xs font-bold text-indigo-700">{{ subject.subject_code }}</span><span v-if="subject.is_archived" class="ml-2 rounded-md bg-gray-100 px-2 py-1 text-xs font-semibold text-gray-600">Archived</span><h3 class="mt-3 font-bold text-gray-900">{{ subject.subject_name }}</h3></div>
+
+        <ClassSchedulePanel v-if="activeSection === 'schedule' && canSchedule" />
+        <EdgeStationsPanel v-if="activeSection === 'stations' && canSchedule" :classrooms="classrooms" />
+        <TeacherSchedulePanel v-if="activeSection === 'my_schedule' && isTeacher" @go-subjects="selectSection('subjects')" />
+
+        <section v-if="activeSection === 'subjects'" id="subjects-panel" class="classes-panel overflow-hidden" role="tabpanel" aria-labelledby="subjects-tab subjects-title">
+          <div class="classes-panel-heading classes-panel-header">
+            <div>
+              <h2 id="subjects-title" class="font-bold text-gray-900">{{ canManage ? 'Subjects' : 'My Subjects' }}</h2>
+              <p class="text-xs text-gray-500 mt-1">{{ canManage ? 'On-demand and term classes assigned to teachers. Filter by classroom or teacher, or sort any column.' : 'Subjects assigned to your account. Open any active subject to launch a live session.' }}</p>
             </div>
-            <dl class="mt-4 space-y-2 text-sm">
-              <div class="flex justify-between gap-3"><dt class="text-gray-500">Teacher</dt><dd class="font-medium text-gray-800 text-right">{{ subject.teacher_name }}</dd></div>
-              <div class="flex justify-between gap-3"><dt class="text-gray-500">Classroom</dt><dd class="font-medium text-gray-800 text-right">{{ subject.classroom_room_code }}<span v-if="subject.building">, {{ subject.building }}</span></dd></div>
-              <div class="flex justify-between gap-3"><dt class="text-gray-500">Sessions</dt><dd class="font-medium text-gray-800">{{ subject.session_count }}</dd></div>
-            </dl>
-            <RouterLink v-if="!subject.is_archived" :to="`/session?subject=${subject.id}`" class="btn-secondary mt-5 w-full justify-center">Start Session</RouterLink>
-          </article>
-        </div>
-        <PaginationControls :page="subjectPage" :count="subjectCount" :page-size="pageSize" :disabled="loading || subjectPageLoading" @change="changeSubjectPage" />
-      </section>
-
-      <section v-if="activeSection === 'classrooms' && canManage" id="classrooms-panel" class="page-card classes-panel overflow-hidden" role="tabpanel" aria-labelledby="classrooms-tab classrooms-title">
-        <div class="classes-panel-heading classes-panel-header">
-          <div>
-            <h2 id="classrooms-title" class="font-bold text-gray-900">Classrooms</h2>
-            <p class="text-xs text-gray-500 mt-1">Create rooms, track readiness, and click a room’s camera or subject count to inspect its linked records.</p>
+            <div v-if="canManage" class="classes-panel-actions">
+              <span class="classes-count-pill">{{ subjectCount }} {{ subjectCount === 1 ? 'subject' : 'subjects' }}</span>
+              <button type="button" class="btn-secondary justify-center disabled:opacity-50" :disabled="lifecycleFilter !== 'active' || !classroomFilterOptions.length" @click="openSubjectCreate()">+ Add Subject</button>
+            </div>
           </div>
-          <div class="classes-panel-actions">
-            <span class="classes-count-pill">{{ classroomCount }} {{ classroomCount === 1 ? 'room' : 'rooms' }}</span>
-            <button type="button" class="btn-secondary justify-center" @click="openClassroomCreate">+ Add Classroom</button>
+          <div v-if="canManage" class="classes-table-filters">
+            <label class="classes-filter-field">
+              <span>Records</span>
+              <select v-model="lifecycleFilter" aria-label="Filter subject records">
+                <option value="active">Active</option>
+                <option value="archived">Archived</option>
+                <option value="all">All</option>
+              </select>
+            </label>
+            <label class="classes-filter-field">
+              <span>Classroom</span>
+              <select v-model="subjectFilters.classroom" aria-label="Filter subjects by classroom">
+                <option value="">All classrooms</option>
+                <option v-for="room in classroomFilterOptions" :key="room.id" :value="String(room.id)">{{ room.room_code || room.label }}</option>
+              </select>
+            </label>
+            <label class="classes-filter-field">
+              <span>Teacher</span>
+              <select v-model="subjectFilters.teacher" aria-label="Filter subjects by teacher">
+                <option value="">All teachers</option>
+                <option v-for="teacher in filterTeachers" :key="teacher.id" :value="String(teacher.id)">{{ teacher.label }}</option>
+              </select>
+            </label>
+            <button v-if="hasSubjectFilters" type="button" class="classes-filter-reset" @click="resetSubjectFilters">Reset</button>
           </div>
-        </div>
-        <div class="classes-table-filters">
-          <label class="classes-filter-field">
-            <span>Records</span>
-            <select v-model="lifecycleFilter" aria-label="Filter classroom records">
-              <option value="active">Active</option>
-              <option value="archived">Archived</option>
-              <option value="all">All</option>
-            </select>
-          </label>
-          <label class="classes-filter-field">
-            <span>Readiness</span>
-            <select v-model="classroomFilters.readiness" aria-label="Filter classrooms by readiness">
-              <option value="">All readiness</option>
-              <option value="ready">Ready</option>
-              <option value="camera">Needs camera</option>
-              <option value="subject">Needs subject</option>
-              <option value="setup">Needs setup</option>
-            </select>
-          </label>
-          <button v-if="hasClassroomFilters" type="button" class="classes-filter-reset" @click="resetClassroomFilters">Reset</button>
-        </div>
-        <div v-if="!loading && !filteredClassrooms.length" class="p-10 text-center text-sm text-gray-500">
-          No classrooms match the current view.
-          <button v-if="hasClassroomFilters" type="button" class="ml-2 font-semibold text-indigo-700 underline" @click="resetClassroomFilters">Reset filters</button>
-        </div>
-        <div v-else class="responsive-data-scroll overflow-x-auto">
-          <table class="app-data-table responsive-data-table classes-data-table w-full text-left text-sm">
-            <thead class="bg-gray-50 text-xs uppercase text-gray-500">
-              <tr>
-                <th class="px-5 py-3" :aria-sort="sortDirection(classroomFilters.ordering, 'room_code')">
-                  <button type="button" class="classes-sort-btn" :class="{ active: sortDirection(classroomFilters.ordering, 'room_code') !== 'none' }" @click="toggleClassroomSort('room_code')">Room <span aria-hidden="true">{{ sortArrow(classroomFilters.ordering, 'room_code') }}</span></button>
-                </th>
-                <th class="px-5 py-3" :aria-sort="sortDirection(classroomFilters.ordering, 'building')">
-                  <button type="button" class="classes-sort-btn" :class="{ active: sortDirection(classroomFilters.ordering, 'building') !== 'none' }" @click="toggleClassroomSort('building')">Building <span aria-hidden="true">{{ sortArrow(classroomFilters.ordering, 'building') }}</span></button>
-                </th>
-                <th class="px-5 py-3" :aria-sort="sortDirection(classroomFilters.ordering, 'capacity')">
-                  <button type="button" class="classes-sort-btn" :class="{ active: sortDirection(classroomFilters.ordering, 'capacity') !== 'none' }" @click="toggleClassroomSort('capacity')">Capacity <span aria-hidden="true">{{ sortArrow(classroomFilters.ordering, 'capacity') }}</span></button>
-                </th>
-                <th class="px-5 py-3" :aria-sort="sortDirection(classroomFilters.ordering, 'subject_count')">
-                  <button type="button" class="classes-sort-btn" :class="{ active: sortDirection(classroomFilters.ordering, 'subject_count') !== 'none' }" @click="toggleClassroomSort('subject_count')">Subjects <span aria-hidden="true">{{ sortArrow(classroomFilters.ordering, 'subject_count') }}</span></button>
-                </th>
-                <th class="px-5 py-3" :aria-sort="sortDirection(classroomFilters.ordering, 'camera_count')">
-                  <button type="button" class="classes-sort-btn" :class="{ active: sortDirection(classroomFilters.ordering, 'camera_count') !== 'none' }" @click="toggleClassroomSort('camera_count')">Cameras <span aria-hidden="true">{{ sortArrow(classroomFilters.ordering, 'camera_count') }}</span></button>
-                </th>
-                <th class="px-5 py-3">Readiness</th>
-                <th v-if="isSystemAdmin" class="px-5 py-3">Organization</th>
-                <th v-if="canManage" class="px-5 py-3 text-right">Actions</th>
-              </tr>
-            </thead>
-            <tbody class="divide-y divide-gray-100">
-              <tr v-for="classroom in filteredClassrooms" :key="classroom.id">
-                <td data-label="Room" data-primary class="px-5 py-4 font-semibold text-gray-900">{{ classroom.room_code }} <span v-if="classroom.is_archived" class="ml-2 rounded bg-gray-100 px-2 py-1 text-xs text-gray-600">Archived</span></td>
-                <td data-label="Building" class="px-5 py-4 text-gray-600">{{ classroom.building || '—' }}</td>
-                <td data-label="Capacity" class="px-5 py-4 text-gray-600">{{ classroom.capacity || '—' }}</td>
-                <td data-label="Subjects" class="px-5 py-4">
-                  <button type="button" class="classes-jump-pill" :title="`View subjects in ${classroom.room_code}`" @click="jumpToRoomSubjects(classroom)">{{ classroom.subject_count }} {{ classroom.subject_count === 1 ? 'subject' : 'subjects' }}</button>
-                </td>
-                <td data-label="Cameras" class="px-5 py-4">
-                  <button type="button" class="classes-jump-pill" :title="`View cameras in ${classroom.room_code}`" @click="jumpToRoomCameras(classroom)">{{ classroom.camera_count }} {{ classroom.camera_count === 1 ? 'camera' : 'cameras' }}</button>
-                </td>
-                <td data-label="Readiness" class="px-5 py-4">
-                  <span class="inline-flex rounded-full px-2.5 py-1 text-xs font-semibold" :class="classroomReadiness(classroom).badgeClass">{{ classroomReadiness(classroom).label }}</span>
-                </td>
-                <td v-if="isSystemAdmin" data-label="Organization" class="px-5 py-4 text-gray-600">{{ classroom.organization_name }}</td>
-                <td v-if="canManage" data-label="Actions" data-actions class="px-5 py-4"><div class="flex flex-wrap justify-end gap-2"><button v-if="!classroom.is_archived" type="button" class="rounded-lg border border-indigo-200 px-3 py-1.5 text-xs font-semibold text-indigo-700 hover:bg-indigo-50" @click="openCameraCreate(classroom)">+ Camera</button><button v-if="!classroom.is_archived" type="button" class="rounded-lg border border-indigo-200 px-3 py-1.5 text-xs font-semibold text-indigo-700 hover:bg-indigo-50" @click="openSubjectCreate(classroom)">+ Subject</button><button v-if="!classroom.is_archived" type="button" class="rounded-lg border border-gray-300 px-3 py-1.5 text-xs font-semibold hover:bg-gray-50" @click="openClassroomEdit(classroom)">Edit</button><button v-if="!classroom.is_archived" type="button" class="rounded-lg border border-amber-200 px-3 py-1.5 text-xs font-semibold text-amber-700 hover:bg-amber-50" @click="removeClassroom(classroom)">Archive</button><button v-else type="button" class="rounded-lg border border-emerald-200 px-3 py-1.5 text-xs font-semibold text-emerald-700 hover:bg-emerald-50" @click="restoreArchivedClassroom(classroom)">Restore</button></div></td>
-              </tr>
-            </tbody>
-          </table>
-        </div>
-        <PaginationControls :page="classroomPage" :count="classroomCount" :page-size="pageSize" :disabled="loading" @change="changeClassroomPage" />
-      </section>
-
-      <section v-if="activeSection === 'cameras' && canManage" id="cameras-panel" class="page-card classes-panel overflow-hidden" role="tabpanel" aria-labelledby="cameras-tab camera-setup-title">
-        <div class="classes-panel-heading classes-panel-header">
-          <div>
-            <h2 id="camera-setup-title" class="font-bold text-gray-900">Camera Setup</h2>
-            <p class="text-xs text-gray-500 mt-1">Click any IP address to edit inline, or click a camera status pill to toggle Active / Disabled.</p>
+          <div v-if="loading" class="p-10 text-center text-sm text-gray-500">Loading classes…</div>
+          <div v-else-if="!filteredSubjects.length" class="p-10 text-center text-sm text-gray-500">
+            No subjects match the current view.
+            <button v-if="canManage && hasSubjectFilters" type="button" class="ml-2 font-semibold text-indigo-700 underline" @click="resetSubjectFilters">Reset filters</button>
           </div>
-          <div class="classes-panel-actions">
-            <span class="classes-count-pill">{{ cameraCount }} {{ cameraCount === 1 ? 'camera' : 'cameras' }}</span>
-            <button type="button" class="btn-secondary justify-center disabled:opacity-50" :disabled="lifecycleFilter !== 'active' || !classroomFilterOptions.length" @click="openCameraCreate()">+ Add Camera</button>
-          </div>
-        </div>
-        <div class="classes-table-filters">
-          <label class="classes-filter-field">
-            <span>Records</span>
-            <select v-model="lifecycleFilter" aria-label="Filter camera records">
-              <option value="active">Active</option>
-              <option value="archived">Archived</option>
-              <option value="all">All</option>
-            </select>
-          </label>
-          <label class="classes-filter-field">
-            <span>Classroom</span>
-            <select v-model="cameraFilters.classroom" aria-label="Filter cameras by classroom">
-              <option value="">All classrooms</option>
-              <option v-for="room in classroomFilterOptions" :key="room.id" :value="String(room.id)">{{ room.room_code || room.label }}</option>
-            </select>
-          </label>
-          <label class="classes-filter-field">
-            <span>Position</span>
-            <select v-model="cameraFilters.position" aria-label="Filter cameras by position">
-              <option value="">All positions</option>
-              <option v-for="position in options.camera_positions" :key="position.value" :value="position.value">{{ position.label }}</option>
-            </select>
-          </label>
-          <label class="classes-filter-field">
-            <span>IP setup</span>
-            <select v-model="cameraFilters.ip_state" aria-label="Filter cameras by IP setup">
-              <option value="">All IPs</option>
-              <option value="missing">Missing IP</option>
-              <option value="set">IP assigned</option>
-            </select>
-          </label>
-          <label class="classes-filter-field">
-            <span>Status</span>
-            <select v-model="cameraFilters.status" aria-label="Filter cameras by status">
-              <option value="">All statuses</option>
-              <option v-for="item in options.camera_statuses" :key="item.value" :value="item.value">{{ item.label }}</option>
-            </select>
-          </label>
-          <button v-if="hasCameraFilters" type="button" class="classes-filter-reset" @click="resetCameraFilters">Reset</button>
-        </div>
-        <div v-if="!loading && !cameras.length" class="p-10 text-center text-sm text-gray-500">
-          No cameras match the current view.
-          <button v-if="hasCameraFilters" type="button" class="ml-2 font-semibold text-indigo-700 underline" @click="resetCameraFilters">Reset filters</button>
-        </div>
-        <div v-else class="responsive-data-scroll overflow-x-auto">
-          <table class="app-data-table responsive-data-table classes-data-table w-full text-left text-sm">
-            <thead class="bg-gray-50 text-xs uppercase text-gray-500">
-              <tr>
-                <th class="px-5 py-3" :aria-sort="sortDirection(cameraFilters.ordering, 'camera_name')">
-                  <button type="button" class="classes-sort-btn" :class="{ active: sortDirection(cameraFilters.ordering, 'camera_name') !== 'none' }" @click="toggleCameraSort('camera_name')">Camera <span aria-hidden="true">{{ sortArrow(cameraFilters.ordering, 'camera_name') }}</span></button>
-                </th>
-                <th class="px-5 py-3" :aria-sort="sortDirection(cameraFilters.ordering, 'classroom')">
-                  <button type="button" class="classes-sort-btn" :class="{ active: sortDirection(cameraFilters.ordering, 'classroom') !== 'none' }" @click="toggleCameraSort('classroom')">Classroom <span aria-hidden="true">{{ sortArrow(cameraFilters.ordering, 'classroom') }}</span></button>
-                </th>
-                <th class="px-5 py-3">IP address</th>
-                <th class="px-5 py-3" :aria-sort="sortDirection(cameraFilters.ordering, 'position')">
-                  <button type="button" class="classes-sort-btn" :class="{ active: sortDirection(cameraFilters.ordering, 'position') !== 'none' }" @click="toggleCameraSort('position')">Position <span aria-hidden="true">{{ sortArrow(cameraFilters.ordering, 'position') }}</span></button>
-                </th>
-                <th class="px-5 py-3" :aria-sort="sortDirection(cameraFilters.ordering, 'status')">
-                  <button type="button" class="classes-sort-btn" :class="{ active: sortDirection(cameraFilters.ordering, 'status') !== 'none' }" @click="toggleCameraSort('status')">Status <span aria-hidden="true">{{ sortArrow(cameraFilters.ordering, 'status') }}</span></button>
-                </th>
-                <th v-if="isSystemAdmin" class="px-5 py-3">Organization</th>
-                <th v-if="canManage" class="px-5 py-3 text-right">Actions</th>
-              </tr>
-            </thead>
-            <tbody class="divide-y divide-gray-100">
-              <tr v-for="camera in cameras" :key="camera.id">
-                <td data-label="Camera" data-primary class="px-5 py-4 font-semibold text-gray-900">{{ camera.camera_name }} <span v-if="camera.is_archived" class="ml-2 rounded bg-gray-100 px-2 py-1 text-xs text-gray-600">Archived</span></td>
-                <td data-label="Classroom" class="px-5 py-4 text-gray-600">{{ camera.classroom_room_code }}</td>
-                <td data-label="IP address" class="px-5 py-4">
-                  <form v-if="editingIpCameraId === camera.id" class="classes-inline-ip-form" @submit.prevent="saveInlineIp(camera)">
-                    <div class="classes-inline-ip-row">
-                      <input
-                        :id="`inline-camera-ip-${camera.id}`"
-                        v-model.trim="inlineIpValue"
-                        type="text"
-                        inputmode="decimal"
-                        placeholder="192.168.0.60"
-                        :aria-label="`IP address for ${camera.camera_name}`"
-                        :disabled="inlineIpSaving"
-                        class="classes-inline-ip-input"
-                        @keydown.esc.prevent="cancelInlineIpEdit"
-                      >
-                      <button type="submit" class="classes-inline-ip-save" :disabled="inlineIpSaving">{{ inlineIpSaving ? '…' : 'Save' }}</button>
-                      <button type="button" class="classes-inline-ip-cancel" :disabled="inlineIpSaving" @click="cancelInlineIpEdit">Cancel</button>
+          <div v-else-if="canManage" class="responsive-data-scroll overflow-x-auto">
+            <table class="app-data-table responsive-data-table classes-data-table w-full text-left text-sm">
+              <thead>
+                <tr>
+                  <th class="px-5 py-3" :aria-sort="sortDirection(subjectFilters.ordering, 'subject_code')">
+                    <button type="button" class="classes-sort-btn" :class="{ active: sortDirection(subjectFilters.ordering, 'subject_code') !== 'none' }" @click="toggleSubjectSort('subject_code')">Subject <span aria-hidden="true">{{ sortArrow(subjectFilters.ordering, 'subject_code') }}</span></button>
+                  </th>
+                  <th class="px-5 py-3" :aria-sort="sortDirection(subjectFilters.ordering, 'classroom')">
+                    <button type="button" class="classes-sort-btn" :class="{ active: sortDirection(subjectFilters.ordering, 'classroom') !== 'none' }" @click="toggleSubjectSort('classroom')">Classroom <span aria-hidden="true">{{ sortArrow(subjectFilters.ordering, 'classroom') }}</span></button>
+                  </th>
+                  <th class="px-5 py-3" :aria-sort="sortDirection(subjectFilters.ordering, 'teacher')">
+                    <button type="button" class="classes-sort-btn" :class="{ active: sortDirection(subjectFilters.ordering, 'teacher') !== 'none' }" @click="toggleSubjectSort('teacher')">Teacher <span aria-hidden="true">{{ sortArrow(subjectFilters.ordering, 'teacher') }}</span></button>
+                  </th>
+                  <th class="px-5 py-3" :aria-sort="sortDirection(subjectFilters.ordering, 'session_count')">
+                    <button type="button" class="classes-sort-btn" :class="{ active: sortDirection(subjectFilters.ordering, 'session_count') !== 'none' }" @click="toggleSubjectSort('session_count')">Sessions <span aria-hidden="true">{{ sortArrow(subjectFilters.ordering, 'session_count') }}</span></button>
+                  </th>
+                  <th v-if="isSystemAdmin" class="px-5 py-3">Organization</th>
+                  <th class="px-5 py-3 text-right">Actions</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr v-for="subject in filteredSubjects" :key="subject.id">
+                  <td data-label="Subject" data-primary class="px-5 py-4">
+                    <div class="classes-subject-cell">
+                      <div class="flex flex-wrap items-center gap-1.5">
+                        <span class="rounded-md bg-indigo-50 px-2 py-0.5 text-xs font-bold text-indigo-700">{{ subject.subject_code }}</span>
+                        <span v-if="subject.section" class="rounded-md bg-slate-100 px-2 py-0.5 text-xs font-medium text-slate-600">{{ subject.section }}</span>
+                        <span v-if="subject.is_archived" class="rounded bg-gray-100 px-2 py-0.5 text-xs text-gray-600">Archived</span>
+                      </div>
+                      <strong class="text-sm font-semibold text-gray-900">{{ subject.subject_name }}</strong>
                     </div>
-                    <p v-if="inlineIpError" class="mt-1 text-xs text-red-600" role="alert">{{ inlineIpError }}</p>
-                  </form>
-                  <button
-                    v-else-if="!camera.is_archived"
-                    type="button"
-                    class="classes-ip-trigger"
-                    :class="{ 'is-missing': !camera.ip_address }"
-                    :title="camera.ip_address ? `Edit IP for ${camera.camera_name}` : `Assign IP for ${camera.camera_name}`"
-                    @click="startInlineIpEdit(camera)"
-                  >
-                    <span class="font-mono">{{ camera.ip_address || 'Not set' }}</span>
-                    <span class="classes-ip-hint">{{ camera.ip_address ? 'Edit' : 'Set IP' }}</span>
-                  </button>
-                  <span v-else class="font-mono text-gray-500">{{ camera.ip_address || 'Not set' }}</span>
-                </td>
-                <td data-label="Position" class="px-5 py-4 text-gray-600">{{ camera.position_label }}</td>
-                <td data-label="Status" class="px-5 py-4">
-                  <button
-                    v-if="!camera.is_archived"
-                    type="button"
-                    class="classes-status-toggle"
-                    :class="camera.status === 'active' ? 'bg-emerald-50 text-emerald-700' : 'bg-gray-100 text-gray-600'"
-                    :disabled="togglingCameraId === camera.id"
-                    :title="camera.status === 'active' ? `Disable ${camera.camera_name}` : `Enable ${camera.camera_name}`"
-                    :aria-label="`${camera.camera_name} status ${camera.status_label}. Click to switch.`"
-                    @click="toggleCameraStatus(camera)"
-                  >
-                    {{ togglingCameraId === camera.id ? 'Updating…' : camera.status_label }}
-                  </button>
-                  <span v-else class="inline-flex rounded-full bg-gray-100 px-2.5 py-1 text-xs font-semibold text-gray-600">{{ camera.status_label }}</span>
-                </td>
-                <td v-if="isSystemAdmin" data-label="Organization" class="px-5 py-4 text-gray-600">{{ camera.organization_name }}</td>
-                <td v-if="canManage" data-label="Actions" data-actions class="px-5 py-4"><div class="flex justify-end gap-2"><button v-if="!camera.is_archived" type="button" class="rounded-lg border border-gray-300 px-3 py-1.5 text-xs font-semibold hover:bg-gray-50" @click="openCameraEdit(camera)">Edit</button><button v-if="!camera.is_archived" type="button" class="rounded-lg border border-amber-200 px-3 py-1.5 text-xs font-semibold text-amber-700 hover:bg-amber-50" @click="removeCamera(camera)">Archive</button><button v-else type="button" class="rounded-lg border border-emerald-200 px-3 py-1.5 text-xs font-semibold text-emerald-700 hover:bg-emerald-50" @click="restoreArchivedCamera(camera)">Restore</button></div></td>
-              </tr>
-            </tbody>
-          </table>
-        </div>
-        <PaginationControls :page="cameraPage" :count="cameraCount" :page-size="pageSize" :disabled="loading || cameraPageLoading" @change="changeCameraPage" />
-      </section>
+                  </td>
+                  <td data-label="Classroom" class="px-5 py-4 text-gray-600">
+                    <span class="font-medium text-gray-800">{{ subject.classroom_room_code }}</span>
+                    <span v-if="subject.building" class="block text-xs text-gray-500">{{ subject.building }}</span>
+                  </td>
+                  <td data-label="Teacher" class="px-5 py-4 text-gray-700">{{ subject.teacher_name }}</td>
+                  <td data-label="Sessions" class="px-5 py-4 tabular-nums text-gray-600">{{ subject.session_count }}</td>
+                  <td v-if="isSystemAdmin" data-label="Organization" class="px-5 py-4 text-gray-600">{{ subject.organization_name }}</td>
+                  <td data-label="Actions" data-actions class="px-5 py-4">
+                    <div class="platform-row-actions">
+                      <RouterLink v-if="!subject.is_archived" :to="`/session?subject=${subject.id}`" class="platform-action-button">Start Session</RouterLink>
+                      <button v-if="!subject.is_archived" type="button" class="platform-action-button" @click="openSubjectEdit(subject)">Edit</button>
+                      <button v-if="!subject.is_archived" type="button" class="platform-action-button is-alert" @click="removeSubject(subject)">Archive</button>
+                      <button v-else type="button" class="platform-action-button" @click="restoreArchivedSubject(subject)">Restore</button>
+                    </div>
+                  </td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+          <div v-else class="grid gap-5 p-5 md:grid-cols-2 xl:grid-cols-3">
+            <article v-for="subject in filteredSubjects" :key="subject.id" class="classes-subject-card rounded-xl border border-gray-200 p-5">
+              <div class="flex items-start justify-between gap-3">
+                <div><span class="rounded-md bg-indigo-50 px-2 py-1 text-xs font-bold text-indigo-700">{{ subject.subject_code }}</span><span v-if="subject.is_archived" class="ml-2 rounded-md bg-gray-100 px-2 py-1 text-xs font-semibold text-gray-600">Archived</span><h3 class="mt-3 font-bold text-gray-900">{{ subject.subject_name }}</h3></div>
+              </div>
+              <dl class="mt-4 space-y-2 text-sm">
+                <div class="flex justify-between gap-3"><dt class="text-gray-500">Teacher</dt><dd class="font-medium text-gray-800 text-right">{{ subject.teacher_name }}</dd></div>
+                <div class="flex justify-between gap-3"><dt class="text-gray-500">Classroom</dt><dd class="font-medium text-gray-800 text-right">{{ subject.classroom_room_code }}<span v-if="subject.building">, {{ subject.building }}</span></dd></div>
+                <div class="flex justify-between gap-3"><dt class="text-gray-500">Sessions</dt><dd class="font-medium text-gray-800">{{ subject.session_count }}</dd></div>
+              </dl>
+              <RouterLink v-if="!subject.is_archived" :to="`/session?subject=${subject.id}`" class="btn-secondary mt-5 w-full justify-center">Start Session</RouterLink>
+            </article>
+          </div>
+          <PaginationControls class="platform-pagination" :page="subjectPage" :count="subjectCount" :page-size="pageSize" :disabled="loading || subjectPageLoading" @change="changeSubjectPage" />
+        </section>
+
+        <section v-if="activeSection === 'classrooms' && canManage" id="classrooms-panel" class="classes-panel overflow-hidden" role="tabpanel" aria-labelledby="classrooms-tab classrooms-title">
+          <div class="classes-panel-heading classes-panel-header">
+            <div>
+              <h2 id="classrooms-title" class="font-bold text-gray-900">Classrooms</h2>
+              <p class="text-xs text-gray-500 mt-1">Create rooms, track readiness, and click a room’s camera or subject count to inspect its linked records.</p>
+            </div>
+            <div class="classes-panel-actions">
+              <span class="classes-count-pill">{{ classroomCount }} {{ classroomCount === 1 ? 'room' : 'rooms' }}</span>
+              <button type="button" class="btn-secondary justify-center" @click="openClassroomCreate">+ Add Classroom</button>
+            </div>
+          </div>
+          <div class="classes-table-filters">
+            <label class="classes-filter-field">
+              <span>Records</span>
+              <select v-model="lifecycleFilter" aria-label="Filter classroom records">
+                <option value="active">Active</option>
+                <option value="archived">Archived</option>
+                <option value="all">All</option>
+              </select>
+            </label>
+            <label class="classes-filter-field">
+              <span>Readiness</span>
+              <select v-model="classroomFilters.readiness" aria-label="Filter classrooms by readiness">
+                <option value="">All readiness</option>
+                <option value="ready">Ready</option>
+                <option value="camera">Needs camera</option>
+                <option value="subject">Needs subject</option>
+                <option value="setup">Needs setup</option>
+              </select>
+            </label>
+            <button v-if="hasClassroomFilters" type="button" class="classes-filter-reset" @click="resetClassroomFilters">Reset</button>
+          </div>
+          <div v-if="!loading && !filteredClassrooms.length" class="p-10 text-center text-sm text-gray-500">
+            No classrooms match the current view.
+            <button v-if="hasClassroomFilters" type="button" class="ml-2 font-semibold text-indigo-700 underline" @click="resetClassroomFilters">Reset filters</button>
+          </div>
+          <div v-else class="responsive-data-scroll overflow-x-auto">
+            <table class="app-data-table responsive-data-table classes-data-table w-full text-left text-sm">
+              <thead>
+                <tr>
+                  <th class="px-5 py-3" :aria-sort="sortDirection(classroomFilters.ordering, 'room_code')">
+                    <button type="button" class="classes-sort-btn" :class="{ active: sortDirection(classroomFilters.ordering, 'room_code') !== 'none' }" @click="toggleClassroomSort('room_code')">Room <span aria-hidden="true">{{ sortArrow(classroomFilters.ordering, 'room_code') }}</span></button>
+                  </th>
+                  <th class="px-5 py-3" :aria-sort="sortDirection(classroomFilters.ordering, 'building')">
+                    <button type="button" class="classes-sort-btn" :class="{ active: sortDirection(classroomFilters.ordering, 'building') !== 'none' }" @click="toggleClassroomSort('building')">Building <span aria-hidden="true">{{ sortArrow(classroomFilters.ordering, 'building') }}</span></button>
+                  </th>
+                  <th class="px-5 py-3" :aria-sort="sortDirection(classroomFilters.ordering, 'capacity')">
+                    <button type="button" class="classes-sort-btn" :class="{ active: sortDirection(classroomFilters.ordering, 'capacity') !== 'none' }" @click="toggleClassroomSort('capacity')">Capacity <span aria-hidden="true">{{ sortArrow(classroomFilters.ordering, 'capacity') }}</span></button>
+                  </th>
+                  <th class="px-5 py-3" :aria-sort="sortDirection(classroomFilters.ordering, 'subject_count')">
+                    <button type="button" class="classes-sort-btn" :class="{ active: sortDirection(classroomFilters.ordering, 'subject_count') !== 'none' }" @click="toggleClassroomSort('subject_count')">Subjects <span aria-hidden="true">{{ sortArrow(classroomFilters.ordering, 'subject_count') }}</span></button>
+                  </th>
+                  <th class="px-5 py-3" :aria-sort="sortDirection(classroomFilters.ordering, 'camera_count')">
+                    <button type="button" class="classes-sort-btn" :class="{ active: sortDirection(classroomFilters.ordering, 'camera_count') !== 'none' }" @click="toggleClassroomSort('camera_count')">Cameras <span aria-hidden="true">{{ sortArrow(classroomFilters.ordering, 'camera_count') }}</span></button>
+                  </th>
+                  <th class="px-5 py-3">Readiness</th>
+                  <th v-if="isSystemAdmin" class="px-5 py-3">Organization</th>
+                  <th v-if="canManage" class="px-5 py-3 text-right">Actions</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr v-for="classroom in filteredClassrooms" :key="classroom.id">
+                  <td data-label="Room" data-primary class="px-5 py-4 font-semibold text-gray-900">{{ classroom.room_code }} <span v-if="classroom.is_archived" class="ml-2 rounded bg-gray-100 px-2 py-1 text-xs text-gray-600">Archived</span></td>
+                  <td data-label="Building" class="px-5 py-4 text-gray-600">{{ classroom.building || '—' }}</td>
+                  <td data-label="Capacity" class="px-5 py-4 tabular-nums text-gray-600">{{ classroom.capacity || '—' }}</td>
+                  <td data-label="Subjects" class="px-5 py-4">
+                    <button type="button" class="classes-jump-pill" :title="`View subjects in ${classroom.room_code}`" @click="jumpToRoomSubjects(classroom)">{{ classroom.subject_count }} {{ classroom.subject_count === 1 ? 'subject' : 'subjects' }}</button>
+                  </td>
+                  <td data-label="Cameras" class="px-5 py-4">
+                    <button type="button" class="classes-jump-pill" :title="`View cameras in ${classroom.room_code}`" @click="jumpToRoomCameras(classroom)">{{ classroom.camera_count }} {{ classroom.camera_count === 1 ? 'camera' : 'cameras' }}</button>
+                  </td>
+                  <td data-label="Readiness" class="px-5 py-4">
+                    <span class="inline-flex rounded-full px-2.5 py-1 text-xs font-semibold" :class="classroomReadiness(classroom).badgeClass">{{ classroomReadiness(classroom).label }}</span>
+                  </td>
+                  <td v-if="isSystemAdmin" data-label="Organization" class="px-5 py-4 text-gray-600">{{ classroom.organization_name }}</td>
+                  <td v-if="canManage" data-label="Actions" data-actions class="px-5 py-4"><div class="platform-row-actions"><button v-if="!classroom.is_archived" type="button" class="platform-action-button" @click="openCameraCreate(classroom)">+ Camera</button><button v-if="!classroom.is_archived" type="button" class="platform-action-button" @click="openSubjectCreate(classroom)">+ Subject</button><button v-if="!classroom.is_archived" type="button" class="platform-action-button" @click="openClassroomEdit(classroom)">Edit</button><button v-if="!classroom.is_archived" type="button" class="platform-action-button is-alert" @click="removeClassroom(classroom)">Archive</button><button v-else type="button" class="platform-action-button" @click="restoreArchivedClassroom(classroom)">Restore</button></div></td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+          <PaginationControls class="platform-pagination" :page="classroomPage" :count="classroomCount" :page-size="pageSize" :disabled="loading" @change="changeClassroomPage" />
+        </section>
+
+        <section v-if="activeSection === 'cameras' && canManage" id="cameras-panel" class="classes-panel overflow-hidden" role="tabpanel" aria-labelledby="cameras-tab camera-setup-title">
+          <div class="classes-panel-heading classes-panel-header">
+            <div>
+              <h2 id="camera-setup-title" class="font-bold text-gray-900">Camera Setup</h2>
+              <p class="text-xs text-gray-500 mt-1">Click any IP address to edit inline, or click a camera status pill to toggle Active / Disabled.</p>
+            </div>
+            <div class="classes-panel-actions">
+              <span class="classes-count-pill">{{ cameraCount }} {{ cameraCount === 1 ? 'camera' : 'cameras' }}</span>
+              <button type="button" class="btn-secondary justify-center disabled:opacity-50" :disabled="lifecycleFilter !== 'active' || !classroomFilterOptions.length" @click="openCameraCreate()">+ Add Camera</button>
+            </div>
+          </div>
+          <div class="classes-table-filters">
+            <label class="classes-filter-field">
+              <span>Records</span>
+              <select v-model="lifecycleFilter" aria-label="Filter camera records">
+                <option value="active">Active</option>
+                <option value="archived">Archived</option>
+                <option value="all">All</option>
+              </select>
+            </label>
+            <label class="classes-filter-field">
+              <span>Classroom</span>
+              <select v-model="cameraFilters.classroom" aria-label="Filter cameras by classroom">
+                <option value="">All classrooms</option>
+                <option v-for="room in classroomFilterOptions" :key="room.id" :value="String(room.id)">{{ room.room_code || room.label }}</option>
+              </select>
+            </label>
+            <label class="classes-filter-field">
+              <span>Position</span>
+              <select v-model="cameraFilters.position" aria-label="Filter cameras by position">
+                <option value="">All positions</option>
+                <option v-for="position in options.camera_positions" :key="position.value" :value="position.value">{{ position.label }}</option>
+              </select>
+            </label>
+            <label class="classes-filter-field">
+              <span>IP setup</span>
+              <select v-model="cameraFilters.ip_state" aria-label="Filter cameras by IP setup">
+                <option value="">All IPs</option>
+                <option value="missing">Missing IP</option>
+                <option value="set">IP assigned</option>
+              </select>
+            </label>
+            <label class="classes-filter-field">
+              <span>Status</span>
+              <select v-model="cameraFilters.status" aria-label="Filter cameras by status">
+                <option value="">All statuses</option>
+                <option v-for="item in options.camera_statuses" :key="item.value" :value="item.value">{{ item.label }}</option>
+              </select>
+            </label>
+            <button v-if="hasCameraFilters" type="button" class="classes-filter-reset" @click="resetCameraFilters">Reset</button>
+          </div>
+          <div v-if="!loading && !cameras.length" class="p-10 text-center text-sm text-gray-500">
+            No cameras match the current view.
+            <button v-if="hasCameraFilters" type="button" class="ml-2 font-semibold text-indigo-700 underline" @click="resetCameraFilters">Reset filters</button>
+          </div>
+          <div v-else class="responsive-data-scroll overflow-x-auto">
+            <table class="app-data-table responsive-data-table classes-data-table w-full text-left text-sm">
+              <thead>
+                <tr>
+                  <th class="px-5 py-3" :aria-sort="sortDirection(cameraFilters.ordering, 'camera_name')">
+                    <button type="button" class="classes-sort-btn" :class="{ active: sortDirection(cameraFilters.ordering, 'camera_name') !== 'none' }" @click="toggleCameraSort('camera_name')">Camera <span aria-hidden="true">{{ sortArrow(cameraFilters.ordering, 'camera_name') }}</span></button>
+                  </th>
+                  <th class="px-5 py-3" :aria-sort="sortDirection(cameraFilters.ordering, 'classroom')">
+                    <button type="button" class="classes-sort-btn" :class="{ active: sortDirection(cameraFilters.ordering, 'classroom') !== 'none' }" @click="toggleCameraSort('classroom')">Classroom <span aria-hidden="true">{{ sortArrow(cameraFilters.ordering, 'classroom') }}</span></button>
+                  </th>
+                  <th class="px-5 py-3">IP address</th>
+                  <th class="px-5 py-3" :aria-sort="sortDirection(cameraFilters.ordering, 'position')">
+                    <button type="button" class="classes-sort-btn" :class="{ active: sortDirection(cameraFilters.ordering, 'position') !== 'none' }" @click="toggleCameraSort('position')">Position <span aria-hidden="true">{{ sortArrow(cameraFilters.ordering, 'position') }}</span></button>
+                  </th>
+                  <th class="px-5 py-3" :aria-sort="sortDirection(cameraFilters.ordering, 'status')">
+                    <button type="button" class="classes-sort-btn" :class="{ active: sortDirection(cameraFilters.ordering, 'status') !== 'none' }" @click="toggleCameraSort('status')">Status <span aria-hidden="true">{{ sortArrow(cameraFilters.ordering, 'status') }}</span></button>
+                  </th>
+                  <th v-if="isSystemAdmin" class="px-5 py-3">Organization</th>
+                  <th v-if="canManage" class="px-5 py-3 text-right">Actions</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr v-for="camera in cameras" :key="camera.id">
+                  <td data-label="Camera" data-primary class="px-5 py-4 font-semibold text-gray-900">{{ camera.camera_name }} <span v-if="camera.is_archived" class="ml-2 rounded bg-gray-100 px-2 py-1 text-xs text-gray-600">Archived</span></td>
+                  <td data-label="Classroom" class="px-5 py-4 text-gray-600">{{ camera.classroom_room_code }}</td>
+                  <td data-label="IP address" class="px-5 py-4">
+                    <form v-if="editingIpCameraId === camera.id" class="classes-inline-ip-form" @submit.prevent="saveInlineIp(camera)">
+                      <div class="classes-inline-ip-row">
+                        <input
+                          :id="`inline-camera-ip-${camera.id}`"
+                          v-model.trim="inlineIpValue"
+                          type="text"
+                          inputmode="decimal"
+                          placeholder="192.168.0.60"
+                          :aria-label="`IP address for ${camera.camera_name}`"
+                          :disabled="inlineIpSaving"
+                          class="classes-inline-ip-input"
+                          @keydown.esc.prevent="cancelInlineIpEdit"
+                        >
+                        <button type="submit" class="classes-inline-ip-save" :disabled="inlineIpSaving">{{ inlineIpSaving ? '…' : 'Save' }}</button>
+                        <button type="button" class="classes-inline-ip-cancel" :disabled="inlineIpSaving" @click="cancelInlineIpEdit">Cancel</button>
+                      </div>
+                      <p v-if="inlineIpError" class="mt-1 text-xs text-red-600" role="alert">{{ inlineIpError }}</p>
+                    </form>
+                    <button
+                      v-else-if="!camera.is_archived"
+                      type="button"
+                      class="classes-ip-trigger"
+                      :class="{ 'is-missing': !camera.ip_address }"
+                      :title="camera.ip_address ? `Edit IP for ${camera.camera_name}` : `Assign IP for ${camera.camera_name}`"
+                      @click="startInlineIpEdit(camera)"
+                    >
+                      <span class="font-mono">{{ camera.ip_address || 'Not set' }}</span>
+                      <span class="classes-ip-hint">{{ camera.ip_address ? 'Edit' : 'Set IP' }}</span>
+                    </button>
+                    <span v-else class="font-mono text-gray-500">{{ camera.ip_address || 'Not set' }}</span>
+                  </td>
+                  <td data-label="Position" class="px-5 py-4 text-gray-600">{{ camera.position_label }}</td>
+                  <td data-label="Status" class="px-5 py-4">
+                    <button
+                      v-if="!camera.is_archived"
+                      type="button"
+                      class="classes-status-toggle"
+                      :class="camera.status === 'active' ? 'bg-emerald-50 text-emerald-700' : 'bg-gray-100 text-gray-600'"
+                      :disabled="togglingCameraId === camera.id"
+                      :title="camera.status === 'active' ? `Disable ${camera.camera_name}` : `Enable ${camera.camera_name}`"
+                      :aria-label="`${camera.camera_name} status ${camera.status_label}. Click to switch.`"
+                      @click="toggleCameraStatus(camera)"
+                    >
+                      {{ togglingCameraId === camera.id ? 'Updating…' : camera.status_label }}
+                    </button>
+                    <span v-else class="inline-flex rounded-full bg-gray-100 px-2.5 py-1 text-xs font-semibold text-gray-600">{{ camera.status_label }}</span>
+                  </td>
+                  <td v-if="isSystemAdmin" data-label="Organization" class="px-5 py-4 text-gray-600">{{ camera.organization_name }}</td>
+                  <td v-if="canManage" data-label="Actions" data-actions class="px-5 py-4"><div class="platform-row-actions"><button v-if="!camera.is_archived" type="button" class="platform-action-button" @click="openCameraEdit(camera)">Edit</button><button v-if="!camera.is_archived" type="button" class="platform-action-button is-alert" @click="removeCamera(camera)">Archive</button><button v-else type="button" class="platform-action-button" @click="restoreArchivedCamera(camera)">Restore</button></div></td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+          <PaginationControls class="platform-pagination" :page="cameraPage" :count="cameraCount" :page-size="pageSize" :disabled="loading || cameraPageLoading" @change="changeCameraPage" />
+        </section>
+      </div>
     </div>
 
     <AppDialog
@@ -1392,10 +1436,18 @@ onUnmounted(() => clearTimeout(classroomSearchTimer))
               </label>
             </div>
           </section>
+
+          <div class="app-review-summary" aria-label="Quick setup summary">
+            <span><span class="app-review-summary-label">Classroom:</span> <strong>{{ quickForm.mode === 'existing' ? (quickClassroomDetails?.room_code || 'Select classroom') : (quickForm.room_code || 'New room') }}</strong></span>
+            <span><span class="app-review-summary-label">Cameras:</span> <strong>{{ quickSelectedCameras.length ? quickSelectedCameras.map(c => c.label).join(', ') : 'None selected' }}</strong></span>
+            <span v-if="quickForm.include_subject"><span class="app-review-summary-label">Subject:</span> <strong>{{ quickForm.subject_code || 'Pending code' }}</strong></span>
+          </div>
         </div>
 
-        <div class="sticky bottom-0 flex items-center justify-between gap-3 border-t bg-white px-6 py-4">
-          <p class="text-xs text-gray-500">{{ quickSelectedCameras.length }} camera(s) selected<span v-if="quickForm.include_subject"> · 1 subject</span></p>
+        <div class="sticky bottom-0 flex flex-wrap items-center justify-between gap-3 border-t bg-white px-6 py-4">
+          <p class="text-xs text-gray-500">
+            {{ quickSelectedCameras.length ? `${quickSelectedCameras.length} camera(s) ready to save${quickForm.include_subject ? ' · 1 subject' : ''}` : 'Select at least one camera position to complete setup.' }}
+          </p>
           <div class="flex gap-3"><button type="button" class="rounded-xl border px-5 py-2.5 text-sm font-semibold" @click="closeModal">Cancel</button><button class="btn-primary" :disabled="saving || !quickSelectedCameras.length">{{ saving ? 'Saving everything…' : 'Complete Setup' }}</button></div>
         </div>
       </form>

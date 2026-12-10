@@ -53,12 +53,12 @@ test('organization administrators and teachers share the new organization UI', (
   assert.match(routerSource, /path: '\/users'[\s\S]*roles: \['system_admin', 'org_admin'\]/)
 })
 
-test('page heroes share the compact Live Session dimensions', () => {
+test('page heroes share the compact global hero dimensions', () => {
   assert.match(dashboardSource, /app-page-hero teacher-dashboard-hero/)
   assert.match(sessionSource, /app-page-hero teacher-session-hero/)
   assert.match(classesSource, /app-page-hero classes-hero/)
-  assert.match(stylesSource, /\.app-page-hero \{ height: 190px; min-height: 190px; padding: 24px 32px; \}/)
-  assert.match(stylesSource, /\.app-page-hero > img \{ max-height: 225px; \}/)
+  assert.match(stylesSource, /\.app-page-hero \{ display: flex; align-items: center; min-height: 112px; padding: 18px 28px; \}/)
+  assert.match(stylesSource, /\.app-page-hero > img \{ max-height: 112px; \}/)
 })
 
 test('record tables keep rows visually distinct from their card background', () => {

@@ -226,7 +226,7 @@ onMounted(() => {
 </script>
 
 <template>
-  <section id="stations-panel" class="page-card classes-panel overflow-hidden" role="tabpanel" aria-labelledby="stations-tab stations-title">
+  <section id="stations-panel" class="classes-panel overflow-hidden" role="tabpanel" aria-labelledby="stations-tab stations-title">
     <div class="classes-panel-heading flex flex-col gap-3 border-b border-gray-200 p-5 sm:flex-row sm:items-center sm:justify-between">
       <div>
         <h2 id="stations-title" class="font-bold text-gray-900">Edge Stations</h2>
@@ -258,7 +258,7 @@ onMounted(() => {
     <div v-else-if="!stations.length" class="p-10 text-center text-sm text-gray-500">No edge stations registered yet. Register one when you are ready to connect a classroom laptop to a cloud TAGAD server.</div>
     <div v-else class="responsive-data-scroll overflow-x-auto">
       <table class="app-data-table responsive-data-table classes-data-table w-full text-left text-sm">
-        <thead class="bg-gray-50 text-xs uppercase text-gray-500">
+        <thead>
           <tr>
             <th class="px-5 py-3">Station</th>
             <th class="px-5 py-3">Assigned classrooms</th>
@@ -268,7 +268,7 @@ onMounted(() => {
             <th class="px-5 py-3 text-right">Actions</th>
           </tr>
         </thead>
-        <tbody class="divide-y divide-gray-100">
+        <tbody>
           <tr v-for="station in stations" :key="station.id">
             <td data-label="Station" data-primary class="px-5 py-4 font-semibold text-gray-900">
               {{ station.name }}
@@ -284,10 +284,10 @@ onMounted(() => {
             </td>
             <td data-label="Last check-in" class="px-5 py-4 text-gray-600">{{ formatSeen(station.last_seen_at) }}</td>
             <td data-label="Actions" data-actions class="px-5 py-4">
-              <div class="flex flex-wrap justify-end gap-2">
-                <button type="button" class="rounded-lg border border-gray-300 px-3 py-1.5 text-xs font-semibold hover:bg-gray-50" @click="openEdit(station)">Edit</button>
-                <button type="button" class="rounded-lg border border-gray-300 px-3 py-1.5 text-xs font-semibold hover:bg-gray-50" @click="handleRotateKey(station)">Rotate Key</button>
-                <button v-if="station.is_active" type="button" class="rounded-lg border border-red-200 px-3 py-1.5 text-xs font-semibold text-red-700 hover:bg-red-50" @click="handleRevoke(station)">Disable</button>
+              <div class="platform-row-actions">
+                <button type="button" class="platform-action-button" @click="openEdit(station)">Edit</button>
+                <button type="button" class="platform-action-button" @click="handleRotateKey(station)">Rotate Key</button>
+                <button v-if="station.is_active" type="button" class="platform-action-button is-alert" @click="handleRevoke(station)">Disable</button>
               </div>
             </td>
           </tr>

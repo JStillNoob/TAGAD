@@ -21,14 +21,14 @@
             </label>
           </div>
 
-          <div class="rounded-xl bg-gray-50 p-4 mt-5">
-            <p class="text-xs font-semibold text-gray-700 mb-3">Password requirements</p>
+          <div class="mt-5 border-t border-gray-200 pt-4">
+            <p class="text-xs font-semibold uppercase tracking-wide text-gray-500 mb-3">Password requirements</p>
             <ul class="grid grid-cols-1 sm:grid-cols-2 gap-2">
               <li v-for="check in passwordChecks" :key="check.label" class="flex items-center gap-2 text-xs" :class="check.met ? 'text-emerald-600' : 'text-gray-400'">
-                <span class="w-4 h-4 rounded-full flex items-center justify-center text-[10px]" :class="check.met ? 'bg-emerald-100' : 'bg-gray-200'">{{ check.met ? '✓' : '·' }}</span>{{ check.label }}
+                <span class="w-4 h-4 rounded-full flex items-center justify-center text-[10px]" :class="check.met ? 'bg-emerald-100' : 'bg-gray-100'">{{ check.met ? '✓' : '·' }}</span>{{ check.label }}
               </li>
             </ul>
-            <p class="text-xs text-gray-400 mt-3">Django will also reject common passwords or passwords too similar to your personal details.</p>
+            <p class="text-xs text-gray-400 mt-3">Common passwords or passwords too similar to your personal details are rejected automatically.</p>
           </div>
 
           <p v-if="error" class="mt-4 text-sm text-red-600" role="alert">{{ error }}</p>

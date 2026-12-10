@@ -20,6 +20,7 @@ const router = useRouter()
 
 const loading = ref(true)
 const busy = ref(false)
+const activeTab = ref('plans')
 const pageError = ref('')
 const notice = ref('')
 const subscription = ref(null)
@@ -251,9 +252,10 @@ async function submitInvoice() {
       reference_number: invoiceForm.reference_number.trim(),
       notes: invoiceForm.notes.trim(),
     })
-    notice.value = `Invoice ${data.payment.invoice_number} submitted for System Administrator approval.`
+    notice.value = `Invoice ${data.payment.invoice_number} submitted for ${invoicePlan.value.name}. Your plan updates automatically once a System Administrator approves payment.`
     invoiceModalOpen.value = false
     invoicePlan.value = null
+    activeTab.value = 'invoices'
     await loadBilling()
   } catch (error) {
     invoiceError.value = error.message
@@ -279,8 +281,14 @@ onMounted(async () => {
         <img src="/illustrations/organizations.webp" width="960" height="640" alt="" aria-hidden="true" class="platform-management-hero-art">
       </section>
 
-      <p v-if="pageError" class="rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700" role="alert">{{ pageError }}</p>
-      <p v-if="notice" class="rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm text-emerald-700" role="status">{{ notice }}</p>
+      <div v-if="pageError" class="flex items-center justify-between gap-3 rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700" role="alert">
+        <span>{{ pageError }}</span>
+        <button type="button" class="text-xs font-semibold underline flex-shrink-0" @click="pageError = ''">Dismiss</button>
+      </div>
+      <div v-if="notice" class="flex items-center justify-between gap-3 rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm text-emerald-800" role="status" aria-live="polite">
+        <span>{{ notice }}</span>
+        <button type="button" class="text-xs font-semibold underline flex-shrink-0" @click="notice = ''">Dismiss</button>
+      </div>
 
       <div
         v-if="subscription && subscription.status === 'suspended'"
@@ -308,295 +316,314 @@ onMounted(async () => {
       <div v-if="loading" class="page-card p-10 text-center text-sm text-gray-500">Loading billing details…</div>
 
       <template v-else-if="subscription">
-        <section class="space-y-4" aria-label="Current subscription overview">
-          <div class="page-card p-6">
-            <div class="flex flex-col gap-5 lg:flex-row lg:items-center lg:justify-between">
-              <div class="space-y-1.5">
-                <div class="flex flex-wrap items-center gap-2.5">
-                  <p class="text-xs font-semibold uppercase tracking-wider text-gray-500">Current Monthly Plan</p>
-                  <span :class="statusBadge.badgeClass" class="inline-flex rounded-full px-2.5 py-0.5 text-xs font-semibold">
-                    {{ subscription.status_label }}
-                  </span>
-                </div>
-                <div class="flex flex-wrap items-baseline gap-x-3 gap-y-1">
-                  <h2 class="text-2xl font-semibold text-gray-900">{{ subscription.plan.name }}</h2>
-                  <p class="text-sm font-semibold text-gray-700">
-                    {{ formatPhp(subscription.plan.price_php) }}
-                    <span class="font-normal text-gray-500">/ {{ subscription.plan.duration_days }} days</span>
-                  </p>
-                </div>
-                <p class="text-sm text-gray-600">
-                  {{ subscription.organization_name }} ({{ subscription.organization_code }})
-                </p>
+        <section class="page-card grid gap-6 p-6 lg:grid-cols-5" aria-label="Current subscription overview">
+          <div class="lg:col-span-2 flex flex-col justify-between">
+            <div>
+              <div class="flex flex-wrap items-center justify-between gap-2">
+                <p class="text-xs font-semibold uppercase tracking-wider text-gray-500">Current Monthly Plan</p>
+                <span :class="statusBadge.badgeClass" class="inline-flex rounded-full px-2.5 py-0.5 text-xs font-semibold">
+                  {{ subscription.status_label }}
+                </span>
               </div>
-
-              <div class="grid gap-3 sm:grid-cols-2 lg:min-w-[360px]">
-                <div class="rounded-xl border border-[var(--border)] bg-[var(--bg)]/60 px-4 py-3">
-                  <p class="text-xs font-semibold uppercase tracking-wider text-gray-500">Current Cycle</p>
-                  <p class="mt-1 text-sm font-semibold text-gray-900">
-                    {{ formatBillingDate(subscription.current_period_start) }} – {{ formatBillingDate(subscription.current_period_end) }}
-                  </p>
-                </div>
-                <div class="rounded-xl border border-[var(--border)] bg-[var(--bg)]/60 px-4 py-3">
-                  <p class="text-xs font-semibold uppercase tracking-wider text-gray-500">Renewal Status</p>
-                  <p class="mt-1 text-sm font-semibold text-gray-900">
-                    <template v-if="subscription.days_remaining >= 0">
-                      {{ subscription.days_remaining }} day(s) remaining
-                    </template>
-                    <template v-else>
-                      {{ Math.abs(subscription.days_remaining) }} day(s) overdue
-                    </template>
-                  </p>
-                </div>
-              </div>
+              <h2 class="mt-2 text-2xl font-semibold text-gray-900">{{ subscription.plan.name }}</h2>
+              <p class="mt-1 text-sm text-gray-600">
+                {{ formatPhp(subscription.plan.price_php) }} / {{ subscription.plan.duration_days }} days
+                · {{ subscription.organization_name }} ({{ subscription.organization_code }})
+              </p>
             </div>
+            <p class="mt-4 text-xs text-gray-500">
+              Current cycle: {{ formatBillingDate(subscription.current_period_start) }} – {{ formatBillingDate(subscription.current_period_end) }}
+              <template v-if="subscription.days_remaining >= 0"> · {{ subscription.days_remaining }} day(s) remaining</template>
+              <template v-else> · {{ Math.abs(subscription.days_remaining) }} day(s) overdue</template>
+            </p>
           </div>
 
-          <div class="grid gap-4 md:grid-cols-3">
+          <div class="lg:col-span-3 grid gap-5 border-t border-gray-200 pt-5 sm:grid-cols-3 lg:border-l lg:border-t-0 lg:pl-6 lg:pt-0">
             <div
               v-for="item in usageItems"
               :key="item.key"
-              class="stat-card page-card p-5"
+              class="flex flex-col justify-between"
             >
               <div class="flex items-center justify-between gap-2">
                 <p class="text-xs font-semibold uppercase tracking-wider text-gray-500">{{ item.label }}</p>
-                <span class="text-xs font-semibold text-gray-500">{{ item.percent }}%</span>
+                <span class="text-xs font-semibold tabular-nums text-gray-500">{{ item.percent }}%</span>
               </div>
-              <p class="mt-2 text-2xl font-semibold text-gray-900">{{ item.used }} / {{ item.limit }}</p>
-              <div class="mt-3 h-2 w-full overflow-hidden rounded-full bg-gray-200" aria-hidden="true">
+              <p class="mt-2 text-2xl font-semibold tabular-nums text-gray-900">
+                {{ item.used }} <span class="text-sm font-normal text-gray-400">/ {{ item.limit }}</span>
+              </p>
+              <div
+                class="mt-3 h-2 w-full overflow-hidden rounded-full bg-gray-200"
+                role="progressbar"
+                :aria-valuenow="item.percent"
+                aria-valuemin="0"
+                aria-valuemax="100"
+                :aria-label="`${item.label}: ${item.used} of ${item.limit} used`"
+              >
                 <div
                   class="h-full rounded-full transition-all"
-                  :class="item.at_limit ? 'bg-red-500' : 'bg-[var(--primary)]'"
+                  :class="item.at_limit ? 'bg-red-500' : item.percent >= 80 ? 'bg-[var(--warning-border)]' : 'bg-[var(--primary)]'"
                   :style="{ width: `${item.percent}%` }"
                 ></div>
               </div>
-              <p class="mt-2 text-xs" :class="item.at_limit ? 'text-red-700 font-semibold' : 'text-gray-500'">
+              <p class="mt-2 text-xs" :class="item.at_limit ? 'text-red-700 font-semibold' : item.percent >= 80 ? 'text-amber-700 font-semibold' : 'text-gray-500'">
                 {{ item.at_limit ? 'Plan limit reached' : `${item.limit - item.used} remaining` }}
               </p>
             </div>
           </div>
         </section>
 
-        <section class="page-card p-6 space-y-4" aria-label="Monthly subscription plans">
-          <div class="flex flex-col gap-1 sm:flex-row sm:items-center sm:justify-between">
-            <div>
-              <h2 class="text-lg font-semibold text-gray-900">Monthly Plans</h2>
-              <p class="text-sm text-gray-600">
-                Renew early to add 30 days to your current cycle, or upgrade anytime for higher classroom, camera, and teacher limits.
-              </p>
+        <section class="platform-data-panel page-card overflow-hidden" aria-label="Monthly plans and payment history">
+          <div class="classes-section-switcher border-b border-gray-200 px-4 py-3">
+            <div class="classes-section-tabs" role="tablist" aria-label="Billing sections">
+              <button
+                type="button"
+                role="tab"
+                :aria-selected="activeTab === 'plans'"
+                :class="{ active: activeTab === 'plans' }"
+                @click="activeTab = 'plans'"
+              >
+                Monthly Plans
+                <span>{{ plans.length }}</span>
+              </button>
+              <button
+                type="button"
+                role="tab"
+                :aria-selected="activeTab === 'invoices'"
+                :class="{ active: activeTab === 'invoices' }"
+                @click="activeTab = 'invoices'"
+              >
+                Invoices &amp; Payments
+                <span>{{ paymentCounts.total }}</span>
+              </button>
             </div>
             <span
-              class="inline-flex self-start rounded-full px-3 py-1 text-xs font-semibold"
-              :class="stripe.configured ? 'bg-indigo-50 text-indigo-700' : 'bg-gray-100 text-gray-600'"
+              class="inline-flex items-center self-center rounded-full px-3 py-1 text-xs font-semibold"
+              :class="stripe.configured ? 'bg-indigo-50 text-indigo-700' : 'bg-[var(--primary-tint)] text-[var(--primary-dark)]'"
             >
               {{ stripe.configured ? `Stripe ${stripe.mode === 'live' ? 'Live' : 'Sandbox'} ready` : 'Institutional Invoice mode' }}
             </span>
           </div>
 
-          <div class="grid gap-4 md:grid-cols-2 xl:grid-cols-4">
-            <article
-              v-for="plan in plans"
-              :key="plan.id"
-              class="flex flex-col justify-between rounded-2xl border p-5"
-              :class="plan.id === subscription.plan.id ? 'border-[var(--primary)] bg-[var(--primary-tint)]/35' : 'border-[var(--border)] bg-[var(--card)]'"
-            >
-              <div>
-                <div class="flex items-center justify-between gap-2">
-                  <h3 class="text-base font-semibold text-gray-900">{{ plan.name }}</h3>
-                  <span
-                    v-if="plan.id === subscription.plan.id"
-                    class="rounded-full bg-[var(--primary-tint)] px-2.5 py-0.5 text-[11px] font-semibold text-[var(--primary-dark)]"
-                  >
-                    Current
-                  </span>
-                </div>
-                <p class="mt-2 text-2xl font-semibold text-gray-900">
-                  {{ formatPhp(plan.price_php) }}
-                  <span class="text-xs font-normal text-gray-500">/ mo</span>
-                </p>
-                <p class="mt-2 text-xs text-gray-600">{{ plan.description }}</p>
-                <ul class="mt-4 space-y-1.5 text-xs text-gray-700">
-                  <li>Up to <strong>{{ plan.max_classrooms }}</strong> classrooms</li>
-                  <li>Up to <strong>{{ plan.max_cameras }}</strong> cameras</li>
-                  <li>Up to <strong>{{ plan.max_teachers }}</strong> active teachers</li>
-                </ul>
-              </div>
-
-              <div v-if="Number(plan.price_php) > 0" class="mt-5 space-y-2">
-                <button
-                  type="button"
-                  class="btn-primary w-full justify-center"
-                  :disabled="busy || !stripe.configured"
-                  @click="startOnlineCheckout(plan)"
-                >
-                  {{ stripe.configured ? 'Pay Online (Card · Stripe)' : 'Online Checkout (Setup Pending)' }}
-                </button>
-                <button
-                  type="button"
-                  class="btn-secondary w-full justify-center"
-                  :disabled="busy"
-                  @click="openInvoiceDialog(plan)"
-                >
-                  Request Institutional Invoice
-                </button>
-              </div>
-              <p v-else class="mt-5 text-xs text-gray-500">
-                Default onboarding tier for initial classroom evaluation.
+          <div v-if="activeTab === 'plans'" role="tabpanel" aria-label="Monthly subscription plans">
+            <div class="border-b border-gray-200 px-6 py-4">
+              <p class="text-xs text-gray-500">
+                Renew early to add 30 days to your current cycle, or upgrade anytime for higher classroom, camera, and teacher limits.
               </p>
-            </article>
-          </div>
-          <p class="pt-1 text-xs text-gray-500">
-            Monthly plans run on 30-day prepaid cycles with a 5-day grace period and read-only report retention.
-            Review the <RouterLink to="/terms" class="font-semibold text-[var(--primary-dark)] hover:underline">Terms of Service &amp; Refund Policy</RouterLink>
-            and <RouterLink to="/privacy" class="font-semibold text-[var(--primary-dark)] hover:underline">Privacy Policy</RouterLink> before checkout.
-          </p>
-        </section>
-
-        <section class="platform-data-panel page-card overflow-hidden" aria-label="Invoices and payment history">
-          <div class="flex flex-col gap-3 border-b border-[var(--border)] p-5 sm:flex-row sm:items-center sm:justify-between">
-            <div>
-              <h2 class="text-lg font-semibold text-gray-900">Invoices &amp; Payment History</h2>
-              <p class="mt-1 text-xs text-gray-500">Every online checkout and institutional invoice request for your organization.</p>
             </div>
-            <div class="flex flex-wrap items-center gap-2 text-xs">
-              <span class="rounded-full bg-emerald-50 px-2.5 py-1 font-semibold text-emerald-700">
-                {{ paymentCounts.paid }} Paid
-              </span>
-              <span v-if="paymentCounts.pending" class="rounded-full bg-amber-50 px-2.5 py-1 font-semibold text-amber-700">
-                {{ paymentCounts.pending }} Pending
-              </span>
-              <span class="rounded-full bg-gray-100 px-2.5 py-1 font-semibold text-gray-700">
-                {{ paymentCounts.total }} Total
-              </span>
-              <button
-                v-if="hasActivePaymentFilters"
-                type="button"
-                class="btn-secondary min-h-9 px-3 py-1 text-xs"
-                @click="resetPaymentFilters"
-              >
-                Clear filters
-              </button>
-            </div>
-          </div>
 
-          <div class="platform-filter-panel platform-admin-filters" role="group" aria-label="Invoice filters">
-            <label class="platform-filter-field">
-              <span>Search</span>
-              <span class="platform-search-field">
-                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true">
-                  <circle cx="11" cy="11" r="7" />
-                  <path d="m16 16 4 4" />
-                </svg>
-                <input
-                  v-model="paymentSearch"
-                  type="search"
-                  placeholder="Invoice #, reference, or plan…"
-                />
-              </span>
-            </label>
-            <label class="platform-filter-field">
-              <span>Status</span>
-              <select v-model="paymentStatusFilter">
-                <option value="all">All statuses</option>
-                <option value="paid">Paid</option>
-                <option value="pending">Pending</option>
-                <option value="failed">Failed</option>
-                <option value="void_cancelled">Void / Cancelled</option>
-              </select>
-            </label>
-            <label class="platform-filter-field">
-              <span>Method</span>
-              <select v-model="paymentMethodFilter">
-                <option value="all">All methods</option>
-                <option value="stripe">Stripe Online / Card</option>
-                <option value="institutional">Institutional Invoice / Grant</option>
-              </select>
-            </label>
-          </div>
-
-          <div v-if="!payments.length" class="p-10 text-center text-sm text-gray-500">
-            No invoices or payments recorded yet.
-          </div>
-          <div v-else-if="!filteredPayments.length" class="p-10 text-center text-sm text-gray-500">
-            No invoices match your current filters.
-          </div>
-          <template v-else>
             <div class="responsive-data-scroll overflow-x-auto">
               <table class="app-data-table responsive-data-table w-full text-left text-sm">
                 <thead>
                   <tr>
-                    <th class="px-5 py-3">Invoice</th>
                     <th class="px-5 py-3">Plan</th>
-                    <th class="px-5 py-3">Amount</th>
-                    <th class="px-5 py-3">Method</th>
-                    <th class="px-5 py-3">Status</th>
-                    <th class="px-5 py-3">Period / Created</th>
-                    <th class="px-5 py-3 text-right">Actions</th>
+                    <th class="px-5 py-3">Price</th>
+                    <th class="px-5 py-3">Classrooms</th>
+                    <th class="px-5 py-3">Cameras</th>
+                    <th class="px-5 py-3">Teachers</th>
+                    <th class="px-5 py-3 text-right">Action</th>
                   </tr>
                 </thead>
                 <tbody>
-                  <tr v-for="record in pagedPayments" :key="record.id">
-                    <td data-label="Invoice" data-primary class="px-5 py-4 font-mono text-xs font-semibold text-gray-900">
-                      {{ record.invoice_number }}
-                      <div v-if="record.reference_number && record.reference_number !== record.invoice_number" class="mt-0.5 font-sans font-normal text-gray-500">
-                        Ref: {{ record.reference_number }}
+                  <tr v-for="plan in plans" :key="plan.id">
+                    <td data-label="Plan" data-primary class="px-5 py-4">
+                      <div class="flex flex-wrap items-center gap-2">
+                        <span class="font-semibold text-gray-900">{{ plan.name }}</span>
+                        <span
+                          v-if="plan.id === subscription.plan.id"
+                          class="rounded-full bg-[var(--primary-tint)] px-2.5 py-0.5 text-[11px] font-semibold text-[var(--primary-dark)]"
+                        >
+                          Current
+                        </span>
                       </div>
+                      <p class="mt-0.5 text-xs text-gray-500">{{ plan.description }}</p>
                     </td>
-                    <td data-label="Plan" class="px-5 py-4 text-gray-800">{{ record.plan_name }}</td>
-                    <td data-label="Amount" class="px-5 py-4 font-semibold text-gray-900">{{ formatPhp(record.amount_php) }}</td>
-                    <td data-label="Method" class="px-5 py-4 text-gray-600">{{ record.method_label }}</td>
-                    <td data-label="Status" class="px-5 py-4">
-                      <span :class="paymentStatusMeta(record.status).badgeClass" class="inline-flex rounded-full px-2.5 py-1 text-xs font-semibold">
-                        {{ record.status_label }}
-                      </span>
+                    <td data-label="Price" class="px-5 py-4 whitespace-nowrap font-semibold tabular-nums text-gray-900">
+                      {{ formatPhp(plan.price_php) }}
+                      <span class="text-xs font-normal text-gray-400">/ mo</span>
                     </td>
-                    <td data-label="Period / Created" class="px-5 py-4 text-xs text-gray-600">
-                      <span v-if="record.period_start && record.period_end">
-                        {{ formatBillingDate(record.period_start) }} – {{ formatBillingDate(record.period_end) }}
-                      </span>
-                      <span v-else>Created {{ formatBillingDate(record.created_at) }}</span>
+                    <td data-label="Classrooms" class="px-5 py-4 whitespace-nowrap tabular-nums text-gray-700">
+                      Up to {{ plan.max_classrooms }}
                     </td>
-                    <td data-label="Actions" data-actions class="px-5 py-4">
-                      <div class="flex flex-wrap justify-end gap-2">
-                        <template v-if="record.status === 'pending' && record.provider_session_id">
-                          <a
-                            v-if="record.checkout_url"
-                            :href="record.checkout_url"
-                            class="btn-secondary min-h-11 px-3 py-1.5 text-xs"
-                          >
-                            Resume
-                          </a>
-                          <button
-                            type="button"
-                            class="btn-secondary min-h-11 px-3 py-1.5 text-xs"
-                            :disabled="busy"
-                            @click="verifyInvoice(record)"
-                          >
-                            Verify
-                          </button>
-                        </template>
+                    <td data-label="Cameras" class="px-5 py-4 whitespace-nowrap tabular-nums text-gray-700">
+                      Up to {{ plan.max_cameras }}
+                    </td>
+                    <td data-label="Teachers" class="px-5 py-4 whitespace-nowrap tabular-nums text-gray-700">
+                      Up to {{ plan.max_teachers }}
+                    </td>
+                    <td data-label="Action" data-actions class="px-5 py-4 text-right">
+                      <div v-if="Number(plan.price_php) > 0" class="platform-row-actions">
+                        <button
+                          v-if="stripe.configured"
+                          type="button"
+                          class="btn-primary min-h-10 px-4 py-2 text-xs"
+                          :disabled="busy"
+                          @click="startOnlineCheckout(plan)"
+                        >
+                          Pay Online
+                        </button>
                         <button
                           type="button"
-                          class="btn-secondary min-h-11 px-3 py-1.5 text-xs"
-                          @click="openPaymentDetails(record)"
+                          :class="stripe.configured ? 'platform-action-button' : 'btn-primary min-h-10 px-4 py-2 text-xs'"
+                          :disabled="busy"
+                          @click="openInvoiceDialog(plan)"
                         >
-                          {{ record.status === 'paid' ? 'View Receipt' : 'Details' }}
+                          Request Invoice
                         </button>
                       </div>
+                      <span v-else class="text-xs text-gray-400">Evaluation tier</span>
                     </td>
                   </tr>
                 </tbody>
               </table>
             </div>
-            <PaginationControls
-              class="platform-pagination"
-              :page="paymentPage"
-              :count="filteredPayments.length"
-              :page-size="paymentPageSize"
-              :disabled="loading"
-              @change="(nextPage) => { paymentPage = nextPage }"
-            />
-          </template>
+
+            <p class="border-t border-gray-200 px-6 py-4 text-xs text-gray-500">
+              Monthly plans run on 30-day prepaid cycles with a 5-day grace period and read-only report retention.
+              Review the <RouterLink to="/terms" class="font-semibold text-[var(--primary-dark)] hover:underline">Terms of Service &amp; Refund Policy</RouterLink>
+              and <RouterLink to="/privacy" class="font-semibold text-[var(--primary-dark)] hover:underline">Privacy Policy</RouterLink> before checkout.
+            </p>
+          </div>
+
+          <div v-else role="tabpanel" aria-label="Invoices and payment history">
+            <div class="flex flex-col gap-3 border-b border-[var(--border)] px-6 py-4 sm:flex-row sm:items-center sm:justify-between">
+              <p class="text-xs text-gray-500">Every online checkout and institutional invoice request for your organization.</p>
+              <div class="flex flex-wrap items-center gap-2 text-xs">
+                <span class="rounded-full bg-emerald-50 px-2.5 py-1 font-semibold text-emerald-700">
+                  {{ paymentCounts.paid }} Paid
+                </span>
+                <span v-if="paymentCounts.pending" class="rounded-full bg-amber-50 px-2.5 py-1 font-semibold text-amber-700">
+                  {{ paymentCounts.pending }} Pending
+                </span>
+                <button
+                  v-if="hasActivePaymentFilters"
+                  type="button"
+                  class="platform-action-button"
+                  @click="resetPaymentFilters"
+                >
+                  Clear filters
+                </button>
+              </div>
+            </div>
+
+            <div class="platform-filter-panel platform-admin-filters" role="group" aria-label="Invoice filters">
+              <label class="platform-filter-field">
+                <span>Search</span>
+                <span class="platform-search-field">
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true">
+                    <circle cx="11" cy="11" r="7" />
+                    <path d="m16 16 4 4" />
+                  </svg>
+                  <input
+                    v-model="paymentSearch"
+                    type="search"
+                    placeholder="Invoice #, reference, or plan…"
+                  />
+                </span>
+              </label>
+              <label class="platform-filter-field">
+                <span>Status</span>
+                <select v-model="paymentStatusFilter">
+                  <option value="all">All statuses</option>
+                  <option value="paid">Paid</option>
+                  <option value="pending">Pending</option>
+                  <option value="failed">Failed</option>
+                  <option value="void_cancelled">Void / Cancelled</option>
+                </select>
+              </label>
+              <label class="platform-filter-field">
+                <span>Method</span>
+                <select v-model="paymentMethodFilter">
+                  <option value="all">All methods</option>
+                  <option value="stripe">Stripe Online / Card</option>
+                  <option value="institutional">Institutional Invoice / Grant</option>
+                </select>
+              </label>
+            </div>
+
+            <div v-if="!payments.length" class="p-10 text-center text-sm text-gray-500">
+              No invoices or payments recorded yet.
+            </div>
+            <div v-else-if="!filteredPayments.length" class="p-10 text-center text-sm text-gray-500">
+              No invoices match your current filters.
+            </div>
+            <template v-else>
+              <div class="responsive-data-scroll overflow-x-auto">
+                <table class="app-data-table responsive-data-table w-full text-left text-sm">
+                  <thead>
+                    <tr>
+                      <th class="px-5 py-3">Invoice</th>
+                      <th class="px-5 py-3">Plan</th>
+                      <th class="px-5 py-3">Amount</th>
+                      <th class="px-5 py-3">Method</th>
+                      <th class="px-5 py-3">Status</th>
+                      <th class="px-5 py-3">Period / Created</th>
+                      <th class="px-5 py-3 text-right">Actions</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    <tr v-for="record in pagedPayments" :key="record.id">
+                      <td data-label="Invoice" data-primary class="px-5 py-4 font-mono text-xs font-semibold text-gray-900">
+                        {{ record.invoice_number }}
+                        <div v-if="record.reference_number && record.reference_number !== record.invoice_number" class="mt-0.5 font-sans font-normal text-gray-500">
+                          Ref: {{ record.reference_number }}
+                        </div>
+                      </td>
+                      <td data-label="Plan" class="px-5 py-4 text-gray-800">{{ record.plan_name }}</td>
+                      <td data-label="Amount" class="px-5 py-4 font-semibold tabular-nums text-gray-900">{{ formatPhp(record.amount_php) }}</td>
+                      <td data-label="Method" class="px-5 py-4 text-gray-600">{{ record.method_label }}</td>
+                      <td data-label="Status" class="px-5 py-4">
+                        <span :class="paymentStatusMeta(record.status).badgeClass" class="inline-flex rounded-full px-2.5 py-1 text-xs font-semibold">
+                          {{ record.status_label }}
+                        </span>
+                      </td>
+                      <td data-label="Period / Created" class="px-5 py-4 text-xs text-gray-600">
+                        <span v-if="record.period_start && record.period_end">
+                          {{ formatBillingDate(record.period_start) }} – {{ formatBillingDate(record.period_end) }}
+                        </span>
+                        <span v-else>Created {{ formatBillingDate(record.created_at) }}</span>
+                      </td>
+                      <td data-label="Actions" data-actions class="px-5 py-4 text-right">
+                        <div class="platform-row-actions">
+                          <template v-if="record.status === 'pending' && record.provider_session_id">
+                            <a
+                              v-if="record.checkout_url"
+                              :href="record.checkout_url"
+                              class="platform-action-button"
+                            >
+                              Resume
+                            </a>
+                            <button
+                              type="button"
+                              class="platform-action-button"
+                              :disabled="busy"
+                              @click="verifyInvoice(record)"
+                            >
+                              Verify
+                            </button>
+                          </template>
+                          <button
+                            type="button"
+                            class="platform-action-button"
+                            @click="openPaymentDetails(record)"
+                          >
+                            {{ record.status === 'paid' ? 'View Receipt' : 'Details' }}
+                          </button>
+                        </div>
+                      </td>
+                    </tr>
+                  </tbody>
+                </table>
+              </div>
+              <PaginationControls
+                class="platform-pagination"
+                :page="paymentPage"
+                :count="filteredPayments.length"
+                :page-size="paymentPageSize"
+                :disabled="loading"
+                @change="(nextPage) => { paymentPage = nextPage }"
+              />
+            </template>
+          </div>
         </section>
       </template>
     </div>

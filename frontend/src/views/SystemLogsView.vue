@@ -140,16 +140,24 @@ onUnmounted(() => clearTimeout(searchTimer))
 
 <template>
   <AppLayout page-title="System Logs">
-    <div class="logs-page max-w-7xl mx-auto space-y-6">
-      <section class="page-card logs-panel overflow-hidden">
+    <div class="logs-page space-y-6">
+      <section class="app-page-hero platform-management-hero page-card">
+        <div class="platform-management-hero-copy">
+          <h1>System Logs</h1>
+          <p>{{ scopeDescription }}</p>
+        </div>
+        <img src="/illustrations/platform-hero.webp" width="1536" height="1024" alt="" aria-hidden="true" class="platform-management-hero-art">
+      </section>
+
+      <section class="page-card logs-panel platform-data-panel overflow-hidden" aria-label="Activity log">
         <div class="logs-header px-6 py-5 border-b">
           <div class="logs-header-row">
             <div>
               <div class="flex flex-wrap items-center gap-2.5">
-                <h1 class="logs-title">Activity Log</h1>
+                <h2 class="logs-title">Activity Log</h2>
                 <span class="logs-scope-pill">{{ scopeLabel }}</span>
               </div>
-              <p class="logs-subtitle">{{ scopeDescription }}</p>
+              <p class="logs-subtitle">Filter by date range, category, user, or IP address.</p>
             </div>
             <div class="logs-header-actions">
               <button type="button" class="btn-secondary" :disabled="loading" @click="loadLogs(page)">
@@ -208,21 +216,24 @@ onUnmounted(() => clearTimeout(searchTimer))
             </div>
           </form>
 
-          <p v-if="error" class="mt-4 rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700" role="alert">{{ error }}</p>
+          <div v-if="error" class="mt-4 flex items-center justify-between gap-3 rounded-xl border border-red-200 bg-red-50 px-4 py-2.5 text-sm text-red-700" role="alert">
+            <span>{{ error }}</span>
+            <button type="button" class="text-xs font-semibold underline flex-shrink-0" @click="error = ''">Dismiss</button>
+          </div>
         </div>
 
         <div class="responsive-data-scroll overflow-x-auto">
           <table class="app-data-table responsive-data-table logs-table w-full text-sm">
             <thead>
               <tr>
-                <th class="text-left px-6 py-3 text-xs font-semibold uppercase tracking-wide">Category</th>
-                <th class="text-left px-6 py-3 text-xs font-semibold uppercase tracking-wide">User</th>
-                <th class="text-left px-6 py-3 text-xs font-semibold uppercase tracking-wide">Activity</th>
-                <th class="text-left px-6 py-3 text-xs font-semibold uppercase tracking-wide">IP Address</th>
-                <th class="text-left px-6 py-3 text-xs font-semibold uppercase tracking-wide">Logged At</th>
+                <th class="text-left px-6 py-3">Category</th>
+                <th class="text-left px-6 py-3">User</th>
+                <th class="text-left px-6 py-3">Activity</th>
+                <th class="text-left px-6 py-3">IP Address</th>
+                <th class="text-left px-6 py-3">Logged At</th>
               </tr>
             </thead>
-            <tbody class="divide-y divide-gray-50">
+            <tbody>
               <tr v-if="loading">
                 <td colspan="5" class="px-6 py-10 text-center text-gray-400" role="status">Loading system logs…</td>
               </tr>
@@ -236,7 +247,7 @@ onUnmounted(() => clearTimeout(searchTimer))
                   </div>
                 </td>
               </tr>
-              <tr v-for="log in logs" v-else :key="log.id" class="transition-colors">
+              <tr v-for="log in logs" v-else :key="log.id">
                 <td data-label="Category" class="px-6 py-3.5 whitespace-nowrap">
                   <span class="inline-flex rounded-full px-2.5 py-1 text-xs font-semibold" :class="logCategoryMeta(log.category).badgeClass">
                     {{ logCategoryMeta(log.category).label }}
@@ -258,6 +269,7 @@ onUnmounted(() => clearTimeout(searchTimer))
         </div>
 
         <PaginationControls
+          class="platform-pagination"
           :page="page"
           :count="total"
           :page-size="pageSize"

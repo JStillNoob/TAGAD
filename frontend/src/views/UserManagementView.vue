@@ -27,6 +27,7 @@ const options = ref({ roles: [], statuses: [] })
 const loading = ref(true)
 const saving = ref(false)
 const pageError = ref('')
+const pageSuccess = ref('')
 const formError = ref('')
 const fieldErrors = ref({})
 const search = ref('')
@@ -162,11 +163,17 @@ async function saveUser() {
   if (isEditing.value && !payload.password) delete payload.password
 
   try {
-    isEditing.value
+    const editing = isEditing.value
+    const username = payload.username
+    const roleName = labelFor(options.value.roles, payload.role)
+    editing
       ? await updateManagedUser(editingId.value, payload)
       : await createManagedUser(payload)
     showForm.value = false
     await loadPage()
+    pageSuccess.value = editing
+      ? `Updated account for @${username}.`
+      : `Created ${roleName} account for @${username}.`
   } catch (error) {
     formError.value = error.message
     fieldErrors.value = error.fields || {}
@@ -185,9 +192,11 @@ async function deactivateUser(user) {
   })
   if (!confirmed) return
   pageError.value = ''
+  pageSuccess.value = ''
   try {
     await deactivateManagedUser(user.id)
     user.status = 'inactive'
+    pageSuccess.value = `Deactivated @${user.username}. Historical records remain available for reactivation.`
   } catch (error) {
     pageError.value = error.message
   }
@@ -195,9 +204,11 @@ async function deactivateUser(user) {
 
 async function reactivateUser(user) {
   pageError.value = ''
+  pageSuccess.value = ''
   try {
     const updated = await updateManagedUser(user.id, { status: 'active' })
     Object.assign(user, updated)
+    pageSuccess.value = `Reactivated @${user.username}. They can now sign in again.`
   } catch (error) {
     pageError.value = error.message
   }
@@ -225,12 +236,17 @@ onUnmounted(() => {
         <img src="/illustrations/administrators.webp" width="960" height="640" alt="" aria-hidden="true" class="platform-management-hero-art">
       </section>
 
-      <div v-if="pageError" class="rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700">
-        {{ pageError }}
+      <div v-if="pageError" class="flex items-center justify-between gap-3 rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700" role="alert">
+        <span>{{ pageError }}</span>
+        <button type="button" class="text-xs font-semibold underline flex-shrink-0" @click="pageError = ''">Dismiss</button>
+      </div>
+      <div v-if="pageSuccess" class="flex items-center justify-between gap-3 rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm text-emerald-800" role="status" aria-live="polite">
+        <span>{{ pageSuccess }}</span>
+        <button type="button" class="text-xs font-semibold underline flex-shrink-0" @click="pageSuccess = ''">Dismiss</button>
       </div>
 
       <section class="platform-data-panel page-card" aria-label="Users">
-        <div class="platform-filter-panel platform-admin-filters" role="group" aria-label="User filters">
+        <div class="platform-filter-panel" :class="isSystemAdmin ? 'platform-admin-filters' : 'platform-organization-filters'" role="group" aria-label="User filters">
           <label class="platform-filter-field">
             <span>Search</span>
             <span class="platform-search-field">
@@ -238,7 +254,7 @@ onUnmounted(() => {
               <input v-model="search" type="search" placeholder="Search name, username, or email…" />
             </span>
           </label>
-          <label class="platform-filter-field">
+          <label v-if="isSystemAdmin" class="platform-filter-field">
             <span>Role</span>
             <select v-model="roleFilter">
               <option value="">All roles</option>
@@ -256,33 +272,33 @@ onUnmounted(() => {
 
         <div v-if="loading" class="p-10 text-center text-sm text-gray-500">Loading users…</div>
         <div v-else-if="!filteredUsers.length" class="p-10 text-center text-sm text-gray-500">No users match these filters.</div>
-        <div v-else class="platform-table-scroll">
-          <table class="platform-data-table w-full min-w-[920px] text-left text-sm">
+        <div v-else class="platform-table-scroll responsive-data-scroll">
+          <table class="platform-data-table responsive-data-table w-full min-w-[780px] text-left text-sm">
             <thead>
               <tr>
                 <th>User</th>
                 <th>Role</th>
-                <th>Organization</th>
+                <th v-if="isSystemAdmin">Organization</th>
                 <th>Status</th>
                 <th class="text-right">Actions</th>
               </tr>
             </thead>
             <tbody>
               <tr v-for="user in filteredUsers" :key="user.id">
-                <td>
+                <td data-label="User" data-primary>
                   <div class="platform-record-identity">
                     <span class="platform-record-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="8" r="3.5" /><path d="M4.5 20v-1a7.5 7.5 0 0 1 15 0v1h-15Z" /></svg></span>
                     <span><strong>{{ [user.first_name, user.last_name].filter(Boolean).join(' ') || user.username }}</strong><small>{{ user.username }} · {{ user.email }}</small></span>
                   </div>
                 </td>
                 <td data-label="Role"><span class="platform-role-badge">{{ labelFor(options.roles, user.role) }}</span></td>
-                <td data-label="Organization">{{ user.organization_name || 'Platform-wide' }}</td>
+                <td v-if="isSystemAdmin" data-label="Organization">{{ user.organization_name || 'Platform-wide' }}</td>
                 <td data-label="Status">
                   <span class="platform-status-badge" :class="user.status === 'active' ? 'is-active' : 'is-inactive'">
                     {{ labelFor(options.statuses, user.status) }}
                   </span>
                 </td>
-                <td data-label="Actions">
+                <td data-label="Actions" data-actions>
                   <div class="platform-row-actions">
                     <button type="button" class="platform-action-button" @click="openEdit(user)"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m4 20 4.5-1 10-10a2.1 2.1 0 0 0-3-3l-10 10L4 20ZM13.5 7.5l3 3" /></svg>Edit</button>
                     <button v-if="user.id !== currentUser?.id && user.status === 'active'" type="button" class="platform-action-button is-alert" @click="deactivateUser(user)"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3v9m-5-6a9 9 0 1 0 10 0" /></svg>Deactivate</button>
