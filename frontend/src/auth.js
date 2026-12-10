@@ -3,8 +3,25 @@ import { request } from './http.js'
 
 const userState = ref(null)
 let sessionChecked = false
+let sessionExpiredHandler = null
 
 export const currentUser = readonly(userState)
+
+export function setSessionExpiredHandler(handler) {
+  sessionExpiredHandler = typeof handler === 'function' ? handler : null
+}
+
+export function clearAuthSession() {
+  userState.value = null
+  sessionChecked = true
+}
+
+export function notifySessionExpired() {
+  clearAuthSession()
+  if (sessionExpiredHandler) {
+    sessionExpiredHandler()
+  }
+}
 
 export function getCookie(name) {
   const prefix = `${name}=`

@@ -1,4 +1,4 @@
-import { ensureCsrfCookie, getCookie } from './auth.js'
+import { ensureCsrfCookie, getCookie, notifySessionExpired } from './auth.js'
 import { request } from './http.js'
 
 const safeRequestId = /^[A-Za-z0-9._-]{1,64}$/
@@ -20,6 +20,9 @@ function firstValidationMessage(value) {
 }
 
 export function apiErrorMessage(response, data = null) {
+  if (response.status === 401) {
+    return 'Your session has expired. Please sign in again.'
+  }
   if (response.status < 500) {
     return data?.detail || firstValidationMessage(data) || 'Unable to complete the request.'
   }
@@ -48,6 +51,9 @@ export async function apiRequest(url, options = {}) {
     : await response.json().catch(() => null)
 
   if (!response.ok) {
+    if (response.status === 401) {
+      notifySessionExpired()
+    }
     const error = new Error(apiErrorMessage(response, data))
     error.fields = response.status < 500 && data && typeof data === 'object' ? data : {}
     error.status = response.status

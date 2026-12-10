@@ -23,6 +23,7 @@ CONTROLLER_VERSION = f'{PIPELINE_VERSION}-orchestrator-1'
 DEFAULT_CONFIG = Path(__file__).resolve().parents[1] / 'camera_sources.local.json'
 STARTUP_TIMEOUT_SECONDS = 60
 PREVIEW_WORK_TIMEOUT_SECONDS = 6
+PREVIEW_INTERVAL_SECONDS = 0.1
 
 
 def open_capture(source):
@@ -73,7 +74,7 @@ def preview_payload(frame, boxes, lease):
     height, width = frame.shape[:2]
     scale = min(1, 640 / max(height, width))
     if scale < 1:
-        frame = cv2.resize(frame, (max(1, round(width * scale)), max(1, round(height * scale))), interpolation=cv2.INTER_AREA)
+        frame = cv2.resize(frame, (max(1, round(width * scale)), max(1, round(height * scale))), interpolation=cv2.INTER_LINEAR)
     ok, encoded = cv2.imencode('.jpg', frame, [cv2.IMWRITE_JPEG_QUALITY, 60])
     if not ok or encoded.nbytes > 93_000:
         return None
@@ -231,6 +232,7 @@ class CameraWorker:
         failures = 0
         injected_disconnect = False
         latest = None
+        latest_preview_boxes = []
         analyzed = 0
         analysis_started = self.clock()
         next_heartbeat = 0.0
@@ -313,17 +315,33 @@ class CameraWorker:
                         self.stop_event.wait(self.source.simulate_disconnect_seconds)
                         break
                     timestamp = self.clock()
+                    preview_work = self._snapshot()
+                    preview_active = (
+                        self.source.source_type == 'live'
+                        and bool(preview_work.get('preview_lease'))
+                    )
                     if self.source.source_type == 'live':
                         if timestamp + 1e-9 < next_analysis:
+                            if (
+                                processed_this_open
+                                and preview_active
+                                and timestamp >= next_preview
+                                and (preview is None or preview.done())
+                            ):
+                                preview = preview_executor.submit(
+                                    self._send_preview,
+                                    preview_work,
+                                    frame.copy(),
+                                    latest_preview_boxes,
+                                )
+                                next_preview = timestamp + PREVIEW_INTERVAL_SECONDS
                             continue
                         next_analysis = timestamp + 1 / self.configuration.analysis_hz
                     elif processed_this_open and frame_number % frame_step:
                         continue
 
-                    preview_work = self._snapshot()
                     preview_due = (
-                        self.source.source_type == 'live'
-                        and bool(preview_work.get('preview_lease'))
+                        preview_active
                         and timestamp >= next_preview
                         and (preview is None or preview.done())
                     )
@@ -331,9 +349,13 @@ class CameraWorker:
                         if self.stop_event.is_set():
                             break
                         processing_started = self.clock()
-                        latest = pipeline.process_frame(frame, timestamp, preview=preview_due)
+                        latest = pipeline.process_frame(frame, timestamp, preview=preview_active)
                     if self.stop_event.is_set():
                         break
+                    if preview_active:
+                        latest_preview_boxes = latest.preview_boxes
+                    else:
+                        latest_preview_boxes = []
                     completed_at = self.clock()
                     if not startup_completed.is_set():
                         startup_completed.set()
@@ -358,8 +380,8 @@ class CameraWorker:
 
                     work = self._snapshot()
                     if preview_due and work.get('preview_lease') == preview_work['preview_lease']:
-                        preview = preview_executor.submit(self._send_preview, preview_work, frame.copy(), latest.preview_boxes)
-                        next_preview = timestamp + 0.5
+                        preview = preview_executor.submit(self._send_preview, preview_work, frame.copy(), latest_preview_boxes)
+                        next_preview = timestamp + PREVIEW_INTERVAL_SECONDS
                     if (
                         work.get('official_analytics')
                         and work.get('slide_event_id')

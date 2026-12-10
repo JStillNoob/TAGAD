@@ -12,6 +12,9 @@
             <p v-if="route.query.reset === '1'" class="mb-5 rounded-lg bg-green-50 px-4 py-3 text-sm text-green-700" role="status">
               Password reset successfully. Sign in with your new password.
             </p>
+            <p v-if="route.query.expired === '1'" class="mb-5 rounded-lg border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-800" role="alert">
+              Your session expired. Sign in again to continue where you left off.
+            </p>
 
             <div class="login-field">
               <label for="login-identity">Email or Username</label>

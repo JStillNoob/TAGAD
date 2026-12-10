@@ -1445,7 +1445,7 @@ function handleBeforeUnload(event) {
 }
 
 onBeforeRouteLeave(async () => {
-  if (!hasGuardedSession.value) return true
+  if (!hasGuardedSession.value || !currentUser.value) return true
   const isLive = Boolean(activeSession.value)
   return requestConfirmation({
     title: isLive ? 'Leave active classroom session?' : 'Leave prepared classroom session?',

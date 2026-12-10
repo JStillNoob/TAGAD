@@ -22,7 +22,10 @@ const geometry = [
   ['mean_Gh', 'Horizontal gaze ratio', ''], ['mean_Gv', 'Vertical gaze ratio', ''],
 ]
 const blendshapes = computed(() => Object.entries(selectedTrack.value?.features ?? {}).filter(([name]) => name.startsWith('bs_')))
+const PREVIEW_POLL_INTERVAL_MS = 100
 let image = null
+let lastJpeg = ''
+let consecutiveMisses = 0
 let closed = false
 let timer
 let request
@@ -80,6 +83,7 @@ function draw() {
 
 function clearFrame() {
   image = null
+  lastJpeg = ''
   boxes.value = []
   hasFrame.value = false
   const surface = canvas.value
@@ -88,6 +92,7 @@ function clearFrame() {
 
 async function poll(startedAt) {
   if (closed) return
+  const tickStarted = Date.now()
   request = new AbortController()
   const timeout = setTimeout(() => request.abort(), 3000)
   try {
@@ -97,32 +102,46 @@ async function poll(startedAt) {
     )
     if (closed) return
     if (frame) {
-      const nextImage = new Image()
-      nextImage.src = `data:image/jpeg;base64,${frame.jpeg}`
-      await nextImage.decode()
-      if (closed) return
-      image = nextImage
+      consecutiveMisses = 0
+      if (frame.jpeg !== lastJpeg) {
+        const nextImage = new Image()
+        nextImage.src = `data:image/jpeg;base64,${frame.jpeg}`
+        await nextImage.decode()
+        if (closed) return
+        image = nextImage
+        lastJpeg = frame.jpeg
+      }
       boxes.value = frame.boxes
       draw()
       hasFrame.value = true
       message.value = ''
     } else {
-      const unavailable = hasFrame.value || Date.now() - startedAt >= 6000
-      clearFrame()
-      if (unavailable) message.value = 'Preview unavailable. Retrying…'
+      consecutiveMisses += 1
+      const unavailable = (hasFrame.value && consecutiveMisses >= 3) || (!hasFrame.value && Date.now() - startedAt >= 6000)
+      if (unavailable) {
+        clearFrame()
+        message.value = 'Preview unavailable. Retrying…'
+      }
     }
   } catch (error) {
     if (closed) return
-    clearFrame()
     if ([401, 403, 404].includes(error.status)) {
+      clearFrame()
       message.value = 'Preview is no longer available for this session.'
       return
     }
-    message.value = 'Preview unavailable. Retrying…'
+    consecutiveMisses += 1
+    if (!hasFrame.value || consecutiveMisses >= 3) {
+      clearFrame()
+      message.value = 'Preview unavailable. Retrying…'
+    }
   } finally {
     clearTimeout(timeout)
   }
-  if (!closed) timer = setTimeout(() => poll(startedAt), 650)
+  if (!closed) {
+    const elapsed = Date.now() - tickStarted
+    timer = setTimeout(() => poll(startedAt), Math.max(15, PREVIEW_POLL_INTERVAL_MS - elapsed))
+  }
 }
 
 function closeWhenHidden() {
