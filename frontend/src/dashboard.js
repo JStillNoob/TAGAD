@@ -5,6 +5,14 @@ export function fetchDashboardSummary() {
   return apiRequest('/api/auth/dashboard/')
 }
 
+export function fetchTeacherTimetable({ start = '', term = '' } = {}) {
+  const params = new URLSearchParams()
+  if (start) params.set('start', start)
+  if (term) params.set('term', String(term))
+  const query = params.toString()
+  return apiRequest(`/api/auth/my-schedule/timetable/${query ? `?${query}` : ''}`)
+}
+
 export function buildDashboardStatCards({ role = '', dashboard = {} } = {}) {
   const counts = dashboard.counts || { classrooms: 0, subjects: 0, cameras: 0, sessions_today: 0 }
   if (role === 'teacher') {

@@ -1,10 +1,15 @@
 <script setup>
 import { lessonState, meetingOutcome } from '../sessionLabels'
-import { computed, onMounted, ref } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { Chart, registerables } from 'chart.js'
 import { currentUser } from '../auth'
 import { formatPhp } from '../billing'
 import { buildDashboardStatCards, fetchDashboardSummary } from '../dashboard'
+import { currentTheme } from '../theme'
 import AppLayout from '../layouts/AppLayout.vue'
+import TeacherScheduleRail from '../components/TeacherScheduleRail.vue'
+
+Chart.register(...registerables)
 
 const dashboard = ref({
   platform: {
@@ -34,6 +39,10 @@ const dashboard = ref({
 })
 const loading = ref(true)
 const error = ref('')
+const donutCanvas = ref(null)
+const trendCanvas = ref(null)
+let donutChart = null
+let trendChart = null
 
 const displayName = computed(() => {
   const fullName = [currentUser.value?.first_name, currentUser.value?.last_name]
@@ -110,6 +119,114 @@ const engagementBars = computed(() => {
   ].map((item) => ({ ...item, percentage: distribution[item.key] }))
 })
 
+const scoredRecentSessions = computed(() => (
+  [...(dashboard.value.recent_sessions || [])]
+    .filter((session) => session.average_engagement !== null && session.average_engagement !== undefined)
+    .reverse()
+))
+
+function resolvedColor(value) {
+  const styles = getComputedStyle(document.documentElement)
+  const match = value.match(/^var\((--[^)]+)\)$/)
+  return match ? styles.getPropertyValue(match[1]).trim() : value
+}
+
+function destroyCharts() {
+  donutChart?.destroy()
+  donutChart = null
+  trendChart?.destroy()
+  trendChart = null
+}
+
+async function renderTeacherCharts() {
+  destroyCharts()
+  if (!isTeacherRole.value || loading.value) return
+  await nextTick()
+
+  if (donutCanvas.value && dashboard.value.engagement?.has_data) {
+    donutChart = new Chart(donutCanvas.value, {
+      type: 'doughnut',
+      data: {
+        labels: engagementBars.value.map((item) => item.label),
+        datasets: [{
+          data: engagementBars.value.map((item) => item.percentage),
+          backgroundColor: engagementBars.value.map((item) => resolvedColor(item.color)),
+          borderWidth: 2,
+          borderColor: resolvedColor('var(--card)'),
+          hoverOffset: 4,
+        }],
+      },
+      options: {
+        responsive: true,
+        maintainAspectRatio: false,
+        cutout: '70%',
+        plugins: {
+          legend: { display: false },
+          tooltip: {
+            callbacks: {
+              label: (context) => `${context.label}: ${context.parsed}%`,
+            },
+          },
+        },
+      },
+    })
+  }
+
+  if (trendCanvas.value && scoredRecentSessions.value.length) {
+    const items = scoredRecentSessions.value
+    trendChart = new Chart(trendCanvas.value, {
+      type: 'bar',
+      data: {
+        labels: items.map((session) => session.subject_code),
+        datasets: [{
+          label: 'Positive engagement',
+          data: items.map((session) => session.average_engagement),
+          backgroundColor: resolvedColor('var(--primary)'),
+          hoverBackgroundColor: resolvedColor('var(--primary-dark)'),
+          borderRadius: 8,
+          maxBarThickness: 36,
+        }],
+      },
+      options: {
+        responsive: true,
+        maintainAspectRatio: false,
+        plugins: {
+          legend: { display: false },
+          tooltip: {
+            callbacks: {
+              title: (entries) => {
+                const session = items[entries[0]?.dataIndex]
+                return session ? `${session.subject_code} · ${session.classroom}` : ''
+              },
+              label: (context) => `Avg. engagement: ${context.parsed.y}%`,
+              afterLabel: (context) => {
+                const session = items[context.dataIndex]
+                return session?.date ? formatDate(session.date) : ''
+              },
+            },
+          },
+        },
+        scales: {
+          x: {
+            grid: { display: false },
+            ticks: { color: resolvedColor('var(--text-muted)') },
+          },
+          y: {
+            beginAtZero: true,
+            max: 100,
+            grid: { color: resolvedColor('var(--border)') },
+            ticks: {
+              color: resolvedColor('var(--text-muted)'),
+              stepSize: 25,
+              callback: (value) => `${value}%`,
+            },
+          },
+        },
+      },
+    })
+  }
+}
+
 function formatDate(value) {
   return new Intl.DateTimeFormat(undefined, {
     year: 'numeric', month: 'short', day: 'numeric',
@@ -117,7 +234,7 @@ function formatDate(value) {
 }
 
 function formatDuration(minutes) {
-  if (minutes === null) return '—'
+  if (minutes === null) return '-'
   const hours = Math.floor(minutes / 60)
   const remainder = minutes % 60
   return hours ? `${hours}h ${String(remainder).padStart(2, '0')}m` : `${remainder}m`
@@ -133,13 +250,191 @@ async function loadDashboard() {
   } finally {
     loading.value = false
   }
+  await renderTeacherCharts()
 }
 
+watch(currentTheme, () => {
+  if (isTeacherRole.value && !loading.value) renderTeacherCharts()
+})
+
 onMounted(loadDashboard)
+onBeforeUnmount(destroyCharts)
 </script>
 
 <template>
   <AppLayout page-title="Dashboard">
+    <template v-if="isTeacherRole">
+      <div class="teacher-dashboard teacher-workspace-grid">
+        <div class="teacher-workspace-main space-y-5">
+          <div class="app-page-hero teacher-dashboard-hero page-card">
+            <div class="teacher-dashboard-hero-copy">
+              <h1>{{ greeting }}, {{ displayName }}!</h1>
+              <p>Track your daily classes, saved lessons, and live classroom engagement.</p>
+              <RouterLink to="/session" class="btn-primary"><span class="text-xl leading-none" aria-hidden="true">+</span> Start New Session</RouterLink>
+            </div>
+            <img class="teacher-dashboard-hero-art" src="/illustrations/teacher-hero.webp" width="960" height="640" alt="" aria-hidden="true">
+          </div>
+
+          <div v-if="error" class="rounded-lg border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700" role="alert">
+            {{ error }}
+            <button type="button" class="ml-2 font-semibold underline" @click="loadDashboard">Try again</button>
+          </div>
+
+          <div v-if="loading" class="page-card p-10 text-center text-sm text-gray-500">
+            Loading dashboard…
+          </div>
+
+          <template v-else>
+            <div class="grid grid-cols-1 sm:grid-cols-2 2xl:grid-cols-4 gap-4 teacher-stats">
+              <RouterLink
+                v-for="card in statCards"
+                :key="card.label"
+                :to="card.to"
+                :aria-label="`Open ${card.label}`"
+                class="stat-card teacher-stat-card teacher-stat-link"
+                :class="[`teacher-stat-${card.icon}`, { 'kpi-is-warning': card.icon === 'spark' && dashboard.alerts_today > 0 }]"
+              >
+                <span class="teacher-stat-icon" aria-hidden="true">
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+                    <template v-if="card.icon === 'book'"><path d="M12 6C9.5 4.5 6.5 4 3 4v14c3.5 0 6.5.5 9 2 2.5-1.5 5.5-2 9-2V4c-3.5 0-6.5.5-9 2Zm0 0v14" /></template>
+                    <template v-else-if="card.icon === 'bookmark'"><path d="M6 4h12a1 1 0 0 1 1 1v16l-7-4-7 4V5a1 1 0 0 1 1-1Z" /></template>
+                    <template v-else-if="card.icon === 'spark'"><path d="m13 2-8 11h6l-1 9 9-12h-6V2Z" /></template>
+                    <template v-else><rect x="3" y="5" width="18" height="16" rx="2" /><path d="M7 3v4m10-4v4M3 10h18m-13 4h4" /></template>
+                  </svg>
+                </span>
+                <div class="teacher-stat-copy">
+                  <p class="text-sm font-medium text-gray-500 mb-5">{{ card.label }}</p>
+                  <h3 class="text-3xl font-bold text-navy mb-1 text-right">{{ card.value }}</h3>
+                  <p class="text-xs text-gray-400">{{ card.hint }}</p>
+                </div>
+              </RouterLink>
+            </div>
+
+            <div class="grid grid-cols-1 lg:grid-cols-12 gap-5 teacher-charts-grid">
+              <section class="lg:col-span-5 page-card p-5 flex flex-col justify-between" aria-label="Today's engagement distribution">
+                <div class="flex items-start justify-between gap-2 mb-4">
+                  <div class="teacher-panel-heading">
+                    <span class="teacher-panel-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m13 2-8 11h6l-1 9 9-12h-6V2Z" /></svg></span>
+                    <div>
+                      <h3 class="text-sm font-semibold text-navy">Today’s Engagement</h3>
+                      <p class="text-xs text-gray-400 mt-0.5">
+                        {{ dashboard.engagement.has_data ? `${dashboard.engagement.total_detected} detections today` : 'Class engagement snapshot' }}
+                      </p>
+                    </div>
+                  </div>
+                  <span
+                    class="rounded-full px-2.5 py-1 text-xs font-semibold flex-shrink-0"
+                    :class="dashboard.alerts_today > 0 ? 'teacher-alert-badge bg-red-50 text-danger' : 'bg-gray-100 text-gray-600'"
+                  >
+                    {{ dashboard.alerts_today }} {{ dashboard.alerts_today === 1 ? 'alert' : 'alerts' }}
+                  </span>
+                </div>
+
+                <div v-if="dashboard.engagement.has_data" class="flex flex-col items-center">
+                  <div class="teacher-donut-wrap">
+                    <canvas ref="donutCanvas" aria-label="Today's engagement breakdown chart"></canvas>
+                    <div class="teacher-donut-center" aria-hidden="true">
+                      <strong>{{ dashboard.engagement.average_score }}%</strong>
+                      <span>Positive</span>
+                    </div>
+                  </div>
+                  <div class="mt-4 grid w-full grid-cols-2 gap-x-4 gap-y-2 text-xs">
+                    <div v-for="item in engagementBars" :key="item.key" class="flex items-center justify-between gap-2">
+                      <span class="flex items-center gap-1.5 text-gray-600 truncate">
+                        <span class="w-2.5 h-2.5 rounded-full flex-shrink-0" :style="{ background: item.color }"></span>
+                        {{ item.label }}
+                      </span>
+                      <span class="font-semibold tabular-nums" :style="{ color: item.textColor }">{{ item.percentage }}%</span>
+                    </div>
+                  </div>
+                </div>
+
+                <div v-else class="teacher-engagement-empty py-6 text-center text-sm text-gray-500">
+                  <img src="/illustrations/teacher-engagement-empty.webp" width="960" height="640" loading="lazy" alt="" aria-hidden="true">
+                  <p>No engagement data has been recorded today.</p>
+                </div>
+              </section>
+
+              <section class="lg:col-span-7 page-card p-5 flex flex-col justify-between" aria-label="Recent session engagement">
+                <div class="flex items-start justify-between gap-2 mb-4">
+                  <div class="teacher-panel-heading">
+                    <span class="teacher-panel-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 20h3v-6H4v6Zm6 0h3V9h-3v11Zm6 0h3V4h-3v16Z" /></svg></span>
+                    <div>
+                      <h3 class="text-sm font-semibold text-navy">Session Engagement</h3>
+                      <p class="text-xs text-gray-400 mt-0.5">Average positive engagement across recent sessions</p>
+                    </div>
+                  </div>
+                  <RouterLink to="/analytics" class="app-action-link text-xs font-semibold text-brand flex-shrink-0">Analytics →</RouterLink>
+                </div>
+
+                <div v-if="scoredRecentSessions.length" class="teacher-trend-wrap">
+                  <canvas ref="trendCanvas" aria-label="Recent sessions average engagement chart"></canvas>
+                </div>
+                <div v-else class="py-10 text-center text-sm text-gray-500">
+                  <p class="font-medium text-navy">No scored sessions yet</p>
+                  <p class="mt-1 text-xs text-gray-400">Completed sessions with engagement readings will appear here.</p>
+                </div>
+              </section>
+            </div>
+
+            <div class="page-card overflow-hidden teacher-recent-sessions">
+              <div class="flex items-center justify-between px-6 py-4 border-b border-gray-100">
+                <div class="teacher-panel-heading">
+                  <span class="teacher-panel-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9" /><path d="M12 7v5l3 2" /></svg></span>
+                  <div>
+                    <h3 class="text-sm font-semibold text-navy">Recent Sessions</h3>
+                    <p class="text-xs text-gray-400 mt-0.5">Your five most recent accessible sessions</p>
+                  </div>
+                </div>
+                <RouterLink to="/analytics" class="app-action-link text-xs font-semibold text-brand">View all →</RouterLink>
+              </div>
+              <div v-if="!dashboard.recent_sessions.length" class="px-6 py-12 text-center text-sm text-gray-500">
+                <img class="teacher-sessions-empty-art" src="/illustrations/teacher-sessions-empty.webp" width="960" height="640" loading="lazy" alt="" aria-hidden="true">
+                <p>No classroom sessions have been recorded yet.</p>
+              </div>
+              <div v-else class="responsive-data-scroll overflow-x-auto">
+                <table class="app-data-table responsive-data-table w-full min-w-[680px] text-sm teacher-sessions-table">
+                  <thead>
+                    <tr>
+                      <th class="text-left px-6 py-3">Subject</th>
+                      <th class="text-left px-6 py-3">Class</th>
+                      <th class="text-left px-6 py-3">Date</th>
+                      <th class="text-left px-6 py-3">Duration</th>
+                      <th class="text-left px-6 py-3">Avg. Eng.</th>
+                      <th class="text-left px-6 py-3">Status</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    <tr v-for="session in dashboard.recent_sessions" :key="session.id">
+                      <td class="px-6 py-3.5 font-medium text-navy" data-label="Subject" data-primary>
+                        {{ session.subject_name }}
+                        <span class="block text-xs font-normal text-gray-400">{{ session.subject_code }}</span>
+                      </td>
+                      <td class="px-6 py-3.5 text-gray-500" data-label="Class">{{ session.classroom }}</td>
+                      <td class="px-6 py-3.5 text-gray-500" data-label="Date">{{ formatDate(session.date) }}</td>
+                      <td class="px-6 py-3.5 text-gray-500" data-label="Duration">{{ formatDuration(session.duration_minutes) }}</td>
+                      <td class="px-6 py-3.5 font-semibold text-brand" data-label="Average engagement">
+                        {{ session.average_engagement === null ? '-' : `${session.average_engagement}%` }}
+                      </td>
+                      <td class="px-6 py-3.5" data-label="Status">
+                        <span :class="session.status === 'completed' ? 'badge-engaged' : 'badge-attentive'">
+                          {{ meetingOutcome(session) }}
+                        </span>
+                        <p v-if="session.lesson_id" class="mt-1 text-xs text-gray-500">Lesson {{ lessonState(session) }}</p>
+                      </td>
+                    </tr>
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          </template>
+        </div>
+
+        <TeacherScheduleRail />
+      </div>
+    </template>
+
+    <template v-else>
     <div v-if="isTeacher" class="app-page-hero teacher-dashboard-hero page-card mb-6">
       <div class="teacher-dashboard-hero-copy">
         <h1>{{ greeting }}, {{ displayName }}!</h1>
@@ -386,6 +681,7 @@ onMounted(loadDashboard)
         </aside>
       </div>
       </div>
+    </template>
     </template>
   </AppLayout>
 </template>
