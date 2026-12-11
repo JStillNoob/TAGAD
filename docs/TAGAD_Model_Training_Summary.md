@@ -19,25 +19,19 @@ The intended final TAGAD output states are:
 
 ---
 
-## 2. Current Active Model Files
+## 2. Current Active Model Files (Updated December 11, 2026)
 
-Main working directory:
-
-```text
-D:\TAGAD\
-```
-
-Active model files:
+Production repository model directory (verified at startup by `pipeline/artifact-manifest.json`):
 
 ```text
-D:\TAGAD\models\
-├── tagad_yolo11_head_v2_best.pt
-├── face_landmarker.task
-├── dipser_attention_10-feature_diagnostic.joblib
-└── tagad_state_svm_rich_threshold1_candidate.joblib
+backend/model_artifacts/
+├── tagad_yolo11_head_v2_best.pt                        (5,472,858 bytes · SHA-256 764c59d1...)
+├── face_landmarker.task                                (3,758,596 bytes · SHA-256 64184e22...)
+├── dipser_attention_10-feature_diagnostic.joblib       (35,165 bytes    · SHA-256 6d5ea929...)
+└── tagad_state_svm_rich_threshold1_candidate.joblib    (783,916 bytes   · SHA-256 b07d381c... · Multi-Dataset RBF SVM, Dec 2026)
 ```
 
-Older experimental models were moved to an archive folder and should not be used for final deployment.
+Local training & archive directory: `D:\TAGAD\models\` (the superseded Student Concentration–only SVM backup is archived at `D:\TAGAD\models\arhive\tagad_state_svm_rich_threshold1_candidate_sc_only_backup.joblib`).
 
 ---
 
@@ -838,7 +832,7 @@ Do not use archived experimental models unless needed for comparison.
 
 ---
 
-## 21. Current Development Status
+## 21. Current Development Status (Updated December 11, 2026)
 
 ```text
 YOLO head detector training                    DONE
@@ -853,47 +847,33 @@ Student Concentration feature extraction       DONE
 MediaPipe blendshape extraction                DONE
 Duplicate leakage audit                        DONE
 Strict grouped rich SVM evaluation             DONE
-Final rich state SVM selected                  DONE
-Single-person webcam inference                 DONE
-Multi-person webcam inference                  DONE
-Classroom MP4 inference                        DONE
-Temporary per-person tracking                  DONE
-Per-track 10-second attention buffers          DONE
+Multi-dataset RBF SVM upgrade (SC + DIPSER)    DONE (Dec 9, 2026)
+Confirmed-track filtering (1.2s / 5 faces)     DONE
+Explicit Unclassified handling                 DONE
+IP CCTV / RTSP three-camera orchestration      DONE (3.0 Hz + 10 FPS RAM-only preview)
+Django 5.2 + Channels WebSocket integration    DONE
+Vue 3 live dashboard, analytics & PDF reports  DONE
+Automated tests (86 pipeline + 109 frontend)   DONE
 
-Confirmed-track filtering                      TODO
-Unclassified handling refinement               TODO
-Real classroom pilot validation                TODO
-IP CCTV / RTSP input                           TODO
-Three-camera support                           TODO
-Cross-camera duplicate handling                TODO
-ASP.NET backend integration                    TODO
-SignalR live dashboard integration             TODO
-Database/session analytics                     TODO
-Final real-world classification evaluation     TODO
+Paired human-labeled full-class ground truth   FUTURE WORK
+Cross-camera student deduplication             FUTURE WORK (counts kept per-camera by design)
 ```
 
 ---
 
-## 22. Recommended Next Step
+## 22. December 2026 Multi-Dataset RBF SVM Upgrade (Deployed in Production)
 
-The AI models should mostly be considered **frozen for now**.
+During real classroom pilot testing (Session #64, 32 students, 7–9 ft wall-mounted front camera), the original Student Concentration–only SVM predicted **0.0% Engaged / 0.0% Attentive** and only **3.8% Engaged recall** on 1,020 unseen real in-person DIPSER `Engaged` frames. Feature-level diagnostics confirmed two causes:
 
-Do not immediately add another public dataset.
+1. **Webcam-to-classroom domain gap:** Student Concentration `Engaged` frames featured close-up smiling/raised-eyebrow frontal poses, whereas real attentive classroom students have neutral expressions and `±10°–15°` horizontal yaw.
+2. **Elevated mount foreshortening:** A 7–9 ft camera mount shifts `mean_pitch` positive (`+4.7°`), `mean_Gv` negative (`-0.62`), and `bs_eyeBlink` upward (`0.45–0.49`), collapsing neutral faces into `Drowsy`.
 
-Recommended next work:
-
-```text
-1. Add confirmed-track filtering.
-2. Add explicit Unclassified handling.
-3. Run a realistic classroom pilot recording.
-4. Compare predictions against known ground-truth behavior.
-5. Retrain only if real-world tests show consistent mistakes.
-6. Replace MP4 input with IP CCTV / RTSP streaming.
-7. Integrate predictions into the TAGAD backend and dashboard.
-```
-
-The biggest remaining question is no longer whether the models can run.
-
-The main question is:
-
-> How accurately and reliably does the complete TAGAD pipeline perform under the real camera distance, angle, lighting, occlusion, and classroom conditions planned for deployment?
+### Upgrade Method & Results
+- Extracted `2,273` valid 25-feature rows across all `20` DIPSER subjects (`D:\TAGAD\DIPSER\processed\dipser_rich_25features.csv`, `98.1%` extraction rate).
+- Combined `1,624` Student Concentration rows (`396` pHash groups) + `1,321` strict 4-rater consensus DIPSER rows (`20` isolated human subjects) = **`2,945` rows / `416` independent groups**.
+- Evaluated 11 candidate models under leakage-free **5-fold `StratifiedGroupKFold`** with **training-fold-only** left–right facial mirroring (`mirror`) and uniform camera-elevation augmentation (`elev`).
+- Selected and deployed **`svm_c10_gscale_mirror_elev.joblib`** (RBF SVM, `~5.0 ms/face`, keeping 100% architecture alignment with the paper):
+  - **Combined 5-fold grouped CV:** `75.5%` Accuracy, `80.0%` Macro F1 (`93.3%` Accuracy / `92.9%` Macro F1 on Student Concentration).
+  - **Unseen real-student DIPSER Engaged recall:** jumped **15×** from `3.8%` to **`56.9%`**.
+  - **Real classroom replays (5 videos):** restored realistic `Engaged` (`15.8%–47.3%`) and `Attentive` (`7.1%–7.7%`) outputs while slashing false `Disengaged` collapse (e.g. Session #64 `61.4% → 19.5%`).
+- See [MODEL_TRAINING_SCORES.md](MODEL_TRAINING_SCORES.md) and [PIPELINE_BENCHMARK_REPORT.md](PIPELINE_BENCHMARK_REPORT.md) for full tables.

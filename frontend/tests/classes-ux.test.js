@@ -111,6 +111,8 @@ test('EdgeStationsPanel loads active classrooms independently and exposes plain-
   assert.match(stationsPanelSource, /not required for single-laptop local testing/)
   assert.match(stationsPanelSource, /Copy command/)
   assert.match(stationsPanelSource, /edgeStationLaunchCommand/)
+  assert.match(stationsPanelSource, /:open="Boolean\(confirmation\)"/)
+  assert.doesNotMatch(stationsPanelSource, /confirmation\.open/)
   assert.doesNotMatch(stationsPanelSource, /linear-gradient|radial-gradient|bg-gradient-/)
   assert.match(mainCssSource, /\.classes-setup-guide\b/)
   assert.match(mainCssSource, /\.classes-readiness-archived\b/)

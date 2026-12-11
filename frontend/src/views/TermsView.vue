@@ -39,6 +39,7 @@ import LegalPageShell from '../components/LegalPageShell.vue'
           teachers. There are no hidden per-student fees.
         </p>
         <ul class="list-disc pl-5 space-y-1.5">
+          <li><strong>Software-only pricing (hardware excluded):</strong> Monthly subscription fees cover TAGAD software access, AI engagement analytics, and reporting quotas only. Physical hardware—including the Edge AI processing server, classroom IP cameras, mounts, cabling, and network switches—is procured and maintained separately by the subscribing institution.</li>
           <li><strong>Early renewal:</strong> Paying for another month of your current active plan adds 30 days to your existing cycle end date so your institution never forfeits unused days.</li>
           <li><strong>Plan upgrades:</strong> Upgrading to a higher monthly tier applies the increased classroom, camera, and teacher limits immediately upon payment confirmation and begins a fresh 30-day cycle.</li>
           <li><strong>Quota enforcement:</strong> If your organization reaches its active classroom, camera, or teacher limit, new additions are blocked until you upgrade your plan or archive unused records.</li>

@@ -405,7 +405,10 @@ onMounted(async () => {
           </div>
 
           <div v-if="activeTab === 'plans'" role="tabpanel" aria-label="Monthly subscription plans">
-            <div class="border-b border-gray-200 px-6 py-4">
+            <div class="border-b border-gray-200 px-6 py-4 space-y-1.5">
+              <p class="text-xs font-semibold text-gray-800">
+                Software-only subscription — monthly prices cover TAGAD platform access, analytics, and reports only. Physical hardware (edge server, classroom cameras, mounts, and cabling) is provided separately by your institution.
+              </p>
               <p class="text-xs text-gray-500">
                 Renew early to add 30 days to your current cycle, or upgrade anytime for higher classroom, camera, and teacher limits.
               </p>
@@ -475,6 +478,47 @@ onMounted(async () => {
                   </tr>
                 </tbody>
               </table>
+            </div>
+
+            <div class="border-t border-gray-200 px-6 py-5 space-y-4">
+              <div class="flex flex-wrap items-baseline justify-between gap-2">
+                <div>
+                  <h3 class="text-sm font-semibold text-gray-900">Recommended Classroom Hardware (Not Included in Monthly Plan)</h3>
+                  <p class="mt-0.5 text-xs text-gray-500">
+                    One-time estimated school hardware cost from the Edge AI server to classroom cameras. Teacher laptops are excluded (teachers only need any browser-capable laptop).
+                  </p>
+                </div>
+                <span class="rounded-full bg-[var(--primary-tint)] px-3 py-1 text-xs font-semibold tabular-nums text-[var(--primary-dark)]">
+                  Est. Total: ₱41,100 – ₱63,500 (one-time)
+                </span>
+              </div>
+
+              <div class="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+                <div class="rounded-xl border border-gray-200 p-3.5">
+                  <p class="text-xs font-semibold text-gray-900">Edge AI Server (1 unit)</p>
+                  <p class="mt-1 text-sm font-semibold tabular-nums text-[var(--primary-dark)]">₱35,000 – ₱50,000</p>
+                  <p class="mt-1 text-xs text-gray-500">Desktop/Mini-PC with Intel i5 or Ryzen 5, 16 GB RAM, 512 GB SSD, and NVIDIA CUDA GPU (RTX 3050 / 4060).</p>
+                </div>
+                <div class="rounded-xl border border-gray-200 p-3.5">
+                  <p class="text-xs font-semibold text-gray-900">3× RTSP IP Cameras</p>
+                  <p class="mt-1 text-sm font-semibold tabular-nums text-[var(--primary-dark)]">₱3,600 – ₱7,500</p>
+                  <p class="mt-1 text-xs text-gray-500">1080p Front, Left, and Right classroom cameras (e.g., Tapo / Hikvision / Dahua, ~₱1,200–₱2,500 each).</p>
+                </div>
+                <div class="rounded-xl border border-gray-200 p-3.5">
+                  <p class="text-xs font-semibold text-gray-900">Mounts &amp; Cabling</p>
+                  <p class="mt-1 text-sm font-semibold tabular-nums text-[var(--primary-dark)]">₱1,000 – ₱2,500</p>
+                  <p class="mt-1 text-xs text-gray-500">Wall/ceiling brackets (6–7 ft recommended height), power adapters, and Cat6 UTP cables per room.</p>
+                </div>
+                <div class="rounded-xl border border-gray-200 p-3.5">
+                  <p class="text-xs font-semibold text-gray-900">Router / PoE Switch</p>
+                  <p class="mt-1 text-sm font-semibold tabular-nums text-[var(--primary-dark)]">₱1,500 – ₱3,500</p>
+                  <p class="mt-1 text-xs text-gray-500">Dedicated local gigabit router or PoE switch connecting classroom cameras to the Edge AI server.</p>
+                </div>
+              </div>
+
+              <p class="text-xs text-[var(--text-subtle)]">
+                Note: Estimates reflect typical Philippine market pricing for 1 classroom + 1 dedicated Edge AI server (no teacher laptop included). Adding another classroom to the same server only requires an extra 3-camera &amp; cabling kit (~₱6,100 – ₱13,500).
+              </p>
             </div>
 
             <p class="border-t border-gray-200 px-6 py-4 text-xs text-gray-500">

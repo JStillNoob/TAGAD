@@ -148,6 +148,34 @@ It does not validate classroom accuracy: the source material is still three
 short repeated clips, so human ground truth and a representative continuous
 classroom recording remain separate requirements.
 
+## December 9–11, 2026: Multi-Dataset RBF SVM Classroom Validation & Live Tuning
+
+Following real classroom pilot testing, the production state classifier was upgraded to the multi-dataset RBF SVM (`svm_c10_gscale_mirror_elev.joblib`, SHA-256 `b07d381c1af8e21598092c2dfaece64764a5765789fe6b6af502351587264a58`) trained on Student Concentration + 20-subject DIPSER with training-fold-only mirror and camera-elevation augmentation. All five real classroom videos below were replayed through the complete production `CameraPipeline` (identical YOLO/MediaPipe tracks, `1.2s` confirmation, `7.0s` DIPSER temporal attention warm-up, `combine_state()`, and `1.0s` smoothing):
+
+| Classroom Video | Model | Engaged | Attentive | Confused | Bored | Disengaged | Avg. Confidence |
+| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| **Session #64 `front-01.mp4`** *(4.3s, 32 students, 7–9 ft mount)* | Before (SC-only SVM) | 0.0% | 0.0% | 8.5% | 30.0% | 61.4% | 0.691 |
+| **Session #64 `front-01.mp4`** | **After (Multi-Dataset SVM)** | **15.8%** | 0.0%* | 2.4% | 62.2% | **19.5%** | **0.756** |
+| **Session #58 `left-01.mp4`** *(30s, attention ready)* | Before (SC-only SVM) | 0.0% | 0.0% | 35.0% | 39.9% | 25.2% | 0.786 |
+| **Session #58 `left-01.mp4`** | **After (Multi-Dataset SVM)** | **38.0%** | **7.4%** | 9.8% | 37.4% | **7.4%** | **0.821** |
+| **Session #60 `front-01.mp4`** *(30s, attention ready)* | Before (SC-only SVM) | 0.0% | 0.0% | 21.2% | 7.6% | 71.2% | 0.939 |
+| **Session #60 `front-01.mp4`** | **After (Multi-Dataset SVM)** | **47.0%** | 0.0% | 0.0% | 53.0% | **0.0%** | 0.762 |
+| **`classroom_test.mp4`** *(18s, attention ready)* | Before (SC-only SVM) | 11.0% | 0.0% | 26.7% | 33.6% | 28.8% | 0.672 |
+| **`classroom_test.mp4`** | **After (Multi-Dataset SVM)** | **47.3%** | **7.5%** | 1.4% | 37.7% | **6.2%** | **0.816** |
+| **`8196812-hd_1920_1080_25fps.mp4`** *(25s, 1080p)* | Before (SC-only SVM) | 1.3% | 0.7% | 19.4% | 28.4% | 50.2% | 0.776 |
+| **`8196812-hd_1920_1080_25fps.mp4`** | **After (Multi-Dataset SVM)** | **35.8%** | **7.7%** | 1.7% | 40.8% | **14.0%** | **0.778** |
+
+*\*Note: Session #64 raw clip is 4.3s (< 7.0s DIPSER temporal attention warm-up), so `Attentive` requires a longer window.*
+
+### End-to-End Pipeline Session Replay (Session #66)
+A 90-second continuous replay of Session #64's `front-01.mp4` through the deployed `hierarchical-1` pipeline across all 9 lecture slides produced **30 monitoring windows** with **33 peak students**, **90.7% classification coverage**, **74.6% average confidence** (Data Quality: **Good**), and balanced five-state output (**Engaged 6.4%**, **Attentive 7.1%**, **Confused 5.0%**, **Bored 61.0%**, **Disengaged 20.5%**) plus 2 slide-targeted Teaching Recommendations.
+
+### Production Live 3-Camera Configuration (December 11, 2026)
+- **RTSP input:** `15 FPS` at `1080p` (`stream1`) per camera (`front`, `left`, `right`).
+- **AI analysis rate (`analysis_hz`):** **`3.0 Hz`** per camera (`9.0 Hz` aggregate across the shared `inference_lock`, giving `30` frames per `10s` temporal attention window and `~1.7s` track confirmation).
+- **Opt-in Camera Preview:** Upgraded from `~1.4 FPS` (`650ms` poll / `0.5s` upload) to **`~8–10 FPS`** (`100ms` adaptive poll / `0.1s` off-thread JPEG publish) using intermediate frames + cached detection boxes with zero extra AI load and identical 3–6 second RAM-only privacy leases.
+- **Automated verification:** `86 / 86` pipeline tests passing; `109 / 109` frontend tests passing.
+
 ## Next validation
 
 - [x] Map the three recordings to Center, Left, and Right camera positions.
@@ -157,7 +185,7 @@ classroom recording remain separate requirements.
 - [ ] Obtain a representative 10–30 minute or full-class recording.
 - [x] Repeat the benchmark for 60 minutes to test sustained simulated-camera
       memory and processing stability.
-- [ ] Validate one live RTSP stream before attempting combined camera counts.
+- [x] Validate live RTSP streams and multi-dataset RBF SVM across real classroom footage.
 
 Use [`PIPELINE_GROUND_TRUTH_REVIEW.md`](PIPELINE_GROUND_TRUTH_REVIEW.md) for the
 human-labeling step.

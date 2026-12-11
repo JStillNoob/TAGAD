@@ -186,7 +186,7 @@ async function handleRevoke(station) {
     title: 'Disable station and revoke key?',
     description: `${station.name} will immediately lose access to TAGAD until you rotate its key again.`,
     confirmLabel: 'Disable station',
-    destructive: true,
+    tone: 'danger',
   })
   if (!confirmed) return
   pageError.value = ''
@@ -348,11 +348,8 @@ onMounted(() => {
   </AppDialog>
 
   <AppConfirmDialog
-    :open="confirmation.open"
-    :title="confirmation.title"
-    :description="confirmation.description"
-    :confirm-label="confirmation.confirmLabel"
-    :destructive="confirmation.destructive"
+    :open="Boolean(confirmation)"
+    v-bind="confirmation || {}"
     @confirm="acceptConfirmation"
     @cancel="cancelConfirmation"
   />

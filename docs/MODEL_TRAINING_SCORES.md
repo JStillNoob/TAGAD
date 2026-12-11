@@ -1,13 +1,14 @@
 # TAGAD model training and evaluation scores
 
-Compiled November 20, 2026 from the saved evaluation files and the [model training summary](TAGAD_Model_Training_Summary.md). Results are shown as percentages rounded to two decimal places. Support is the number of labeled examples evaluated for a class.
+Compiled December 11, 2026 from the saved evaluation files, the [model training summary](TAGAD_Model_Training_Summary.md), and the December 2026 multi-dataset RBF SVM validation. Results are shown as percentages rounded to two decimal places. Support is the number of labeled examples evaluated for a class.
 
 | Component | Evaluation | Accuracy | Macro F1 | Other recorded scores |
 | --- | --- | ---: | ---: | --- |
 | YOLOv11n head detector V2 | SCUT-HEAD Parts A + B, 1,000 test images | — | — | Precision 91.05%, recall 87.32%, mAP@50 91.98%, mAP@50–95 45.91% |
-| Rich state SVM, 25 features | Student Concentration, 5-fold near-duplicate-grouped CV | **95.50%** | **95.12%** | Per-class F1 below |
+| **Multi-dataset Rich State RBF SVM (`svm_c10_gscale_mirror_elev`, 25 features — Deployed)** | Combined Student Concentration + DIPSER (2,945 rows, 416 groups), 5-fold `StratifiedGroupKFold` | **75.50%** *(93.30% on SC)* | **80.00%** *(92.90% on SC)* | Unseen DIPSER Engaged recall **56.90%** (15× over 3.80% baseline); ~5.0 ms/face |
+| *Previous Rich State SVM (SC-only baseline, superseded)* | Student Concentration, 5-fold near-duplicate-grouped CV | *95.50%* | *95.12%* | Unseen DIPSER Engaged recall *3.80%*; 0.00% Engaged on elevated classroom clip |
 | Temporal attention SVM, 10 features | DIPSER, 5-fold subject-grouped CV | **77.55%** | **66.04%** | Weighted F1 78.03% |
-| Final five-state TAGAD pipeline | Labeled classroom test | Pending | Pending | See the [classroom validation checklist](ENGAGEMENT_ACCURACY_IMPROVEMENT_CHECKLIST.md) |
+| Final five-state TAGAD pipeline | 5 real classroom video replays + Session #66 (`90s`, 33 peak students) | — | — | Session #66 coverage **90.70%**, avg. confidence **74.60%** (Data Quality: Good); paired human-labeled ground truth remains future work |
 
 Accuracy measures the share of correct predictions. Precision measures how many predictions of a label were correct. Recall measures how many actual examples of that label were found. F1 is the harmonic mean of precision and recall. Macro F1 gives each class equal weight. Weighted F1 weights each class by its support. For detection, mAP@50 uses an intersection-over-union threshold of 0.50, while mAP@50–95 averages AP across thresholds from 0.50 through 0.95.
 
@@ -25,7 +26,36 @@ The merged SCUT-HEAD dataset contained 4,405 images, with 2,543 for training, 86
 
 The five-geometry-feature baseline used custom TAGAD labels with ambiguous samples excluded. It was rejected. The source records feature extraction coverage on all splits and classification scores only for validation. [Training summary, section 5](TAGAD_Model_Training_Summary.md#5-daisee-experiment)
 
-## Student Concentration five-source-state SVM
+## Multi-dataset rich state RBF SVM (Production — December 2026)
+
+Pilot testing of the original Student Concentration–only SVM on real classroom footage exposed a severe domain gap: close-up webcam `Engaged` images featured smiling/raised-eyebrow frontal poses (`mean_yaw ≈ -0.25°`, `mean_pitch ≈ -5.1°`), whereas real in-person students exhibit neutral expressions, non-zero viewing yaw (`±10°–15°`), and downward pitch from wall-mounted cameras. Across 1,020 expert-labeled real in-person `Engaged` frames in DIPSER (18 unseen subjects), the SC-only SVM achieved only **3.80%** Engaged recall (39 / 1,020), and **0.00%** Engaged on the 7–9 ft elevated Session #64 classroom clip.
+
+To close this domain gap without altering the frozen 25-feature contract (`STATE_FEATURES`) or model family (RBF SVM), 2,273 valid 25-feature frames across all 20 DIPSER subjects were extracted using the exact production YOLOv11 + MediaPipe pipeline (`98.1%` extraction rate) and combined with Student Concentration under strict leakage-free **5-fold `StratifiedGroupKFold`** (`2,945` rows across `416` independent groups: `396` SC pHash-threshold-1 clusters + `20` isolated DIPSER human subjects). Two physics-based augmentations were applied **strictly inside training folds only** (never to validation folds): left–right facial mirroring (`mirror`) and uniform camera-elevation offsets (`elev`: `pitch +4°..+12°`, `Gv -0.10..-0.30`, eyelid `+0.05..+0.20`).
+
+| Candidate model | Family | All Acc | All Macro F1 | SC Acc | SC Macro F1 | DIPSER Acc | DIPSER Engaged Recall | DIPSER Bored Recall | Avg Speed (ms/face) |
+| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| *Previous production SVM (SC only)* | *RBF SVM* | *—* | *—* | *95.50%* | *95.12%* | *—* | *3.80%* | *42.50%* | *4.3 ms* |
+| **`svm_c10_gscale_mirror_elev` (Deployed)** | **RBF SVM** | **75.50%** | **80.00%** | **93.30%** | **92.90%** | **53.70%** | **56.90%** | **42.90%** | **5.0 ms** |
+| `svm_c5_gscale_mirror_elev` | RBF SVM | 75.10% | 79.80% | 93.20% | 92.90% | 52.90% | 54.70% | 46.80% | 5.7 ms |
+| `svm_c5_gscale_mirror` | RBF SVM | 75.80% | 80.30% | 93.40% | 93.10% | 54.10% | 54.10% | 54.10% | 5.2 ms |
+| `mlp_64_32_mirror_elev` | 2-Layer MLP | 78.70% | 81.80% | 93.40% | 93.00% | 60.70% | 67.50% | 37.50% | 4.2 ms |
+| `hgb_mirror_elev` | HistGBDT | 81.30% | 83.30% | 93.20% | 92.80% | 66.60% | 77.10% | 31.20% | 42.0 ms *(too slow)* |
+| `et_mirror_elev` | ExtraTrees (400) | 82.80% | 84.00% | 92.80% | 92.30% | 70.40% | 81.80% | 31.90% | 194.0 ms *(too slow)* |
+
+### Deployed multi-dataset RBF SVM per-class F1 (`svm_c10_gscale_mirror_elev`)
+
+| Source label | Combined Support | Deployed RBF SVM F1 |
+| --- | ---: | ---: |
+| Engaged | 1,367 *(347 SC + 1,020 DIPSER)* | **73.80%** |
+| Confused | 369 *(SC)* | **91.30%** |
+| Bored | 632 *(331 SC + 301 DIPSER)* | **58.10%** |
+| LookingAway | 359 *(SC)* | **86.70%** |
+| Drowsy | 218 *(SC)* | **90.30%** |
+
+- **Deployed artifact:** `backend/model_artifacts/tagad_state_svm_rich_threshold1_candidate.joblib` (`783,916` bytes, SHA-256 `b07d381c1af8e21598092c2dfaece64764a5765789fe6b6af502351587264a58`, verified in `pipeline/artifact-manifest.json`).
+- **Superseded baseline backup:** `D:\TAGAD\models\arhive\tagad_state_svm_rich_threshold1_candidate_sc_only_backup.joblib`.
+
+## Student Concentration five-source-state SVM (Historical Baseline)
 
 The 2,120-image source yielded 1,624 usable rows. Five-fold `StratifiedGroupKFold` used pHash groups at Hamming distance ≤1, with zero group overlap in the saved folds. Reliable person IDs were unavailable. Different groups can therefore still contain the same person. The scripts selected hyperparameters using the same fold scheme used for reporting, so the scores describe internal cross-validation.
 
@@ -204,3 +234,4 @@ Local source files are stored outside this repository under `D:/TAGAD`. The tabl
 - Student Concentration threshold-1 results in `StudentConcentration/processed/rich_svm_results_threshold1/` under `threshold1_comparison.csv` and the two `*_folds.csv` files.
 - Earlier four-state results in `StudentConcentration/processed/svm_results/tagad_state_svm_results.txt` and `StudentConcentration/processed/strict_grouped_eval/` under `strict_grouped_evaluation.txt` and `strict_grouped_fold_results.csv`. The duplicate counts come from `StudentConcentration/processed/leakage_audit/leakage_audit_summary.txt`.
 - DIPSER results in `DIPSER/processed/diagnostics/` under `dipser_diagnostic_comparison.csv`, `*_summary.txt`, and `*_folds.csv`.
+- Multi-dataset December 2026 extraction & candidates in `D:/TAGAD/DIPSER/processed/dipser_rich_25features.csv` and `D:/TAGAD/models/candidates/` (`svm_c10_gscale_mirror_elev.joblib` deployed to `backend/model_artifacts/tagad_state_svm_rich_threshold1_candidate.joblib`).

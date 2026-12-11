@@ -754,10 +754,12 @@ html:is(.dark, :not(.dark)) .border-red-400 { border-color: var(--alert); }
 .login-register-link a:hover { text-decoration: underline; }
 .login-support-link a:focus-visible,
 .login-register-link a:focus-visible { outline: 2px solid var(--primary); outline-offset: 3px; border-radius: 3px; }
-.login-theme-toggle { position: absolute; z-index: 2; top: 40px; right: 40px; display: grid; place-items: center; width: 44px; height: 44px; padding: 0; border-radius: 12px; background: rgba(255, 255, 255, 0.7); color: var(--text-muted); opacity: 0.8; }
-.login-theme-toggle:hover { background: var(--primary-tint); color: var(--primary-dark); opacity: 1; }
+.login-theme-toggle { position: absolute; z-index: 2; top: 40px; right: 40px; display: inline-flex; align-items: center; justify-content: center; width: 44px; height: 44px; padding: 0; border: 1px solid var(--border); border-radius: 12px; background: var(--card); color: var(--text-muted); opacity: 0.95; }
+.login-theme-toggle:hover { background: var(--primary-tint); border-color: var(--primary); color: var(--primary-dark); opacity: 1; }
 .login-theme-toggle:focus-visible { outline: 2px solid var(--primary); outline-offset: 2px; }
-.login-theme-toggle svg { width: 23px; height: 23px; }
+.login-theme-toggle svg { display: block; width: 22px; height: 22px; }
+html.dark .login-theme-toggle { background: var(--surface-subtle); border-color: var(--border); color: var(--text); opacity: 1; }
+html.dark .login-theme-toggle:hover { background: var(--primary-tint); border-color: var(--primary); color: var(--primary); }
 html.dark .login-page { background: var(--bg); }
 html.dark .login-content { background: var(--card); }
 html.dark .login-card-heading p,
@@ -1898,7 +1900,7 @@ html.dark .session-guide-progress.ready { background: #064e3b; color: #a7f3d0; }
 .session-required-pill { display: inline-flex; align-items: center; padding: 2px 8px; border-radius: 999px; background: #fef3c7; color: #92400e; font-size: 0.68rem; font-weight: 600; white-space: nowrap; }
 html.dark .session-required-pill { background: #382a0a; color: #fcd34d; }
 .session-guided-field { border: 1.5px solid transparent; border-radius: 14px; transition: box-shadow 280ms cubic-bezier(0.22, 1, 0.36, 1), border-color 280ms cubic-bezier(0.22, 1, 0.36, 1), background-color 280ms cubic-bezier(0.22, 1, 0.36, 1); }
-.session-guided-field:not(.page-card):not(.teacher-session-cameras) { padding: 8px; margin: -8px; }
+.session-guided-field:not(.page-card):not(.teacher-session-cameras):not(.session-upload-box) { padding: 8px; margin: -8px; }
 .session-guided-field.is-highlighted { border-color: var(--primary); background: color-mix(in srgb, var(--primary-tint) 42%, var(--card)); box-shadow: 0 0 0 3px color-mix(in srgb, var(--primary) 16%, transparent); }
 .session-prepare-row { display: flex; flex-wrap: wrap; align-items: center; gap: 12px 16px; }
 .session-prepare-hint { color: var(--text-muted); font-size: 0.8rem; line-height: 1.4; }

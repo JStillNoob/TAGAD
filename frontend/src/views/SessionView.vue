@@ -1796,7 +1796,7 @@ onUnmounted(() => {
 
             <div
               v-if="showUploadForm || uploadProgress || !presentationLibrary.length"
-              class="session-guided-field mt-4 border-b border-gray-200 pb-5"
+              class="session-guided-field session-upload-box mt-4 rounded-xl border border-gray-200 p-4"
               :class="[isTeacher ? 'teacher-session-upload' : '', { 'is-highlighted': guidedTarget === 'upload' }]"
             >
               <div class="flex items-center justify-between gap-2 mb-2">
