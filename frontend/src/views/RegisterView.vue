@@ -65,7 +65,7 @@
 
           <div class="auth-footer-link text-center mt-5 text-sm text-gray-500">
             Already have an account?
-            <RouterLink to="/" class="font-medium text-brand">Sign in</RouterLink>
+            <RouterLink to="/login" class="font-medium text-brand">Sign in</RouterLink>
           </div>
         </form>
   </AuthShell>
@@ -123,7 +123,7 @@ async function handleSubmit() {
       ? { ...form, turnstile_token: turnstileToken.value }
       : { ...form }
     await register(payload)
-    await router.replace({ path: '/', query: { registered: '1' } })
+    await router.replace({ path: '/login', query: { registered: '1' } })
   } catch (error) {
     fieldErrors.value = error.fields || {}
     errorMessage.value = error.message

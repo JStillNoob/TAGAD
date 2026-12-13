@@ -13,9 +13,9 @@ setSessionExpiredHandler(() => {
   const current = router.currentRoute.value
   if (redirectingExpired || current?.meta?.public) return
   redirectingExpired = true
-  const redirect = current?.fullPath && current.fullPath !== '/' ? current.fullPath : undefined
+  const redirect = current?.fullPath && current.fullPath !== '/' && current.fullPath !== '/login' ? current.fullPath : undefined
   router.replace({
-    path: '/',
+    path: '/login',
     query: redirect ? { expired: '1', redirect } : { expired: '1' },
   }).finally(() => {
     redirectingExpired = false
