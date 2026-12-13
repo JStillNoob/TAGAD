@@ -1,9 +1,14 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { readFile } from 'node:fs/promises'
-import { normalizeRecommendations, recommendationBadgeClass } from '../src/analytics.js'
+import {
+  normalizeRecommendations,
+  presentationEngagementBadgeClass,
+  recommendationBadgeClass,
+} from '../src/analytics.js'
 
 const analyticsViewSource = await readFile(new URL('../src/views/AnalyticsView.vue', import.meta.url), 'utf8')
+const presentationPanelSource = await readFile(new URL('../src/components/PresentationInsightsPanel.vue', import.meta.url), 'utf8')
 const mainCssSource = await readFile(new URL('../src/assets/main.css', import.meta.url), 'utf8')
 
 test('normalizeRecommendations returns structured R1 recommendations directly', () => {
@@ -75,4 +80,28 @@ test('main.css styles recommendation cards using design tokens and responsive gr
   assert.match(mainCssSource, /\.analytics-rec-severity-positive\b/)
   assert.match(mainCssSource, /\.analytics-rec-target\b/)
   assert.match(mainCssSource, /@media \(max-width: 900px\)[\s\S]*\.analytics-recommendations-list \{ grid-template-columns: 1fr; \}/)
+})
+
+test('Presentation Insights supports exact deck and combined-title modes for org admins without gradients', () => {
+  assert.equal(presentationEngagementBadgeClass(72), 'badge-engaged')
+  assert.equal(presentationEngagementBadgeClass(48), 'badge-attentive')
+  assert.equal(presentationEngagementBadgeClass(30), 'badge-confused')
+  assert.equal(presentationEngagementBadgeClass(15), 'badge-disengaged')
+  assert.equal(presentationEngagementBadgeClass(null), 'bg-gray-100 text-gray-600')
+
+  assert.match(analyticsViewSource, /isOrgAdmin/)
+  assert.match(analyticsViewSource, /Presentation Insights/)
+  assert.match(analyticsViewSource, /<PresentationInsightsPanel/)
+  assert.match(presentationPanelSource, /Exact Deck/)
+  assert.match(presentationPanelSource, /Combine Same Title/)
+  assert.match(presentationPanelSource, /Generalized Slide-by-Slide Engagement/)
+  assert.match(presentationPanelSource, /Sessions Using This Presentation/)
+  assert.match(presentationPanelSource, /View Session →/)
+  assert.match(presentationPanelSource, /PaginationControls/)
+  assert.match(presentationPanelSource, /classes-data-table/)
+  assert.match(presentationPanelSource, /classes-sort-btn/)
+  assert.match(presentationPanelSource, /classes-table-filters/)
+  assert.match(presentationPanelSource, /role="alert"/)
+  assert.match(presentationPanelSource, /role="status"/)
+  assert.doesNotMatch(presentationPanelSource, /linear-gradient|radial-gradient|bg-gradient-/)
 })

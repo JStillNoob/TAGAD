@@ -52,6 +52,14 @@ const canManageUsers = computed(() =>
 const isSystemAdmin = computed(() => currentUser.value?.role === "system_admin");
 const isOrgAdmin = computed(() => currentUser.value?.role === "org_admin");
 const isItAdmin = computed(() => currentUser.value?.role === "it_admin");
+const subscriptionLocked = computed(() =>
+  Boolean(currentUser.value?.subscription_locked && !isSystemAdmin.value),
+);
+const inGracePeriod = computed(() =>
+  Boolean(currentUser.value?.in_grace_period && !subscriptionLocked.value && !isSystemAdmin.value),
+);
+const graceDaysRemaining = computed(() => Number(currentUser.value?.grace_days_remaining || 0));
+const subscriptionReason = computed(() => currentUser.value?.subscription_reason || "");
 const usePastelShell = computed(() =>
   ["system_admin", "org_admin", "it_admin", "teacher"].includes(currentUser.value?.role),
 );
@@ -196,6 +204,7 @@ async function handleLogout() {
           {{ isSystemAdmin ? "PLATFORM" : "MENU" }}
         </p>
 
+        <template v-if="!subscriptionLocked">
         <RouterLink
           to="/dashboard"
           title="Dashboard"
@@ -340,6 +349,7 @@ async function handleLogout() {
           </svg>
           {{ isSystemAdmin ? "Organization Admins" : "User Management" }}
         </RouterLink>
+        </template>
 
         <RouterLink
           v-if="isOrgAdmin"
@@ -362,7 +372,7 @@ async function handleLogout() {
           </p>
 
           <RouterLink
-            v-if="!isSystemAdmin && !isItAdmin"
+            v-if="!subscriptionLocked && !isSystemAdmin && !isItAdmin"
             to="/reports"
             title="Reports"
             :aria-current="isActive('/reports') ? 'page' : undefined"
@@ -386,7 +396,7 @@ async function handleLogout() {
           </RouterLink>
 
           <RouterLink
-            v-if="!isSystemAdmin"
+            v-if="!subscriptionLocked && !isSystemAdmin"
             to="/logs"
             title="System Logs"
             :aria-current="isActive('/logs') ? 'page' : undefined"
@@ -535,6 +545,59 @@ async function handleLogout() {
         "
         class="app-main"
       >
+        <div
+          v-if="subscriptionLocked"
+          class="mb-5 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-red-200 bg-red-50 px-5 py-3.5 text-sm text-red-800"
+          role="alert"
+        >
+          <div>
+            <p class="font-semibold">
+              {{ isOrgAdmin ? "Subscription payment required" : "Organization access paused" }}
+            </p>
+            <p class="mt-0.5 text-xs text-red-700">
+              <template v-if="isOrgAdmin">
+                {{ subscriptionReason || "Complete your subscription payment in Billing & Plan to unlock TAGAD for your organization." }}
+              </template>
+              <template v-else>
+                Your organization’s TAGAD subscription is currently paused pending payment. Please contact your Organization Administrator to restore access.
+              </template>
+            </p>
+          </div>
+          <RouterLink
+            v-if="isOrgAdmin && !isActive('/billing')"
+            to="/billing"
+            class="btn-primary text-xs"
+          >
+            Go to Billing &amp; Plan
+          </RouterLink>
+        </div>
+
+        <div
+          v-else-if="inGracePeriod"
+          class="mb-5 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-amber-200 bg-amber-50 px-5 py-3.5 text-sm text-amber-900"
+          role="status"
+          aria-live="polite"
+        >
+          <div>
+            <p class="font-semibold">Subscription grace period active</p>
+            <p class="mt-0.5 text-xs text-amber-800">
+              <template v-if="isOrgAdmin">
+                Your monthly plan is past due with {{ graceDaysRemaining }} {{ graceDaysRemaining === 1 ? "day" : "days" }} remaining in your grace period. Renew now to avoid service interruption.
+              </template>
+              <template v-else>
+                Your organization’s subscription is in its grace period ({{ graceDaysRemaining }} {{ graceDaysRemaining === 1 ? "day" : "days" }} left). Please remind your Organization Administrator to renew.
+              </template>
+            </p>
+          </div>
+          <RouterLink
+            v-if="isOrgAdmin && !isActive('/billing')"
+            to="/billing"
+            class="btn-secondary text-xs"
+          >
+            Renew in Billing &amp; Plan
+          </RouterLink>
+        </div>
+
         <slot />
       </main>
     </div>

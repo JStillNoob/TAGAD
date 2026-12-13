@@ -61,6 +61,8 @@ from .session_views import (
 )
 from .analytics_views import (
     AnalyticsSessionListView,
+    PresentationInsightsDetailView,
+    PresentationInsightsListView,
     SessionAnalyticsCsvView,
     SessionAnalyticsView,
 )
@@ -241,6 +243,8 @@ urlpatterns = [
     ),
     path('sessions/<int:pk>/simulate-engagement/', EngagementSimulatorView.as_view(), name='engagement-simulator'),
     path('sessions/<int:pk>/cameras/<int:camera_pk>/preview/', SessionCameraPreviewView.as_view(), name='session-camera-preview'),
+    path('analytics/presentations/', PresentationInsightsListView.as_view(), name='analytics-presentation-list'),
+    path('analytics/presentations/detail/', PresentationInsightsDetailView.as_view(), name='analytics-presentation-detail'),
     path('analytics/sessions/', AnalyticsSessionListView.as_view(), name='analytics-session-list'),
     path('analytics/sessions/<int:pk>/', SessionAnalyticsView.as_view(), name='session-analytics'),
     path(

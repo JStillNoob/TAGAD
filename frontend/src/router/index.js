@@ -69,6 +69,18 @@ function safeRedirect(value) {
     : '/dashboard'
 }
 
+function subscriptionLockRedirect(user, to) {
+  if (!user?.subscription_locked) return null
+  if (user.role === 'system_admin') return null
+  if (to.meta.allowAuthenticated) return null
+  if (user.role === 'org_admin') {
+    if (['/billing', '/settings'].includes(to.path)) return null
+    return { path: '/billing' }
+  }
+  if (to.path === '/settings') return null
+  return { path: '/settings' }
+}
+
 router.beforeEach(async (to) => {
   let user
   try {
@@ -79,12 +91,22 @@ router.beforeEach(async (to) => {
   }
 
   if (to.meta.public) {
-    if (user && !to.meta.allowAuthenticated) return safeRedirect(to.query.redirect)
+    if (user && !to.meta.allowAuthenticated) {
+      if (user.subscription_locked && user.role !== 'system_admin') {
+        return { path: user.role === 'org_admin' ? '/billing' : '/settings' }
+      }
+      return safeRedirect(to.query.redirect)
+    }
     return true
   }
 
   if (!user) {
     return { path: '/', query: { redirect: to.fullPath } }
+  }
+
+  const lockRedirect = subscriptionLockRedirect(user, to)
+  if (lockRedirect) {
+    return lockRedirect
   }
 
   if (to.meta.roles && !to.meta.roles.includes(user.role)) {

@@ -33,20 +33,6 @@ RESOURCE_META = {
 
 DEFAULT_PLAN_SPECS = (
     {
-        'code': 'pilot',
-        'name': 'Pilot Trial',
-        'description': '30-day evaluation tier for live classroom testing and onboarding.',
-        'billing_interval': SubscriptionPlan.BillingInterval.MONTHLY,
-        'duration_days': 30,
-        'price_php': Decimal('0.00'),
-        'max_classrooms': 2,
-        'max_cameras': 6,
-        'max_teachers': 5,
-        'is_active': True,
-        'is_public': True,
-        'sort_order': 1,
-    },
-    {
         'code': 'starter',
         'name': 'Starter',
         'description': 'Monthly plan for a single college department or small school.',
@@ -58,7 +44,7 @@ DEFAULT_PLAN_SPECS = (
         'max_teachers': 15,
         'is_active': True,
         'is_public': True,
-        'sort_order': 2,
+        'sort_order': 1,
     },
     {
         'code': 'standard',
@@ -72,7 +58,7 @@ DEFAULT_PLAN_SPECS = (
         'max_teachers': 50,
         'is_active': True,
         'is_public': True,
-        'sort_order': 3,
+        'sort_order': 2,
     },
     {
         'code': 'campus',
@@ -86,7 +72,7 @@ DEFAULT_PLAN_SPECS = (
         'max_teachers': 150,
         'is_active': True,
         'is_public': True,
-        'sort_order': 4,
+        'sort_order': 3,
     },
 )
 
@@ -175,17 +161,18 @@ def ensure_organization_subscription(
     plan=None,
     status=OrganizationSubscription.Status.TRIAL,
     duration_days=None,
+    suspended_reason='',
 ):
     existing = get_organization_subscription(organization)
     if existing is not None:
         return existing
     if plan is None:
         plan = (
-            SubscriptionPlan.objects.filter(code='pilot').first()
+            SubscriptionPlan.objects.filter(code='starter', is_active=True).first()
             or SubscriptionPlan.objects.filter(is_active=True).order_by('sort_order', 'price_php', 'pk').first()
         )
         if plan is None:
-            plan = ensure_default_plans()['pilot']
+            plan = ensure_default_plans()['starter']
     now = timezone.now()
     cycle_days = duration_days if duration_days is not None else plan.duration_days
     grace_days = max(0, int(getattr(settings, 'SUBSCRIPTION_DEFAULT_GRACE_DAYS', 5)))
@@ -197,12 +184,45 @@ def ensure_organization_subscription(
             'current_period_start': now,
             'current_period_end': now + timedelta(days=max(1, cycle_days)),
             'grace_period_days': grace_days,
+            'suspended_reason': suspended_reason,
         },
     )
     return (
         OrganizationSubscription.objects.select_related('plan', 'organization')
         .get(pk=subscription.pk)
     )
+
+
+def organization_subscription_state(organization):
+    if organization is None:
+        return {
+            'status': None,
+            'locked': False,
+            'in_grace_period': False,
+            'grace_days_remaining': 0,
+            'reason': '',
+        }
+    subscription = get_organization_subscription(organization)
+    if subscription is None:
+        return {
+            'status': None,
+            'locked': False,
+            'in_grace_period': False,
+            'grace_days_remaining': 0,
+            'reason': '',
+        }
+    effective = effective_subscription_status(subscription)
+    return {
+        'status': effective,
+        'locked': effective == OrganizationSubscription.Status.SUSPENDED,
+        'in_grace_period': effective == OrganizationSubscription.Status.PAST_DUE,
+        'grace_days_remaining': grace_days_remaining(subscription),
+        'reason': (
+            subscription.suspended_reason
+            if effective == OrganizationSubscription.Status.SUSPENDED
+            else ''
+        ),
+    }
 
 
 def check_organization_quota(organization, resource, *, additional=1):

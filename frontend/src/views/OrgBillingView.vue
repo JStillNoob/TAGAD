@@ -4,6 +4,7 @@ import { useRoute, useRouter } from 'vue-router'
 import AppDialog from '../components/AppDialog.vue'
 import PaginationControls from '../components/PaginationControls.vue'
 import AppLayout from '../layouts/AppLayout.vue'
+import { currentUser, fetchCurrentUser } from '../auth'
 import {
   createStripeCheckout,
   fetchOrgBilling,
@@ -42,6 +43,56 @@ const invoiceForm = reactive({
   notes: '',
 })
 const invoiceError = ref('')
+const enterpriseModalOpen = ref(false)
+const enterpriseCopied = ref(false)
+const enterpriseForm = reactive({
+  classrooms: 40,
+  cameras: 120,
+  teachers: 200,
+  notes: '',
+})
+
+const enterpriseInquiryText = computed(() => {
+  const orgName = subscription.value?.organization_name || 'Our Institution'
+  const orgCode = subscription.value?.organization_code ? ` (${subscription.value.organization_code})` : ''
+  const notesLine = enterpriseForm.notes.trim() ? `\nAdditional requirements: ${enterpriseForm.notes.trim()}` : ''
+  return (
+    `Hello TAGAD Team,\n\n`
+    + `We would like to request a custom Enterprise subscription quote for ${orgName}${orgCode}.\n\n`
+    + `Estimated requirements:\n`
+    + `- Classrooms: ${enterpriseForm.classrooms || 'Custom'}\n`
+    + `- Cameras: ${enterpriseForm.cameras || 'Custom'}\n`
+    + `- Active Teachers: ${enterpriseForm.teachers || 'Custom'}`
+    + `${notesLine}\n\n`
+    + `Please share custom monthly pricing and onboarding details.`
+  )
+})
+
+const enterpriseMailtoHref = computed(() => {
+  const orgName = subscription.value?.organization_name || 'Institution'
+  const subject = encodeURIComponent(`TAGAD Enterprise Plan Inquiry — ${orgName}`)
+  const body = encodeURIComponent(enterpriseInquiryText.value)
+  return `mailto:sales@tagad.edu.ph?subject=${subject}&body=${body}`
+})
+
+function openEnterpriseDialog() {
+  enterpriseCopied.value = false
+  enterpriseModalOpen.value = true
+}
+
+function closeEnterpriseDialog() {
+  enterpriseModalOpen.value = false
+}
+
+async function copyEnterpriseInquiry() {
+  if (!navigator?.clipboard) return
+  try {
+    await navigator.clipboard.writeText(enterpriseInquiryText.value)
+    enterpriseCopied.value = true
+  } catch {
+    enterpriseCopied.value = false
+  }
+}
 
 const statusBadge = computed(() => subscriptionStatusMeta(subscription.value?.status))
 const usageItems = computed(() => {
@@ -150,6 +201,13 @@ async function loadBilling() {
     plans.value = data.plans || []
     payments.value = data.payments || []
     stripe.value = data.stripe || { configured: false, mode: 'unconfigured', methods: [] }
+    if (
+      (currentUser.value?.subscription_locked || currentUser.value?.in_grace_period)
+      && data.subscription?.status
+      && !['suspended', 'past_due'].includes(data.subscription.status)
+    ) {
+      await fetchCurrentUser({ force: true })
+    }
   } catch (error) {
     pageError.value = error.message
   } finally {
@@ -383,7 +441,7 @@ onMounted(async () => {
                 @click="activeTab = 'plans'"
               >
                 Monthly Plans
-                <span>{{ plans.length }}</span>
+                <span>{{ plans.length + 1 }}</span>
               </button>
               <button
                 type="button"
@@ -473,7 +531,43 @@ onMounted(async () => {
                           Request Invoice
                         </button>
                       </div>
-                      <span v-else class="text-xs text-gray-400">Evaluation tier</span>
+                      <span v-else class="text-xs text-gray-400">Custom agreement</span>
+                    </td>
+                  </tr>
+                  <tr>
+                    <td data-label="Plan" data-primary class="px-5 py-4">
+                      <div class="flex flex-wrap items-center gap-2">
+                        <span class="font-semibold text-gray-900">Enterprise</span>
+                        <span class="rounded-full bg-[var(--primary-tint)] px-2.5 py-0.5 text-[11px] font-semibold text-[var(--primary-dark)]">
+                          Customizable
+                        </span>
+                      </div>
+                      <p class="mt-0.5 text-xs text-gray-500">
+                        Tailored deployment for large schools and multi-campus universities with custom classroom, camera, and teacher limits.
+                      </p>
+                    </td>
+                    <td data-label="Price" class="px-5 py-4 whitespace-nowrap font-semibold text-gray-900">
+                      Custom pricing
+                    </td>
+                    <td data-label="Classrooms" class="px-5 py-4 whitespace-nowrap text-gray-700">
+                      Custom
+                    </td>
+                    <td data-label="Cameras" class="px-5 py-4 whitespace-nowrap text-gray-700">
+                      Custom
+                    </td>
+                    <td data-label="Teachers" class="px-5 py-4 whitespace-nowrap text-gray-700">
+                      Custom
+                    </td>
+                    <td data-label="Action" data-actions class="px-5 py-4 text-right">
+                      <div class="platform-row-actions">
+                        <button
+                          type="button"
+                          class="platform-action-button"
+                          @click="openEnterpriseDialog"
+                        >
+                          Request Custom Quote
+                        </button>
+                      </div>
                     </td>
                   </tr>
                 </tbody>
@@ -799,6 +893,82 @@ onMounted(async () => {
           <button type="submit" class="btn-primary" :disabled="busy">{{ busy ? 'Submitting…' : 'Submit Invoice Request' }}</button>
         </div>
       </form>
+    </AppDialog>
+
+    <AppDialog
+      :open="enterpriseModalOpen"
+      labelledby="org-enterprise-title"
+      panel-class="max-w-lg"
+      @close="closeEnterpriseDialog"
+    >
+      <div>
+        <div class="flex items-center justify-between border-b border-gray-200 px-6 py-4">
+          <h2 id="org-enterprise-title" class="text-lg font-semibold text-gray-900">
+            Request Enterprise Custom Plan
+          </h2>
+          <button type="button" class="rounded-lg p-2 text-gray-400 hover:bg-gray-100" aria-label="Close" @click="closeEnterpriseDialog">✕</button>
+        </div>
+        <div class="space-y-4 p-6">
+          <p class="text-xs text-gray-600">
+            Tell us your school’s required capacity. Once approved, a TAGAD System Administrator will provision a custom Enterprise plan tailored to your exact quotas and billing terms.
+          </p>
+          <div class="grid gap-3 sm:grid-cols-3">
+            <label class="block text-xs font-semibold text-gray-700">
+              Classrooms
+              <input
+                v-model.number="enterpriseForm.classrooms"
+                type="number"
+                min="1"
+                max="1000"
+                class="mt-1.5 w-full rounded-xl border border-gray-300 px-3 py-2 text-sm font-normal outline-none focus:border-indigo-500"
+              />
+            </label>
+            <label class="block text-xs font-semibold text-gray-700">
+              Cameras
+              <input
+                v-model.number="enterpriseForm.cameras"
+                type="number"
+                min="1"
+                max="3000"
+                class="mt-1.5 w-full rounded-xl border border-gray-300 px-3 py-2 text-sm font-normal outline-none focus:border-indigo-500"
+              />
+            </label>
+            <label class="block text-xs font-semibold text-gray-700">
+              Active Teachers
+              <input
+                v-model.number="enterpriseForm.teachers"
+                type="number"
+                min="1"
+                max="5000"
+                class="mt-1.5 w-full rounded-xl border border-gray-300 px-3 py-2 text-sm font-normal outline-none focus:border-indigo-500"
+              />
+            </label>
+          </div>
+          <label class="block text-xs font-semibold text-gray-700">
+            Additional deployment notes (optional)
+            <textarea
+              v-model.trim="enterpriseForm.notes"
+              rows="3"
+              maxlength="500"
+              placeholder="e.g. Multi-building campus, dedicated edge servers, annual PO billing."
+              class="mt-1.5 w-full rounded-xl border border-gray-300 px-3 py-2 text-sm font-normal outline-none focus:border-indigo-500"
+            ></textarea>
+          </label>
+          <div class="rounded-xl border border-gray-200 bg-gray-50 p-3.5 text-xs text-gray-600">
+            <p class="font-semibold text-gray-800">Direct contact: sales@tagad.edu.ph</p>
+            <p class="mt-1">Software-only subscription; classroom cameras and edge hardware are provisioned separately.</p>
+          </div>
+        </div>
+        <div class="flex flex-wrap justify-end gap-2.5 border-t border-gray-200 px-6 py-4">
+          <button type="button" class="btn-secondary" @click="closeEnterpriseDialog">Close</button>
+          <button type="button" class="btn-secondary" @click="copyEnterpriseInquiry">
+            {{ enterpriseCopied ? 'Inquiry Copied' : 'Copy Inquiry' }}
+          </button>
+          <a :href="enterpriseMailtoHref" class="btn-primary">
+            Email Sales
+          </a>
+        </div>
+      </div>
     </AppDialog>
   </AppLayout>
 </template>

@@ -8,7 +8,7 @@ from django.db import IntegrityError, transaction
 from django.utils import timezone
 from rest_framework import serializers
 
-from .billing import check_organization_quota
+from .billing import check_organization_quota, organization_subscription_state
 from .models import AcademicTerm, Camera, Classroom, Organization, Subject, SystemLog
 from .system_logs import classify_log_activity
 from .validation import normalize_business_code, normalize_contact_number
@@ -50,6 +50,11 @@ class PasswordResetConfirmSerializer(PasswordResetTokenSerializer):
 
 class UserSerializer(serializers.ModelSerializer):
     can_access_admin = serializers.SerializerMethodField()
+    subscription_status = serializers.SerializerMethodField()
+    subscription_locked = serializers.SerializerMethodField()
+    in_grace_period = serializers.SerializerMethodField()
+    grace_days_remaining = serializers.SerializerMethodField()
+    subscription_reason = serializers.SerializerMethodField()
 
     class Meta:
         model = User
@@ -65,8 +70,26 @@ class UserSerializer(serializers.ModelSerializer):
             'status',
             'organization',
             'can_access_admin',
+            'subscription_status',
+            'subscription_locked',
+            'in_grace_period',
+            'grace_days_remaining',
+            'subscription_reason',
         )
         read_only_fields = fields
+
+    def _subscription_state(self, user):
+        cache = getattr(self, '_subscription_state_cache', None)
+        if cache is None:
+            cache = {}
+            self._subscription_state_cache = cache
+        key = (user.pk, user.organization_id, user.role)
+        if key not in cache:
+            if user.role == User.Role.SYSTEM_ADMIN or not user.organization_id:
+                cache[key] = organization_subscription_state(None)
+            else:
+                cache[key] = organization_subscription_state(user.organization)
+        return cache[key]
 
     def get_can_access_admin(self, user):
         return bool(
@@ -74,6 +97,21 @@ class UserSerializer(serializers.ModelSerializer):
             and user.is_staff
             and user.status == User.Status.ACTIVE
         )
+
+    def get_subscription_status(self, user):
+        return self._subscription_state(user)['status']
+
+    def get_subscription_locked(self, user):
+        return self._subscription_state(user)['locked']
+
+    def get_in_grace_period(self, user):
+        return self._subscription_state(user)['in_grace_period']
+
+    def get_grace_days_remaining(self, user):
+        return self._subscription_state(user)['grace_days_remaining']
+
+    def get_subscription_reason(self, user):
+        return self._subscription_state(user)['reason']
 
 
 class SettingsUserSerializer(serializers.ModelSerializer):

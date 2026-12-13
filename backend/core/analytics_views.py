@@ -7,7 +7,8 @@ from rest_framework.views import APIView
 from .analytics import build_session_analytics, previous_compatible_session
 from .lifecycle import filter_lifecycle
 from .pagination import paginated_response
-from .permissions import IsOrganizationUser
+from .permissions import IsOrganizationAdmin, IsOrganizationUser
+from .presentation_analytics import build_presentation_detail, build_presentation_insights
 from .report_generation import analytics_csv_content
 from .session_access import meeting_context, sessions_for_user
 from .views import _log_activity
@@ -95,3 +96,41 @@ class SessionAnalyticsCsvView(AnalyticsSessionMixin, APIView):
         response.write(analytics_csv_content(analytics))
         _log_activity(request, f'Downloaded analytics CSV for classroom session {session.pk}.')
         return response
+
+
+class PresentationInsightsListView(APIView):
+    permission_classes = [IsOrganizationAdmin]
+
+    def get(self, request):
+        group_by = request.query_params.get('group_by', 'presentation').strip().lower()
+        search = request.query_params.get('search', '').strip()
+        raw_subject = request.query_params.get('subject', '').strip()
+        subject_id = None
+        if raw_subject:
+            try:
+                subject_id = int(raw_subject)
+            except ValueError:
+                return Response({'subject': ['Select a valid subject.']}, status=400)
+        payload = build_presentation_insights(
+            request.user.organization,
+            group_by=group_by,
+            search=search,
+            subject_id=subject_id,
+        )
+        return Response(payload)
+
+
+class PresentationInsightsDetailView(APIView):
+    permission_classes = [IsOrganizationAdmin]
+
+    def get(self, request):
+        group_by = request.query_params.get('group_by', 'presentation').strip().lower()
+        key = request.query_params.get('key', '').strip()
+        detail = build_presentation_detail(
+            request.user.organization,
+            group_by=group_by,
+            key=key,
+        )
+        if detail is None:
+            return Response({'detail': 'Presentation analytics not found.'}, status=404)
+        return Response(detail)

@@ -13,6 +13,30 @@ export function analyticsCsvUrl(sessionId) {
   return `/api/auth/analytics/sessions/${sessionId}/csv/`
 }
 
+export function fetchPresentationInsights({ groupBy = 'presentation', search = '', subject = '' } = {}) {
+  const params = new URLSearchParams()
+  if (groupBy) params.set('group_by', groupBy)
+  if (search) params.set('search', search)
+  if (subject) params.set('subject', String(subject))
+  const query = params.toString()
+  return apiRequest(`/api/auth/analytics/presentations/${query ? `?${query}` : ''}`)
+}
+
+export function fetchPresentationDetail({ groupBy = 'presentation', key = '' } = {}) {
+  const params = new URLSearchParams()
+  if (groupBy) params.set('group_by', groupBy)
+  if (key) params.set('key', String(key))
+  return apiRequest(`/api/auth/analytics/presentations/detail/?${params.toString()}`)
+}
+
+export function presentationEngagementBadgeClass(value) {
+  if (value === null || value === undefined) return 'bg-gray-100 text-gray-600'
+  if (value >= 60) return 'badge-engaged'
+  if (value >= 40) return 'badge-attentive'
+  if (value >= 25) return 'badge-confused'
+  return 'badge-disengaged'
+}
+
 export function normalizeRecommendations(insights) {
   if (!insights) return []
   if (Array.isArray(insights.recommendations) && insights.recommendations.length) {

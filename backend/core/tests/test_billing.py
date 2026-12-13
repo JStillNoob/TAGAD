@@ -81,7 +81,7 @@ class BillingAndQuotaTests(APITestCase):
         )
         self.sub_a = ensure_organization_subscription(
             self.org_a,
-            plan=self.plans['pilot'],
+            plan=self.plans['starter'],
             status=OrganizationSubscription.Status.TRIAL,
             duration_days=30,
         )
@@ -115,6 +115,75 @@ class BillingAndQuotaTests(APITestCase):
         )
         return room, subject, presentation
 
+    def test_default_plans_exclude_free_pilot_tier_and_default_to_starter(self):
+        self.assertEqual(set(self.plans.keys()), {'starter', 'standard', 'campus'})
+        self.assertFalse(SubscriptionPlan.objects.filter(code='pilot').exists())
+        fresh_org = Organization.objects.create(
+            organization_name='Gamma Academy',
+            organization_code='GAMMA',
+        )
+        sub = ensure_organization_subscription(fresh_org)
+        self.assertEqual(sub.plan.code, 'starter')
+        self.assertGreater(sub.plan.price_php, Decimal('0.00'))
+
+    def test_new_organization_starts_locked_awaiting_payment_and_grace_period_notifies_without_locking(self):
+        # System Admin creates a brand-new organization -> starts suspended awaiting first payment
+        self.client.force_authenticate(self.system_admin)
+        org_resp = self.client.post(
+            reverse('organization-list'),
+            {
+                'organization_name': 'Unpaid College',
+                'organization_code': 'UNPAID1',
+                'address': 'Davao City',
+                'contact_email': 'finance@unpaid.edu',
+            },
+            format='json',
+        )
+        self.assertEqual(org_resp.status_code, 201, org_resp.data)
+        new_org = Organization.objects.get(pk=org_resp.data['id'])
+        new_admin = User.objects.create_user(
+            username='unpaid.admin',
+            email='admin@unpaid.edu',
+            password='StrongPassword123!',
+            first_name='Unpaid',
+            last_name='Admin',
+            role=User.Role.ORG_ADMIN,
+            organization=new_org,
+        )
+
+        # /api/auth/me/ reports subscription_locked=True so frontend forces them to /billing
+        self.client.force_authenticate(new_admin)
+        me_locked = self.client.get(reverse('current-user'))
+        self.assertEqual(me_locked.status_code, 200)
+        self.assertEqual(me_locked.data['subscription_status'], OrganizationSubscription.Status.SUSPENDED)
+        self.assertTrue(me_locked.data['subscription_locked'])
+        self.assertFalse(me_locked.data['in_grace_period'])
+        self.assertIn('payment required', me_locked.data['subscription_reason'].lower())
+
+        # Put org into grace period (past_due) -> notified, NOT locked
+        sub = OrganizationSubscription.objects.get(organization=new_org)
+        sub.status = OrganizationSubscription.Status.ACTIVE
+        sub.current_period_start = timezone.now() - timedelta(days=32)
+        sub.current_period_end = timezone.now() - timedelta(days=2)
+        sub.grace_period_days = 5
+        sub.suspended_reason = ''
+        sub.save()
+
+        me_grace = self.client.get(reverse('current-user'))
+        self.assertEqual(me_grace.status_code, 200)
+        self.assertEqual(me_grace.data['subscription_status'], OrganizationSubscription.Status.PAST_DUE)
+        self.assertFalse(me_grace.data['subscription_locked'])
+        self.assertTrue(me_grace.data['in_grace_period'])
+        self.assertGreaterEqual(me_grace.data['grace_days_remaining'], 2)
+
+        # Classroom creation still works during grace period
+        room_ok = self.client.post(
+            reverse('classroom-list'),
+            {'organization': new_org.pk, 'room_code': 'GRACE-101'},
+            format='json',
+        )
+        self.assertEqual(room_ok.status_code, 201, room_ok.data)
+
     def test_role_boundaries_and_tenant_isolation(self):
         # Teacher cannot access org billing or platform billing
         self.client.force_authenticate(self.teacher_a)
@@ -142,7 +211,7 @@ class BillingAndQuotaTests(APITestCase):
         self.assertEqual(overview.status_code, 200)
         self.assertEqual(overview.data['subscription']['organization_code'], 'ALPHA')
         self.assertEqual(overview.data['payments'], [])
-        self.assertEqual(len(overview.data['plans']), 4)
+        self.assertEqual(len(overview.data['plans']), 3)
 
     def test_quota_enforcement_for_classrooms_cameras_and_teachers(self):
         tight_plan = SubscriptionPlan.objects.create(

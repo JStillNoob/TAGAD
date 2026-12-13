@@ -859,9 +859,12 @@ onMounted(loadAll)
             <input v-model="planForm.is_active" type="checkbox" class="h-4 w-4 rounded border-gray-300" />
             Active plan
           </label>
-          <label class="flex items-center gap-2 text-sm text-gray-700">
-            <input v-model="planForm.is_public" type="checkbox" class="h-4 w-4 rounded border-gray-300" />
-            Visible to Organization Admins
+          <label class="flex items-start gap-2 text-sm text-gray-700">
+            <input v-model="planForm.is_public" type="checkbox" class="mt-0.5 h-4 w-4 rounded border-gray-300" />
+            <span>
+              Visible to Organization Admins
+              <span class="block text-xs text-gray-400">Uncheck for private custom Enterprise plans assigned to specific schools.</span>
+            </span>
           </label>
         </div>
         <div class="flex justify-end gap-3 border-t border-gray-200 px-6 py-4">

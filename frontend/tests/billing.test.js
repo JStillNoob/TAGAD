@@ -56,3 +56,26 @@ test('Super Admin Plans & Subscriptions and Dashboard expose clean contextual ac
   assert.match(mainCssSource, /\.platform-hero-actions\b/)
   assert.match(mainCssSource, /\.platform-attention-bar\b/)
 })
+
+test('OrgBillingView exposes customizable Enterprise tier and custom quote modal', () => {
+  assert.match(orgBillingSource, /Enterprise/)
+  assert.match(orgBillingSource, /Customizable/)
+  assert.match(orgBillingSource, /Custom pricing/)
+  assert.match(orgBillingSource, /Request Custom Quote/)
+  assert.match(orgBillingSource, /Request Enterprise Custom Plan/)
+  assert.match(orgBillingSource, /Copy Inquiry/)
+  assert.match(orgBillingSource, /Email Sales/)
+  assert.doesNotMatch(orgBillingSource, /Evaluation tier/)
+})
+
+test('router forces unpaid org admins to Billing & Plan while AppLayout notifies during grace period', () => {
+  assert.match(routerSource, /function subscriptionLockRedirect/)
+  assert.match(routerSource, /user\.subscription_locked/)
+  assert.match(routerSource, /return \{ path: '\/billing' \}/)
+  assert.match(layoutSource, /subscriptionLocked/)
+  assert.match(layoutSource, /inGracePeriod/)
+  assert.match(layoutSource, /Subscription payment required/)
+  assert.match(layoutSource, /Subscription grace period active/)
+  assert.match(layoutSource, /Renew in Billing &amp; Plan/)
+  assert.match(orgBillingSource, /fetchCurrentUser\(\{ force: true \}\)/)
+})

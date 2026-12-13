@@ -72,7 +72,7 @@ test('login, billing, and settings expose legal links and RA 10173 data deletion
 })
 
 test('index.html exposes favicon, meta description, and Open Graph tags', () => {
-  assert.match(indexHtml, /<link rel="icon" type="image\/svg\+xml" href="\/favicon\.svg" \/>/)
+  assert.match(indexHtml, /<link rel="icon" type="image\/png" href="\/tagad-favicon\.png" \/>/)
   assert.match(indexHtml, /name="description"/)
   assert.match(indexHtml, /property="og:title"/)
   assert.match(indexHtml, /property="og:description"/)

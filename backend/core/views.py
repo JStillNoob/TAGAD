@@ -443,7 +443,11 @@ class OrganizationListView(APIView):
         serializer = ManagedOrganizationSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
         organization = serializer.save()
-        ensure_organization_subscription(organization)
+        ensure_organization_subscription(
+            organization,
+            status=OrganizationSubscription.Status.SUSPENDED,
+            suspended_reason='Initial subscription payment required to activate your organization.',
+        )
         _log_activity(
             request,
             f'Created organization {organization.pk} ({organization.organization_code}).',

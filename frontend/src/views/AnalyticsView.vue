@@ -1,9 +1,11 @@
 <script setup>
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
-import { useRoute } from 'vue-router'
+import { useRoute, useRouter } from 'vue-router'
 import { Chart, registerables } from 'chart.js'
 import AppLayout from '../layouts/AppLayout.vue'
 import PaginationControls from '../components/PaginationControls.vue'
+import PresentationInsightsPanel from '../components/PresentationInsightsPanel.vue'
+import { currentUser } from '../auth'
 import {
   analyticsCsvUrl,
   fetchAnalyticsSessions,
@@ -18,6 +20,13 @@ import SessionTiming from '../components/SessionTiming.vue'
 Chart.register(...registerables)
 
 const route = useRoute()
+const router = useRouter()
+const isOrgAdmin = computed(() => currentUser.value?.role === 'org_admin')
+const activeTab = ref(
+  isOrgAdmin.value && route.query.tab === 'presentations' && !route.query.session
+    ? 'presentations'
+    : 'sessions',
+)
 
 const categories = [
   { key: 'engaged', label: 'Engaged', color: 'var(--state-engaged)' },
@@ -175,7 +184,37 @@ async function loadSessions(page = sessionPage.value, requestedId = route.query.
   }
 }
 
-watch(() => route.query.session, () => loadSessions(1))
+async function selectAnalyticsTab(tab) {
+  if (tab === 'presentations' && !isOrgAdmin.value) return
+  activeTab.value = tab
+  const nextQuery = { ...route.query }
+  if (tab === 'presentations') {
+    nextQuery.tab = 'presentations'
+    delete nextQuery.session
+  } else {
+    delete nextQuery.tab
+  }
+  router.replace({ query: nextQuery })
+  if (tab === 'sessions') {
+    await nextTick()
+    await renderChart()
+  }
+}
+
+async function openSessionFromPresentations(sessionId) {
+  activeTab.value = 'sessions'
+  selectedSessionId.value = String(sessionId)
+  router.replace({ query: { session: String(sessionId) } })
+  await loadAnalytics()
+  if (analytics.value && !sessions.value.some((session) => session.id === analytics.value.session.id)) {
+    sessions.value.unshift(analytics.value.session)
+  }
+}
+
+watch(() => route.query.session, (value) => {
+  if (value) activeTab.value = 'sessions'
+  loadSessions(1)
+})
 watch(currentTheme, renderChart)
 onMounted(loadSessions)
 onBeforeUnmount(destroyChart)
@@ -187,8 +226,8 @@ onBeforeUnmount(destroyChart)
       <section class="app-page-hero platform-management-hero page-card">
         <div class="platform-management-hero-copy">
           <h1>Analytics</h1>
-          <p>Review per-slide classroom engagement, session duration, and data quality.</p>
-          <div v-if="selectedSessionId" class="platform-management-hero-actions">
+          <p>{{ isOrgAdmin ? 'Review per-slide classroom engagement and compare presentation effectiveness across your organization.' : 'Review per-slide classroom engagement, session duration, and data quality.' }}</p>
+          <div v-if="activeTab === 'sessions' && selectedSessionId" class="platform-management-hero-actions">
             <a
               :href="analyticsCsvUrl(selectedSessionId)"
               class="btn-primary"
@@ -204,6 +243,35 @@ onBeforeUnmount(destroyChart)
         <img src="/illustrations/teacher-hero.webp" width="960" height="640" alt="" aria-hidden="true" class="platform-management-hero-art">
       </section>
 
+      <div v-if="isOrgAdmin" class="page-card px-4 py-3">
+        <div class="classes-section-tabs" role="tablist" aria-label="Analytics sections">
+          <button
+            type="button"
+            role="tab"
+            :aria-selected="activeTab === 'sessions'"
+            :class="{ active: activeTab === 'sessions' }"
+            @click="selectAnalyticsTab('sessions')"
+          >
+            Session Analytics
+          </button>
+          <button
+            type="button"
+            role="tab"
+            :aria-selected="activeTab === 'presentations'"
+            :class="{ active: activeTab === 'presentations' }"
+            @click="selectAnalyticsTab('presentations')"
+          >
+            Presentation Insights
+          </button>
+        </div>
+      </div>
+
+      <PresentationInsightsPanel
+        v-if="isOrgAdmin && activeTab === 'presentations'"
+        @open-session="openSessionFromPresentations"
+      />
+
+      <template v-else>
       <div v-if="analytics?.has_data" class="analytics-stats grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4">
         <div class="stat-card analytics-stat-card"><span class="analytics-stat-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="9" cy="8" r="3" /><circle cx="17" cy="9" r="2" /><path d="M3 19a6 6 0 0 1 12 0m-1.5-4.3A5 5 0 0 1 21 19" /></svg></span><div class="analytics-stat-copy"><div class="analytics-stat-title">Peak Detections</div><div class="analytics-stat-value">{{ analytics.summary.students_detected }}</div><div class="analytics-stat-note">Highest in one camera sample</div></div></div>
         <div class="stat-card analytics-stat-card"><span class="analytics-stat-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9" /><path d="M12 7v5l3 2" /></svg></span><div class="analytics-stat-copy"><div class="analytics-stat-title">Session Duration</div><div class="analytics-stat-value">{{ formatDuration(analytics.session.duration_seconds) }}</div><div class="analytics-stat-note">{{ analytics.session.slides_covered }} slides covered</div></div></div>
@@ -391,6 +459,7 @@ onBeforeUnmount(destroyChart)
           </div>
         </template>
       </section>
+      </template>
     </div>
   </AppLayout>
 </template>
