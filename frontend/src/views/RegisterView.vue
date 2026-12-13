@@ -49,6 +49,12 @@
             </p>
           </div>
 
+          <TurnstileWidget
+            ref="turnstileRef"
+            v-model="turnstileToken"
+            v-model:enabled="turnstileEnabled"
+          />
+
           <p v-if="errorMessage" class="mt-4 text-sm text-red-600" role="alert">
             {{ errorMessage }}
           </p>
@@ -70,6 +76,7 @@ import { reactive, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import FormField from '../components/FormField.vue'
 import AuthShell from '../components/AuthShell.vue'
+import TurnstileWidget from '../components/TurnstileWidget.vue'
 import { register } from '../auth'
 
 const router = useRouter()
@@ -87,6 +94,9 @@ const acceptedTerms = ref(false)
 const consentError = ref('')
 const errorMessage = ref('')
 const fieldErrors = ref({})
+const turnstileRef = ref(null)
+const turnstileToken = ref('')
+const turnstileEnabled = ref(false)
 
 function errorFor(field) {
   const error = fieldErrors.value[field]
@@ -100,16 +110,24 @@ async function handleSubmit() {
     document.getElementById('register-consent')?.focus()
     return
   }
+  if (turnstileEnabled.value && !turnstileToken.value) {
+    errorMessage.value = 'Please complete the human verification check.'
+    return
+  }
   submitting.value = true
   consentError.value = ''
   errorMessage.value = ''
   fieldErrors.value = {}
   try {
-    await register(form)
+    const payload = turnstileToken.value
+      ? { ...form, turnstile_token: turnstileToken.value }
+      : { ...form }
+    await register(payload)
     await router.replace({ path: '/', query: { registered: '1' } })
   } catch (error) {
     fieldErrors.value = error.fields || {}
     errorMessage.value = error.message
+    turnstileRef.value?.reset()
   } finally {
     submitting.value = false
   }

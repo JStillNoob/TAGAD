@@ -18,6 +18,7 @@ from .auth_throttling import (
     throttle_message,
 )
 from .request_metadata import request_ip
+from .turnstile import verify_turnstile_token
 from .serializers import (
     PasswordResetConfirmSerializer,
     PasswordResetRequestSerializer,
@@ -72,6 +73,15 @@ class PasswordResetRequestView(APIView):
                 },
                 status=status.HTTP_429_TOO_MANY_REQUESTS,
                 headers={'Retry-After': str(throttle.retry_after)},
+            )
+        turnstile_ok, turnstile_error = verify_turnstile_token(
+            request.data.get('turnstile_token'),
+            client_ip,
+        )
+        if not turnstile_ok:
+            return Response(
+                {'detail': turnstile_error},
+                status=status.HTTP_400_BAD_REQUEST,
             )
         throttle = record_password_reset_request(email, client_ip)
         if throttle.newly_limited:

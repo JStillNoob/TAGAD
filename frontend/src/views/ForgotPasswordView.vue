@@ -16,6 +16,11 @@
           <label class="block text-sm font-semibold text-navy">Email address
             <input v-model.trim="email" type="email" autocomplete="email" required placeholder="teacher@university.edu" class="mt-2 w-full rounded-xl border border-gray-200 px-4 py-3 text-sm text-navy outline-none focus:border-brand">
           </label>
+          <TurnstileWidget
+            ref="turnstileRef"
+            v-model="turnstileToken"
+            v-model:enabled="turnstileEnabled"
+          />
           <p v-if="error" class="mt-4 text-sm text-red-600" role="alert">{{ error }}</p>
           <button type="submit" class="btn-primary w-full justify-center mt-6 disabled:opacity-50" :disabled="submitting">{{ submitting ? 'Sending…' : 'Send reset link' }}</button>
           <div class="auth-footer-link text-center mt-5"><RouterLink to="/" class="text-sm font-medium text-brand">Back to sign in</RouterLink></div>
@@ -28,22 +33,31 @@
 import { ref } from 'vue'
 import { requestPasswordReset } from '../passwordRecovery'
 import AuthShell from '../components/AuthShell.vue'
+import TurnstileWidget from '../components/TurnstileWidget.vue'
 
 const email = ref('')
 const submitting = ref(false)
 const sent = ref(false)
 const error = ref('')
+const turnstileRef = ref(null)
+const turnstileToken = ref('')
+const turnstileEnabled = ref(false)
 
 async function handleSubmit() {
   if (submitting.value) return
+  if (turnstileEnabled.value && !turnstileToken.value) {
+    error.value = 'Please complete the human verification check.'
+    return
+  }
   submitting.value = true
   error.value = ''
   try {
-    await requestPasswordReset(email.value)
+    await requestPasswordReset(email.value, turnstileToken.value)
     sent.value = true
   } catch (requestError) {
     const fieldError = Object.values(requestError.fields || {}).flat()[0]
     error.value = fieldError || requestError.message || 'Unable to request a reset link.'
+    turnstileRef.value?.reset()
   } finally {
     submitting.value = false
   }

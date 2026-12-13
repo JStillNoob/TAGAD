@@ -274,6 +274,13 @@ REGISTRATION_THROTTLE_BLOCK_SECONDS = config(
     'REGISTRATION_THROTTLE_BLOCK_SECONDS', default=900, cast=int,
 )
 TRUSTED_PROXY_COUNT = config('TRUSTED_PROXY_COUNT', default=0, cast=int)
+CLOUDFLARE_TURNSTILE_SITE_KEY = config('CLOUDFLARE_TURNSTILE_SITE_KEY', default='').strip()
+CLOUDFLARE_TURNSTILE_SECRET_KEY = config('CLOUDFLARE_TURNSTILE_SECRET_KEY', default='').strip()
+CLOUDFLARE_TURNSTILE_VERIFY_URL = config(
+    'CLOUDFLARE_TURNSTILE_VERIFY_URL',
+    default='https://challenges.cloudflare.com/turnstile/v0/siteverify',
+).strip()
+CLOUDFLARE_TURNSTILE_TIMEOUT_SECONDS = config('CLOUDFLARE_TURNSTILE_TIMEOUT_SECONDS', default=5, cast=int)
 FRONTEND_URL = config('FRONTEND_URL', default='http://localhost:5173')
 EMAIL_BACKEND = config(
     'EMAIL_BACKEND',

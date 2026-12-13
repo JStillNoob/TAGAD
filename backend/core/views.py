@@ -61,6 +61,7 @@ from .auth_throttling import (
     throttle_message,
 )
 from .request_metadata import request_ip
+from .turnstile import turnstile_site_key, verify_turnstile_token
 from .serializers import (
     AcademicTermSerializer,
     CameraSerializer,
@@ -99,6 +100,15 @@ class RegistrationView(generics.CreateAPIView):
                 status=status.HTTP_429_TOO_MANY_REQUESTS,
                 headers={'Retry-After': str(throttle.retry_after)},
             )
+        turnstile_ok, turnstile_error = verify_turnstile_token(
+            request.data.get('turnstile_token'),
+            client_ip,
+        )
+        if not turnstile_ok:
+            return Response(
+                {'detail': turnstile_error},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
         attempt = record_registration_attempt(client_ip)
         if attempt.newly_limited:
             record_security_throttle(
@@ -116,7 +126,10 @@ class CsrfView(APIView):
     permission_classes = [AllowAny]
 
     def get(self, request):
-        return Response({'detail': 'CSRF cookie set.'})
+        return Response({
+            'detail': 'CSRF cookie set.',
+            'turnstile_site_key': turnstile_site_key(),
+        })
 
 
 @method_decorator(csrf_protect, name='dispatch')
@@ -138,6 +151,15 @@ class LoginView(APIView):
                 },
                 status=status.HTTP_429_TOO_MANY_REQUESTS,
                 headers={'Retry-After': str(throttle.retry_after)},
+            )
+        turnstile_ok, turnstile_error = verify_turnstile_token(
+            request.data.get('turnstile_token'),
+            client_ip,
+        )
+        if not turnstile_ok:
+            return Response(
+                {'detail': turnstile_error},
+                status=status.HTTP_400_BAD_REQUEST,
             )
         user = authenticate(
             request=request,

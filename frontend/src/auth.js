@@ -4,6 +4,7 @@ import { request } from './http.js'
 const userState = ref(null)
 let sessionChecked = false
 let sessionExpiredHandler = null
+let turnstileSiteKeyCache = null
 
 export const currentUser = readonly(userState)
 
@@ -41,6 +42,33 @@ export async function ensureCsrfCookie() {
   if (getCookie('csrftoken')) return
   const response = await request('/api/auth/csrf/', { credentials: 'same-origin' })
   if (!response.ok) throw new Error('Unable to initialize a secure session.')
+  const data = await parseResponse(response)
+  if (typeof data?.turnstile_site_key === 'string') {
+    turnstileSiteKeyCache = data.turnstile_site_key.trim()
+  }
+}
+
+export async function fetchTurnstileSiteKey({ force = false } = {}) {
+  if (!force && turnstileSiteKeyCache !== null) {
+    return turnstileSiteKeyCache
+  }
+  const envKey = typeof import.meta !== 'undefined' && import.meta.env?.VITE_TURNSTILE_SITE_KEY
+    ? String(import.meta.env.VITE_TURNSTILE_SITE_KEY).trim()
+    : ''
+  try {
+    const response = await request('/api/auth/csrf/', { credentials: 'same-origin' })
+    if (response.ok) {
+      const data = await parseResponse(response)
+      if (typeof data?.turnstile_site_key === 'string') {
+        turnstileSiteKeyCache = data.turnstile_site_key.trim()
+        return turnstileSiteKeyCache
+      }
+    }
+  } catch {
+    // Fall back to build-time site key if CSRF config fetch fails temporarily.
+  }
+  turnstileSiteKeyCache = envKey
+  return turnstileSiteKeyCache
 }
 
 export async function fetchCurrentUser({ force = false } = {}) {
@@ -58,8 +86,12 @@ export async function fetchCurrentUser({ force = false } = {}) {
   return userState.value
 }
 
-export async function login(identity, password) {
+export async function login(identity, password, turnstileToken = '') {
   await ensureCsrfCookie()
+  const payload = { identity, password }
+  if (turnstileToken) {
+    payload.turnstile_token = turnstileToken
+  }
   const response = await request('/api/auth/login/', {
     method: 'POST',
     credentials: 'same-origin',
@@ -67,7 +99,7 @@ export async function login(identity, password) {
       'Content-Type': 'application/json',
       'X-CSRFToken': getCookie('csrftoken'),
     },
-    body: JSON.stringify({ identity, password }),
+    body: JSON.stringify(payload),
   })
   const data = await parseResponse(response)
   if (!response.ok) {

@@ -1,9 +1,13 @@
 import { apiRequest } from './api'
 
-export function requestPasswordReset(email) {
+export function requestPasswordReset(email, turnstileToken = '') {
+  const payload = { email }
+  if (turnstileToken) {
+    payload.turnstile_token = turnstileToken
+  }
   return apiRequest('/api/auth/password-reset/request/', {
     method: 'POST',
-    body: JSON.stringify({ email }),
+    body: JSON.stringify(payload),
   })
 }
 

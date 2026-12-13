@@ -36,6 +36,12 @@
               </div>
             </div>
 
+            <TurnstileWidget
+              ref="turnstileRef"
+              v-model="turnstileToken"
+              v-model:enabled="turnstileEnabled"
+            />
+
             <p v-if="errorMessage" class="mb-4 text-sm text-red-600" role="alert">{{ errorMessage }}</p>
             <button type="submit" class="btn-primary login-submit" :disabled="submitting">{{ submitting ? 'Signing in…' : 'Sign in' }}</button>
             <div class="login-support-link"><RouterLink to="/forgot-password">Forgot password?</RouterLink></div>
@@ -54,6 +60,7 @@ import { ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { login } from '../auth'
 import AuthShell from '../components/AuthShell.vue'
+import TurnstileWidget from '../components/TurnstileWidget.vue'
 
 const route = useRoute()
 const router = useRouter()
@@ -62,13 +69,20 @@ const password = ref('')
 const showPassword = ref(false)
 const submitting = ref(false)
 const errorMessage = ref('')
+const turnstileRef = ref(null)
+const turnstileToken = ref('')
+const turnstileEnabled = ref(false)
 
 async function handleSubmit() {
   if (submitting.value) return
+  if (turnstileEnabled.value && !turnstileToken.value) {
+    errorMessage.value = 'Please complete the human verification check.'
+    return
+  }
   submitting.value = true
   errorMessage.value = ''
   try {
-    await login(identity.value, password.value)
+    await login(identity.value, password.value, turnstileToken.value)
     const requestedPath = route.query.redirect
     const destination = typeof requestedPath === 'string'
       && requestedPath.startsWith('/')
@@ -78,6 +92,7 @@ async function handleSubmit() {
     await router.replace(destination)
   } catch (error) {
     errorMessage.value = error.message
+    turnstileRef.value?.reset()
   } finally {
     submitting.value = false
   }
