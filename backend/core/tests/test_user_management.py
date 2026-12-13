@@ -61,10 +61,10 @@ class UserManagementTests(TestCase):
         payload.update(overrides)
         return payload
 
-    def test_project_defines_the_three_documented_roles(self):
+    def test_project_defines_the_documented_roles(self):
         self.assertEqual(
             set(get_user_model().Role.values),
-            {'system_admin', 'org_admin', 'teacher'},
+            {'system_admin', 'org_admin', 'it_admin', 'teacher'},
         )
 
     def test_system_admin_lists_only_organization_administrators(self):
@@ -336,6 +336,7 @@ class UserManagementTests(TestCase):
         )
         self.assertEqual(org_options['roles'], [
             {'value': get_user_model().Role.TEACHER, 'label': 'Teacher'},
+            {'value': get_user_model().Role.IT_ADMIN, 'label': 'IT Administrator'},
         ])
         self.assertNotIn('organizations', system_options)
         self.assertNotIn('organizations', org_options)

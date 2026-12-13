@@ -22,6 +22,7 @@ from .models import (
     Organization,
     OrganizationSubscription,
     PaymentRecord,
+    ScheduleStation,
     ScheduledOccurrence,
     Subject,
     SystemLog,
@@ -29,6 +30,7 @@ from .models import (
 )
 from .analytics import _percentage, engaged_percentage
 from .billing import check_organization_quota, effective_subscription_status, ensure_organization_subscription
+from .edge_stations import station_is_online
 from .lifecycle import (
     archive_record,
     filter_lifecycle,
@@ -36,7 +38,16 @@ from .lifecycle import (
     invalidate_user_sessions,
     restore_record,
 )
-from .permissions import CanAccessClassManagement, CanManageUsers, IsOrganizationAdmin, IsOrganizationUser
+from .permissions import (
+    CanAccessClassManagement,
+    CanAccessConfigurationLookup,
+    CanAccessInfrastructure,
+    CanManageInfrastructure,
+    CanManageUsers,
+    IsOrganizationAdmin,
+    IsOrganizationMember,
+    IsOrganizationUser,
+)
 from .pagination import StandardResultsSetPagination, paginated_response
 from .session_access import meeting_context, sessions_for_user
 from .system_logs import LOG_CATEGORIES, filter_logs_by_category, system_logs_csv_content
@@ -257,7 +268,7 @@ def _log_activity(request, activity):
 
 
 class SystemLogMixin:
-    permission_classes = [IsOrganizationUser]
+    permission_classes = [IsOrganizationMember]
 
     def get_filtered_logs(self):
         logs = SystemLog.objects.select_related(
@@ -332,7 +343,7 @@ class UserManagementMixin:
         else:
             users = users.filter(
                 organization=self.request.user.organization,
-                role=User.Role.TEACHER,
+                role__in=(User.Role.TEACHER, User.Role.IT_ADMIN),
             )
         search = self.request.query_params.get('search', '').strip()
         if search:
@@ -520,7 +531,10 @@ class UserOptionsView(APIView):
         roles = (
             [(User.Role.ORG_ADMIN, User.Role.ORG_ADMIN.label)]
             if request.user.role == User.Role.SYSTEM_ADMIN
-            else [(User.Role.TEACHER, User.Role.TEACHER.label)]
+            else [
+                (User.Role.TEACHER, User.Role.TEACHER.label),
+                (User.Role.IT_ADMIN, User.Role.IT_ADMIN.label),
+            ]
         )
 
         return Response({
@@ -548,11 +562,13 @@ def _selected_first(queryset, selected, *ordering):
 
 
 class ConfigurationLookupView(APIView):
-    permission_classes = [CanManageUsers]
+    permission_classes = [CanAccessConfigurationLookup]
 
     def get(self, request):
         kind = request.query_params.get('kind', '').strip()
         if request.user.role == User.Role.SYSTEM_ADMIN and kind != 'organizations':
+            return Response(status=status.HTTP_403_FORBIDDEN)
+        if request.user.role == User.Role.IT_ADMIN and kind != 'classrooms':
             return Response(status=status.HTTP_403_FORBIDDEN)
         search = request.query_params.get('search', '').strip()
         selected = request.query_params.get('selected', '').strip() if not search else ''
@@ -585,7 +601,7 @@ class ConfigurationLookupView(APIView):
                 organization__archived_at__isnull=True,
                 archived_at__isnull=True,
             ).select_related('organization').prefetch_related('cameras')
-            if request.user.role == User.Role.ORG_ADMIN:
+            if request.user.role in (User.Role.ORG_ADMIN, User.Role.IT_ADMIN):
                 queryset = queryset.filter(organization=request.user.organization)
             if organization.isdigit():
                 queryset = queryset.filter(organization_id=int(organization))
@@ -700,7 +716,7 @@ CAMERA_ORDERING_MAP = {
 
 
 class ClassroomMixin:
-    permission_classes = [CanAccessClassManagement]
+    permission_classes = [CanAccessInfrastructure]
     serializer_class = ClassroomSerializer
     pagination_class = StandardResultsSetPagination
 
@@ -720,7 +736,7 @@ class ClassroomMixin:
             ),
         )
         user = self.request.user
-        if user.role == User.Role.ORG_ADMIN:
+        if user.role in (User.Role.ORG_ADMIN, User.Role.IT_ADMIN):
             classrooms = classrooms.filter(organization=user.organization)
         elif user.role == User.Role.TEACHER:
             classrooms = classrooms.filter(subjects__teacher=user).distinct()
@@ -967,7 +983,7 @@ class SubjectRestoreView(SubjectMixin, generics.GenericAPIView):
 
 
 class ClassManagementOptionsView(APIView):
-    permission_classes = [CanAccessClassManagement]
+    permission_classes = [CanAccessInfrastructure]
 
     def get(self, request):
         classrooms = Classroom.objects.filter(
@@ -988,6 +1004,10 @@ class ClassManagementOptionsView(APIView):
         if request.user.role == User.Role.ORG_ADMIN:
             classrooms = classrooms.filter(organization=request.user.organization)
             subjects = subjects.filter(classroom__organization=request.user.organization)
+            cameras = cameras.filter(classroom__organization=request.user.organization)
+        elif request.user.role == User.Role.IT_ADMIN:
+            classrooms = classrooms.filter(organization=request.user.organization)
+            subjects = subjects.none()
             cameras = cameras.filter(classroom__organization=request.user.organization)
         elif request.user.role == User.Role.TEACHER:
             classrooms = classrooms.filter(subjects__teacher=request.user).distinct()
@@ -1013,7 +1033,7 @@ class ClassManagementOptionsView(APIView):
 
 
 class ClassManagementQuickSetupView(APIView):
-    permission_classes = [CanAccessClassManagement]
+    permission_classes = [CanManageInfrastructure]
 
     @staticmethod
     def _nested_save(serializer_class, data, request, field, index=None):
@@ -1030,6 +1050,11 @@ class ClassManagementQuickSetupView(APIView):
         input_serializer = ClassManagementQuickSetupSerializer(data=request.data)
         input_serializer.is_valid(raise_exception=True)
         setup = input_serializer.validated_data
+        if request.user.role == User.Role.IT_ADMIN and setup.get('subject'):
+            return Response(
+                {'detail': 'IT Administrators can only configure classrooms and cameras in Quick Setup.'},
+                status=status.HTTP_403_FORBIDDEN,
+            )
 
         if 'classroom_id' in setup:
             classrooms = Classroom.objects.filter(
@@ -1037,7 +1062,7 @@ class ClassManagementQuickSetupView(APIView):
                 organization__archived_at__isnull=True,
                 organization__status=Organization.Status.ACTIVE,
             ).select_related('organization')
-            if request.user.role == User.Role.ORG_ADMIN:
+            if request.user.role in (User.Role.ORG_ADMIN, User.Role.IT_ADMIN):
                 classrooms = classrooms.filter(organization=request.user.organization)
             classroom = classrooms.filter(pk=setup['classroom_id']).first()
             if classroom is None:
@@ -1101,7 +1126,7 @@ class ClassManagementQuickSetupView(APIView):
 
 
 class CameraMixin:
-    permission_classes = [CanAccessClassManagement]
+    permission_classes = [CanAccessInfrastructure]
     serializer_class = CameraSerializer
     pagination_class = StandardResultsSetPagination
 
@@ -1110,7 +1135,7 @@ class CameraMixin:
             'classroom', 'classroom__organization',
         ).order_by('classroom__room_code', 'position')
         user = self.request.user
-        if user.role == User.Role.ORG_ADMIN:
+        if user.role in (User.Role.ORG_ADMIN, User.Role.IT_ADMIN):
             cameras = cameras.filter(classroom__organization=user.organization)
         elif user.role == User.Role.TEACHER:
             cameras = cameras.filter(classroom__subjects__teacher=user).distinct()
@@ -1296,6 +1321,30 @@ class DashboardSummaryView(APIView):
                     'suspended_subscriptions': sum(1 for item in statuses if item == 'suspended'),
                     'pending_invoices': pending_invoices,
                     'collected_this_month_php': f'{collected_month:.2f}',
+                },
+            })
+
+        if user.role == User.Role.IT_ADMIN:
+            classrooms = Classroom.objects.filter(
+                organization=user.organization,
+                archived_at__isnull=True,
+            )
+            cameras = Camera.objects.filter(
+                classroom__organization=user.organization,
+                archived_at__isnull=True,
+                classroom__archived_at__isnull=True,
+            )
+            stations = list(ScheduleStation.objects.filter(organization=user.organization))
+            return Response({
+                'it_summary': {
+                    'classrooms': classrooms.count(),
+                    'rooms_with_cameras': classrooms.filter(cameras__archived_at__isnull=True).distinct().count(),
+                    'cameras': cameras.count(),
+                    'cameras_with_ip': cameras.filter(ip_address__isnull=False).count(),
+                    'edge_stations': len(stations),
+                    'edge_stations_online': sum(
+                        1 for station in stations if station.is_active and station_is_online(station)
+                    ),
                 },
             })
 

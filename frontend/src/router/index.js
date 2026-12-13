@@ -32,10 +32,10 @@ export const router = createRouter({
     { path: '/dashboard',  component: DashboardView },
     { path: '/session',    component: SessionView, meta: { roles: ['org_admin', 'teacher'] } },
     { path: '/analytics',  component: AnalyticsView, meta: { roles: ['org_admin', 'teacher'] } },
-    { path: '/classes',    component: ClassesView, meta: { roles: ['org_admin', 'teacher'] } },
+    { path: '/classes',    component: ClassesView, meta: { roles: ['org_admin', 'it_admin', 'teacher'] } },
     { path: '/students',   redirect: '/classes' },
     { path: '/reports',    component: ReportsView, meta: { roles: ['org_admin', 'teacher'] } },
-    { path: '/logs',       component: SystemLogsView, meta: { roles: ['org_admin', 'teacher'] } },
+    { path: '/logs',       component: SystemLogsView, meta: { roles: ['org_admin', 'it_admin', 'teacher'] } },
     { path: '/settings',   component: SettingsView },
     {
       path: '/users',

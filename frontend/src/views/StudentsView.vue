@@ -72,13 +72,18 @@ const inlineIpValue = ref('')
 const inlineIpSaving = ref(false)
 const inlineIpError = ref('')
 const togglingCameraId = ref(null)
-const canManage = computed(() => ['system_admin', 'org_admin'].includes(currentUser.value?.role))
+const isItAdmin = computed(() => currentUser.value?.role === 'it_admin')
+const canManage = computed(() => ['system_admin', 'org_admin', 'it_admin'].includes(currentUser.value?.role))
+const canManageSubjects = computed(() => ['system_admin', 'org_admin'].includes(currentUser.value?.role))
 const isSystemAdmin = computed(() => currentUser.value?.role === 'system_admin')
 const canSchedule = computed(() => currentUser.value?.role === 'org_admin')
+const canManageStations = computed(() => ['org_admin', 'it_admin'].includes(currentUser.value?.role))
 const isTeacher = computed(() => currentUser.value?.role === 'teacher')
 const activeSection = ref(defaultClassSection({
   canManage: canManage.value,
   canSchedule: canSchedule.value,
+  canManageSubjects: canManageSubjects.value,
+  canManageStations: canManageStations.value,
   requestedSection: typeof route.query.section === 'string' ? route.query.section : '',
 }))
 const modal = ref(null)
@@ -108,6 +113,8 @@ const quickForm = reactive({
 const sections = computed(() => orderedClassSections({
   canManage: canManage.value,
   canSchedule: canSchedule.value,
+  canManageSubjects: canManageSubjects.value,
+  canManageStations: canManageStations.value,
   counts: {
     classrooms: classroomCount.value,
     cameras: cameraCount.value,
@@ -129,21 +136,23 @@ const setupSteps = computed(() => [
     done: cameraCount.value > 0,
     note: cameraCount.value > 0 ? `${cameraCount.value} configured` : 'Assign room IPs',
   },
-  {
-    step: 3,
-    section: 'subjects',
-    label: canSchedule.value ? 'Subjects or Schedule' : 'Subjects',
-    done: subjectCount.value > 0,
-    note: subjectCount.value > 0 ? `${subjectCount.value} assigned` : 'Assign teachers',
-  },
-  ...(canSchedule.value
+  ...(canManageSubjects.value
     ? [{
-        step: 4,
+        step: 3,
+        section: 'subjects',
+        label: canSchedule.value ? 'Subjects or Schedule' : 'Subjects',
+        done: subjectCount.value > 0,
+        note: subjectCount.value > 0 ? `${subjectCount.value} assigned` : 'Assign teachers',
+      }]
+    : []),
+  ...(canManageStations.value
+    ? [{
+        step: canManageSubjects.value ? 4 : 3,
         section: 'stations',
         label: 'Edge Stations',
         done: false,
-        optional: true,
-        note: 'Optional for local mode',
+        optional: canManageSubjects.value,
+        note: canManageSubjects.value ? 'Optional for local mode' : 'Register classroom nodes',
       }]
     : []),
 ])
@@ -191,14 +200,14 @@ watch(() => route.query.search, (value) => {
 watch(() => route.query.section, (value) => {
   if (sections.value.some(section => section.id === value)) activeSection.value = value
 })
-watch(canSchedule, value => {
-  if (!value && ['schedule', 'stations'].includes(activeSection.value)) {
-    selectSection(canManage.value ? 'classrooms' : 'subjects')
-  }
-}, { immediate: true })
-watch(canManage, value => {
-  if (!value && ['classrooms', 'cameras'].includes(activeSection.value)) {
-    selectSection('subjects')
+watch(sections, (allowedSections) => {
+  if (!allowedSections.some((section) => section.id === activeSection.value)) {
+    selectSection(defaultClassSection({
+      canManage: canManage.value,
+      canSchedule: canSchedule.value,
+      canManageSubjects: canManageSubjects.value,
+      canManageStations: canManageStations.value,
+    }))
   }
 }, { immediate: true })
 watch(() => quickForm.mode, resetQuickCameras)
@@ -339,7 +348,7 @@ function openQuickSetup() {
     room_code: '',
     building: '',
     capacity: '',
-    include_subject: true,
+    include_subject: canManageSubjects.value,
     subject_code: '',
     subject_name: '',
     teacher: '',
@@ -601,11 +610,11 @@ async function loadPage() {
     }
     const [classroomData, subjectData, cameraData, optionData, roomChoices, teacherChoices] = await Promise.all([
       fetchClassrooms(buildClassroomQuery(classroomPage.value)),
-      fetchSubjects(buildSubjectQuery(subjectPage.value)),
+      canManageSubjects.value ? fetchSubjects(buildSubjectQuery(subjectPage.value)) : Promise.resolve({ results: [], count: 0 }),
       fetchCameras(buildCameraQuery(cameraPage.value)),
       fetchClassManagementOptions(),
       loadAllFilterOptions('classrooms'),
-      loadAllFilterOptions('teachers'),
+      canManageSubjects.value ? loadAllFilterOptions('teachers') : Promise.resolve([]),
     ])
     classrooms.value = classroomData.results
     classroomCount.value = classroomData.count
@@ -721,9 +730,10 @@ async function saveQuickSetup() {
     camera_name: camera.camera_name.trim() || generatedCameraName(camera),
     ip_address: camera.ip_address || null,
   }))
+  const includeSubject = canManageSubjects.value && quickForm.include_subject
   const payload = {
     cameras: selectedCameras,
-    subject: quickForm.include_subject ? {
+    subject: includeSubject ? {
       subject_code: quickForm.subject_code,
       subject_name: quickForm.subject_name,
       teacher: Number(quickForm.teacher),
@@ -745,7 +755,7 @@ async function saveQuickSetup() {
     const roomSummary = quickForm.mode === 'existing'
       ? (quickClassroomDetails.value?.room_code || 'selected classroom')
       : quickForm.room_code
-    const subjectSummary = quickForm.include_subject && quickForm.subject_code
+    const subjectSummary = includeSubject && quickForm.subject_code
       ? ` and subject ${quickForm.subject_code}`
       : ''
     modal.value = null
@@ -770,7 +780,7 @@ async function refreshClassManagementOptions() {
   const [optionData, roomChoices, teacherChoices] = await Promise.all([
     fetchClassManagementOptions(),
     loadAllFilterOptions('classrooms'),
-    loadAllFilterOptions('teachers'),
+    canManageSubjects.value ? loadAllFilterOptions('teachers') : Promise.resolve([]),
   ])
   options.value = optionData
   filterClassrooms.value = roomChoices
@@ -827,7 +837,11 @@ watch([search, lifecycleFilter], () => {
     subjectPage.value = 1
     cameraPage.value = 1
     const tasks = canManage.value
-      ? [refreshClassroomCounts(), refreshSubjectPage(), refreshCameraPage()]
+      ? [
+          refreshClassroomCounts(),
+          ...(canManageSubjects.value ? [refreshSubjectPage()] : []),
+          refreshCameraPage(),
+        ]
       : [refreshSubjectPage()]
     Promise.all(tasks).catch((error) => {
       pageError.value = error.message
@@ -853,7 +867,7 @@ watch(
 watch(
   () => [subjectFilters.classroom, subjectFilters.teacher],
   () => {
-    if (!canManage.value) return
+    if (!canManageSubjects.value) return
     subjectPage.value = 1
     refreshSubjectPage(1).catch((error) => { pageError.value = error.message })
   },
@@ -964,12 +978,12 @@ onUnmounted(() => clearTimeout(classroomSearchTimer))
 </script>
 
 <template>
-  <AppLayout page-title="Classes">
+  <AppLayout :page-title="isItAdmin ? 'Infrastructure' : 'Classes'">
     <div class="classes-page max-w-7xl mx-auto space-y-6">
       <section class="app-page-hero classes-hero page-card">
         <div class="classes-hero-copy">
-          <h1>Classes</h1>
-          <p>{{ canManage ? 'Set up classrooms, cameras, subjects, schedules, and edge stations.' : 'View your assigned subjects and weekly teaching schedule.' }}</p>
+          <h1>{{ isItAdmin ? 'Infrastructure' : 'Classes' }}</h1>
+          <p>{{ isItAdmin ? 'Set up classrooms, cameras, and edge stations for your organization.' : canManage ? 'Set up classrooms, cameras, subjects, schedules, and edge stations.' : 'View your assigned subjects and weekly teaching schedule.' }}</p>
           <button v-if="canManage" type="button" class="btn-primary justify-center disabled:opacity-50" :disabled="lifecycleFilter !== 'active'" @click="openQuickSetup">Quick Setup</button>
         </div>
         <img src="/illustrations/classes-hero.webp" width="960" height="640" alt="" aria-hidden="true" class="classes-hero-art">
@@ -978,7 +992,7 @@ onUnmounted(() => clearTimeout(classroomSearchTimer))
       <nav v-if="canManage && lifecycleFilter === 'active'" class="classes-setup-guide page-card" aria-label="Classroom setup flow">
         <div class="classes-setup-guide-heading">
           <h2>Setup order</h2>
-          <p>Configure rooms first, assign cameras, then add on-demand subjects or a term schedule.</p>
+          <p>{{ isItAdmin ? 'Configure classrooms first, assign camera IPs, then register edge stations.' : 'Configure rooms first, assign cameras, then add on-demand subjects or a term schedule.' }}</p>
         </div>
         <ol class="classes-setup-steps">
           <li v-for="item in setupSteps" :key="item.section">
@@ -1007,9 +1021,9 @@ onUnmounted(() => clearTimeout(classroomSearchTimer))
         <button type="button" class="text-xs font-semibold underline flex-shrink-0" @click="pageSuccess = ''">Dismiss</button>
       </div>
 
-      <div v-if="canManage && !['schedule', 'stations'].includes(activeSection)" class="classes-stats grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+      <div v-if="canManage && !['schedule', 'stations'].includes(activeSection)" class="classes-stats grid grid-cols-1 sm:grid-cols-2 gap-4" :class="canManageSubjects ? 'lg:grid-cols-4' : 'lg:grid-cols-3'">
         <div class="stat-card classes-stat-card"><span class="classes-stat-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M3 21h18M5 21V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2v16M9 7h2m2 0h2M9 11h2m2 0h2M9 15h6" /></svg></span><div><p>Classrooms</p><strong class="text-right">{{ classroomCount }}</strong><small>{{ lifecycleFilter === 'archived' ? 'Archived rooms' : lifecycleFilter === 'all' ? 'All classroom records' : 'Active classrooms' }}</small></div></div>
-        <div class="stat-card classes-stat-card"><span class="classes-stat-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M4 5.5A2.5 2.5 0 0 1 6.5 3H11v16H6.5A2.5 2.5 0 0 0 4 21.5v-16Zm16 0A2.5 2.5 0 0 0 17.5 3H13v16h4.5a2.5 2.5 0 0 1 2.5 2.5v-16Z" /></svg></span><div><p>Subjects</p><strong class="text-right">{{ subjectCount }}</strong><small>{{ lifecycleFilter === 'archived' ? 'Archived subjects' : lifecycleFilter === 'all' ? 'All subject records' : 'Active subjects' }}</small></div></div>
+        <div v-if="canManageSubjects" class="stat-card classes-stat-card"><span class="classes-stat-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M4 5.5A2.5 2.5 0 0 1 6.5 3H11v16H6.5A2.5 2.5 0 0 0 4 21.5v-16Zm16 0A2.5 2.5 0 0 0 17.5 3H13v16h4.5a2.5 2.5 0 0 1 2.5 2.5v-16Z" /></svg></span><div><p>Subjects</p><strong class="text-right">{{ subjectCount }}</strong><small>{{ lifecycleFilter === 'archived' ? 'Archived subjects' : lifecycleFilter === 'all' ? 'All subject records' : 'Active subjects' }}</small></div></div>
         <div class="stat-card classes-stat-card"><span class="classes-stat-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M4 20v-7h16v7M7 13V8h10v5M8 20v-3m8 3v-3M7 4h10" /></svg></span><div><p>Seats</p><strong class="text-right">{{ totalCapacity }}</strong><small>Combined room capacity</small></div></div>
         <div class="stat-card classes-stat-card"><span class="classes-stat-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="3" y="6" width="13" height="12" rx="2" /><path d="m16 10 5-3v10l-5-3" /></svg></span><div><p>Cameras</p><strong class="text-right">{{ cameraCount }}</strong><small>Configured sources</small></div></div>
       </div>
@@ -1023,7 +1037,7 @@ onUnmounted(() => clearTimeout(classroomSearchTimer))
         </div>
 
         <ClassSchedulePanel v-if="activeSection === 'schedule' && canSchedule" />
-        <EdgeStationsPanel v-if="activeSection === 'stations' && canSchedule" :classrooms="classrooms" />
+        <EdgeStationsPanel v-if="activeSection === 'stations' && canManageStations" :classrooms="classrooms" />
         <TeacherSchedulePanel v-if="activeSection === 'my_schedule' && isTeacher" @go-subjects="selectSection('subjects')" />
 
         <section v-if="activeSection === 'subjects'" id="subjects-panel" class="classes-panel overflow-hidden" role="tabpanel" aria-labelledby="subjects-tab subjects-title">
@@ -1138,7 +1152,7 @@ onUnmounted(() => clearTimeout(classroomSearchTimer))
           <div class="classes-panel-heading classes-panel-header">
             <div>
               <h2 id="classrooms-title" class="font-bold text-gray-900">Classrooms</h2>
-              <p class="text-xs text-gray-500 mt-1">Create rooms, track readiness, and click a room’s camera or subject count to inspect its linked records.</p>
+              <p class="text-xs text-gray-500 mt-1">{{ canManageSubjects ? 'Create rooms, track readiness, and click a room’s camera or subject count to inspect its linked records.' : 'Create rooms, track camera readiness, and click a room’s camera count to inspect its linked cameras.' }}</p>
             </div>
             <div class="classes-panel-actions">
               <span class="classes-count-pill">{{ classroomCount }} {{ classroomCount === 1 ? 'room' : 'rooms' }}</span>
@@ -1160,7 +1174,7 @@ onUnmounted(() => clearTimeout(classroomSearchTimer))
                 <option value="">All readiness</option>
                 <option value="ready">Ready</option>
                 <option value="camera">Needs camera</option>
-                <option value="subject">Needs subject</option>
+                <option v-if="canManageSubjects" value="subject">Needs subject</option>
                 <option value="setup">Needs setup</option>
               </select>
             </label>
@@ -1183,7 +1197,7 @@ onUnmounted(() => clearTimeout(classroomSearchTimer))
                   <th class="px-5 py-3" :aria-sort="sortDirection(classroomFilters.ordering, 'capacity')">
                     <button type="button" class="classes-sort-btn" :class="{ active: sortDirection(classroomFilters.ordering, 'capacity') !== 'none' }" @click="toggleClassroomSort('capacity')">Capacity <span aria-hidden="true">{{ sortArrow(classroomFilters.ordering, 'capacity') }}</span></button>
                   </th>
-                  <th class="px-5 py-3" :aria-sort="sortDirection(classroomFilters.ordering, 'subject_count')">
+                  <th v-if="canManageSubjects" class="px-5 py-3" :aria-sort="sortDirection(classroomFilters.ordering, 'subject_count')">
                     <button type="button" class="classes-sort-btn" :class="{ active: sortDirection(classroomFilters.ordering, 'subject_count') !== 'none' }" @click="toggleClassroomSort('subject_count')">Subjects <span aria-hidden="true">{{ sortArrow(classroomFilters.ordering, 'subject_count') }}</span></button>
                   </th>
                   <th class="px-5 py-3" :aria-sort="sortDirection(classroomFilters.ordering, 'camera_count')">
@@ -1199,7 +1213,7 @@ onUnmounted(() => clearTimeout(classroomSearchTimer))
                   <td data-label="Room" data-primary class="px-5 py-4 font-semibold text-gray-900">{{ classroom.room_code }} <span v-if="classroom.is_archived" class="ml-2 rounded bg-gray-100 px-2 py-1 text-xs text-gray-600">Archived</span></td>
                   <td data-label="Building" class="px-5 py-4 text-gray-600">{{ classroom.building || '—' }}</td>
                   <td data-label="Capacity" class="px-5 py-4 tabular-nums text-gray-600">{{ classroom.capacity || '—' }}</td>
-                  <td data-label="Subjects" class="px-5 py-4">
+                  <td v-if="canManageSubjects" data-label="Subjects" class="px-5 py-4">
                     <button type="button" class="classes-jump-pill" :title="`View subjects in ${classroom.room_code}`" @click="jumpToRoomSubjects(classroom)">{{ classroom.subject_count }} {{ classroom.subject_count === 1 ? 'subject' : 'subjects' }}</button>
                   </td>
                   <td data-label="Cameras" class="px-5 py-4">
@@ -1209,7 +1223,7 @@ onUnmounted(() => clearTimeout(classroomSearchTimer))
                     <span class="inline-flex rounded-full px-2.5 py-1 text-xs font-semibold" :class="classroomReadiness(classroom).badgeClass">{{ classroomReadiness(classroom).label }}</span>
                   </td>
                   <td v-if="isSystemAdmin" data-label="Organization" class="px-5 py-4 text-gray-600">{{ classroom.organization_name }}</td>
-                  <td v-if="canManage" data-label="Actions" data-actions class="px-5 py-4"><div class="platform-row-actions"><button v-if="!classroom.is_archived" type="button" class="platform-action-button" @click="openCameraCreate(classroom)">+ Camera</button><button v-if="!classroom.is_archived" type="button" class="platform-action-button" @click="openSubjectCreate(classroom)">+ Subject</button><button v-if="!classroom.is_archived" type="button" class="platform-action-button" @click="openClassroomEdit(classroom)">Edit</button><button v-if="!classroom.is_archived" type="button" class="platform-action-button is-alert" @click="removeClassroom(classroom)">Archive</button><button v-else type="button" class="platform-action-button" @click="restoreArchivedClassroom(classroom)">Restore</button></div></td>
+                  <td v-if="canManage" data-label="Actions" data-actions class="px-5 py-4"><div class="platform-row-actions"><button v-if="!classroom.is_archived" type="button" class="platform-action-button" @click="openCameraCreate(classroom)">+ Camera</button><button v-if="canManageSubjects && !classroom.is_archived" type="button" class="platform-action-button" @click="openSubjectCreate(classroom)">+ Subject</button><button v-if="!classroom.is_archived" type="button" class="platform-action-button" @click="openClassroomEdit(classroom)">Edit</button><button v-if="!classroom.is_archived" type="button" class="platform-action-button is-alert" @click="removeClassroom(classroom)">Archive</button><button v-else type="button" class="platform-action-button" @click="restoreArchivedClassroom(classroom)">Restore</button></div></td>
                 </tr>
               </tbody>
             </table>
@@ -1366,7 +1380,7 @@ onUnmounted(() => clearTimeout(classroomSearchTimer))
     >
       <form v-if="modal === 'quick'" @submit.prevent="saveQuickSetup">
         <div class="sticky top-0 z-10 flex items-center justify-between border-b bg-white px-6 py-4">
-          <div><h2 id="quick-setup-title" class="text-lg font-bold text-gray-900">Quick Classroom Setup</h2><p id="quick-setup-description" class="mt-0.5 text-xs text-gray-500">Configure the room, cameras, and first subject in one save.</p></div>
+          <div><h2 id="quick-setup-title" class="text-lg font-bold text-gray-900">Quick Classroom Setup</h2><p id="quick-setup-description" class="mt-0.5 text-xs text-gray-500">{{ canManageSubjects ? 'Configure the room, cameras, and first subject in one save.' : 'Configure the classroom and its cameras in one save.' }}</p></div>
           <button type="button" class="text-gray-400" aria-label="Close quick setup" @click="closeModal">✕</button>
         </div>
 
@@ -1422,7 +1436,7 @@ onUnmounted(() => clearTimeout(classroomSearchTimer))
             <span v-if="nestedError('cameras')" class="mt-2 block text-xs text-red-600">{{ nestedError('cameras') }}</span>
           </section>
 
-          <section class="border-t border-gray-200 pt-6">
+          <section v-if="canManageSubjects" class="border-t border-gray-200 pt-6">
             <div class="flex items-center justify-between gap-4">
               <div><div class="flex items-center gap-3"><span class="flex h-7 w-7 items-center justify-center rounded-full bg-violet-100 text-xs font-bold text-violet-700">3</span><h3 class="font-bold text-gray-900">First subject</h3></div><p class="ml-10 mt-1 text-xs text-gray-500">Optional—you can add more subjects later.</p></div>
               <label class="flex items-center gap-2 text-sm font-medium text-gray-700"><input v-model="quickForm.include_subject" type="checkbox" class="h-4 w-4 rounded border-gray-300 text-indigo-600">Add subject</label>
@@ -1440,13 +1454,13 @@ onUnmounted(() => clearTimeout(classroomSearchTimer))
           <div class="app-review-summary" aria-label="Quick setup summary">
             <span><span class="app-review-summary-label">Classroom:</span> <strong>{{ quickForm.mode === 'existing' ? (quickClassroomDetails?.room_code || 'Select classroom') : (quickForm.room_code || 'New room') }}</strong></span>
             <span><span class="app-review-summary-label">Cameras:</span> <strong>{{ quickSelectedCameras.length ? quickSelectedCameras.map(c => c.label).join(', ') : 'None selected' }}</strong></span>
-            <span v-if="quickForm.include_subject"><span class="app-review-summary-label">Subject:</span> <strong>{{ quickForm.subject_code || 'Pending code' }}</strong></span>
+            <span v-if="canManageSubjects && quickForm.include_subject"><span class="app-review-summary-label">Subject:</span> <strong>{{ quickForm.subject_code || 'Pending code' }}</strong></span>
           </div>
         </div>
 
         <div class="sticky bottom-0 flex flex-wrap items-center justify-between gap-3 border-t bg-white px-6 py-4">
           <p class="text-xs text-gray-500">
-            {{ quickSelectedCameras.length ? `${quickSelectedCameras.length} camera(s) ready to save${quickForm.include_subject ? ' · 1 subject' : ''}` : 'Select at least one camera position to complete setup.' }}
+            {{ quickSelectedCameras.length ? `${quickSelectedCameras.length} camera(s) ready to save${canManageSubjects && quickForm.include_subject ? ' · 1 subject' : ''}` : 'Select at least one camera position to complete setup.' }}
           </p>
           <div class="flex gap-3"><button type="button" class="rounded-xl border px-5 py-2.5 text-sm font-semibold" @click="closeModal">Cancel</button><button class="btn-primary" :disabled="saving || !quickSelectedCameras.length">{{ saving ? 'Saving everything…' : 'Complete Setup' }}</button></div>
         </div>

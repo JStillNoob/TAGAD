@@ -419,13 +419,18 @@ class ManagedUserWriteSerializer(serializers.ModelSerializer):
             errors['status'] = 'End this user’s active classroom session before deactivating the account.'
 
         if request_user.role == User.Role.ORG_ADMIN:
-            if 'role' in attrs and role != User.Role.TEACHER:
-                errors['role'] = 'Organization Administrators can only manage Teachers.'
+            allowed_org_roles = (User.Role.TEACHER, User.Role.IT_ADMIN)
+            if 'role' in attrs and role not in allowed_org_roles:
+                errors['role'] = 'Organization Administrators can only manage Teachers and IT Administrators.'
             if 'organization' in attrs and organization != request_user.organization:
                 errors['organization'] = 'You can only assign users to your organization.'
-            attrs['role'] = User.Role.TEACHER
+            if 'role' not in attrs and self.instance is None:
+                role = User.Role.TEACHER
+                attrs['role'] = role
+            elif role not in allowed_org_roles:
+                role = User.Role.TEACHER
+                attrs['role'] = role
             attrs['organization'] = request_user.organization
-            role = User.Role.TEACHER
             organization = request_user.organization
 
         if request_user.role == User.Role.SYSTEM_ADMIN and role != User.Role.ORG_ADMIN:
@@ -560,7 +565,7 @@ class ClassroomSerializer(serializers.ModelSerializer):
             'organization',
             self.instance.organization if self.instance else None,
         )
-        if request_user.role == User.Role.ORG_ADMIN:
+        if request_user.role in (User.Role.ORG_ADMIN, User.Role.IT_ADMIN):
             if organization and organization != request_user.organization:
                 raise serializers.ValidationError({
                     'organization': 'You can only manage classrooms in your organization.',
@@ -924,7 +929,7 @@ class CameraSerializer(serializers.ModelSerializer):
         ):
             errors['classroom'] = 'Select a classroom from an active organization.'
         elif (
-            request_user.role == User.Role.ORG_ADMIN
+            request_user.role in (User.Role.ORG_ADMIN, User.Role.IT_ADMIN)
             and classroom.organization_id != request_user.organization_id
         ):
             errors['classroom'] = 'You can only manage cameras in your organization.'

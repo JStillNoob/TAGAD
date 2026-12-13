@@ -228,7 +228,7 @@ onUnmounted(() => {
       <section class="app-page-hero platform-management-hero page-card">
         <div class="platform-management-hero-copy">
           <h1>{{ isSystemAdmin ? 'Organization Administrators' : 'User Management' }}</h1>
-          <p>{{ isSystemAdmin ? 'Assign an administrator to each organization.' : 'Manage teachers in your organization.' }}</p>
+          <p>{{ isSystemAdmin ? 'Assign an administrator to each organization.' : 'Manage teachers and IT administrators in your organization.' }}</p>
           <button type="button" class="btn-primary disabled:cursor-not-allowed disabled:opacity-60" :disabled="loading" @click="openCreate">
             <span class="text-xl leading-none" aria-hidden="true">+</span> {{ isSystemAdmin ? 'Add Organization Admin' : 'Add User' }}
           </button>
@@ -246,7 +246,7 @@ onUnmounted(() => {
       </div>
 
       <section class="platform-data-panel page-card" aria-label="Users">
-        <div class="platform-filter-panel" :class="isSystemAdmin ? 'platform-admin-filters' : 'platform-organization-filters'" role="group" aria-label="User filters">
+        <div class="platform-filter-panel" :class="isSystemAdmin || options.roles.length > 1 ? 'platform-admin-filters' : 'platform-organization-filters'" role="group" aria-label="User filters">
           <label class="platform-filter-field">
             <span>Search</span>
             <span class="platform-search-field">
@@ -254,7 +254,7 @@ onUnmounted(() => {
               <input v-model="search" type="search" placeholder="Search name, username, or email…" />
             </span>
           </label>
-          <label v-if="isSystemAdmin" class="platform-filter-field">
+          <label v-if="isSystemAdmin || options.roles.length > 1" class="platform-filter-field">
             <span>Role</span>
             <select v-model="roleFilter">
               <option value="">All roles</option>

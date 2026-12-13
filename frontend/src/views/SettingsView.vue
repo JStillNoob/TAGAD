@@ -18,6 +18,9 @@ const passwordPending = ref(false)
 const profileMessage = ref('')
 const organizationMessage = ref('')
 const passwordMessage = ref('')
+const profileError = ref('')
+const organizationError = ref('')
+const passwordError = ref('')
 const profileErrors = ref({})
 const organizationErrors = ref({})
 const passwordErrors = ref({})
@@ -94,6 +97,7 @@ async function loadSettings() {
 function cancelProfile() {
   fillProfileForm()
   profileErrors.value = {}
+  profileError.value = ''
   profileMessage.value = ''
   editingProfile.value = false
 }
@@ -102,6 +106,7 @@ async function saveProfile() {
   if (profilePending.value) return
   profilePending.value = true
   profileErrors.value = {}
+  profileError.value = ''
   profileMessage.value = ''
   try {
     user.value = await updateProfile(profileForm)
@@ -110,6 +115,9 @@ async function saveProfile() {
     editingProfile.value = false
   } catch (error) {
     profileErrors.value = error.fields || {}
+    if (!Object.keys(profileErrors.value).length) {
+      profileError.value = error.message || 'Unable to save profile.'
+    }
     await focusFirstInvalid('profile')
   } finally {
     profilePending.value = false
@@ -119,6 +127,7 @@ async function saveProfile() {
 function cancelOrganization() {
   fillOrganizationForm()
   organizationErrors.value = {}
+  organizationError.value = ''
   organizationMessage.value = ''
   editingOrganization.value = false
 }
@@ -127,6 +136,7 @@ async function saveOrganization() {
   if (organizationPending.value) return
   organizationPending.value = true
   organizationErrors.value = {}
+  organizationError.value = ''
   organizationMessage.value = ''
   try {
     organization.value = await updateOrganization(organizationForm)
@@ -134,6 +144,9 @@ async function saveOrganization() {
     editingOrganization.value = false
   } catch (error) {
     organizationErrors.value = error.fields || {}
+    if (!Object.keys(organizationErrors.value).length) {
+      organizationError.value = error.message || 'Unable to save organization details.'
+    }
     await focusFirstInvalid('organization')
   } finally {
     organizationPending.value = false
@@ -144,6 +157,7 @@ async function savePassword() {
   if (passwordPending.value || !passwordReady.value) return
   passwordPending.value = true
   passwordErrors.value = {}
+  passwordError.value = ''
   passwordMessage.value = ''
   try {
     await changePassword(passwordForm)
@@ -153,6 +167,9 @@ async function savePassword() {
     passwordMessage.value = 'Password changed successfully. You remain signed in.'
   } catch (error) {
     passwordErrors.value = error.fields || {}
+    if (!Object.keys(passwordErrors.value).length) {
+      passwordError.value = error.message || 'Unable to change password.'
+    }
     await focusFirstInvalid('password')
   } finally {
     passwordPending.value = false
@@ -240,6 +257,7 @@ onMounted(loadSettings)
                 <button type="submit" class="btn-primary disabled:opacity-50" :disabled="profilePending">{{ profilePending ? 'Saving…' : 'Save profile' }}</button>
               </div>
             </form>
+            <p v-if="profileError" class="mt-4 rounded-xl border border-red-200 bg-red-50 px-4 py-2.5 text-sm text-red-700" role="alert">{{ profileError }}</p>
             <p v-if="profileMessage" class="mt-4 rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-2.5 text-sm text-emerald-800" role="status" aria-live="polite">{{ profileMessage }}</p>
           </div>
 
@@ -289,6 +307,7 @@ onMounted(loadSettings)
                 <button type="submit" class="btn-primary disabled:opacity-50" :disabled="organizationPending">{{ organizationPending ? 'Saving…' : 'Save organization' }}</button>
               </div>
             </form>
+            <p v-if="organizationError" class="mt-4 rounded-xl border border-red-200 bg-red-50 px-4 py-2.5 text-sm text-red-700" role="alert">{{ organizationError }}</p>
             <p v-if="organizationMessage" class="mt-4 rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-2.5 text-sm text-emerald-800" role="status" aria-live="polite">{{ organizationMessage }}</p>
           </div>
 
@@ -336,6 +355,7 @@ onMounted(loadSettings)
                   <p v-if="passwordDisabledReason" id="password-disabled-hint" class="mt-2 text-xs text-gray-500">
                     {{ passwordDisabledReason }}
                   </p>
+                  <p v-if="passwordError" class="mt-3 rounded-xl border border-red-200 bg-red-50 px-4 py-2.5 text-sm text-red-700" role="alert">{{ passwordError }}</p>
                   <p v-if="passwordMessage" class="mt-3 rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-2.5 text-sm text-emerald-800" role="status" aria-live="polite">{{ passwordMessage }}</p>
                 </div>
               </div>
@@ -358,11 +378,11 @@ onMounted(loadSettings)
           </div>
           <div class="mt-4 rounded-xl border border-[var(--border)] bg-[var(--bg)]/60 p-4 text-xs text-gray-600 space-y-1.5">
             <p class="font-semibold text-gray-900">Account deactivation &amp; data erasure requests</p>
-            <p v-if="user?.role === 'teacher'">
+            <p v-if="user?.role === 'teacher' || user?.role === 'it_admin'">
               To deactivate your account or request deletion of your personal profile under RA 10173, contact your Organization Administrator. Completed classroom analytics remain anonymized and contain no student identities.
             </p>
             <p v-else-if="user?.role === 'org_admin'">
-              You can deactivate teacher accounts in User Management or archive classrooms, presentations, and sessions anytime. For full institutional data deletion under RA 10173, email
+              You can deactivate teacher and IT administrator accounts in User Management or archive classrooms, presentations, and sessions anytime. For full institutional data deletion under RA 10173, email
               <a href="mailto:support@tagad.edu.ph" class="font-semibold text-[var(--primary-dark)] hover:underline">support@tagad.edu.ph</a>.
             </p>
             <p v-else>

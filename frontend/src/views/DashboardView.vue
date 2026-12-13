@@ -27,6 +27,14 @@ const dashboard = ref({
     collected_this_month_php: '0.00',
   },
   counts: { classrooms: 0, subjects: 0, cameras: 0, sessions_today: 0 },
+  it_summary: {
+    classrooms: 0,
+    rooms_with_cameras: 0,
+    cameras: 0,
+    cameras_with_ip: 0,
+    edge_stations: 0,
+    edge_stations_online: 0,
+  },
   teacher_summary: { classes_today: 0, next_class: null, saved_lessons: 0 },
   recent_sessions: [],
   engagement: {
@@ -51,6 +59,7 @@ const displayName = computed(() => {
   return fullName || currentUser.value?.username || 'User'
 })
 const isSystemAdmin = computed(() => currentUser.value?.role === 'system_admin')
+const isItAdmin = computed(() => currentUser.value?.role === 'it_admin')
 const isTeacherRole = computed(() => currentUser.value?.role === 'teacher')
 const isTeacher = computed(() => ['org_admin', 'teacher'].includes(currentUser.value?.role))
 
@@ -107,6 +116,44 @@ const platformCards = computed(() => [
   { icon: 'invoice', label: 'Pending Invoices', value: platformBilling.value.pending_invoices, hint: 'Waiting for admin approval', to: { path: '/plans', query: { tab: 'payments', status: 'pending' } } },
   { icon: 'wallet', label: 'Collected This Month', value: formatPhp(platformBilling.value.collected_this_month_php), hint: `${platformBilling.value.active_subscriptions} active · ${atRiskSubscriptions.value} at risk`, to: '/plans', currency: true },
 ])
+
+const itSummary = computed(() => dashboard.value.it_summary || {
+  classrooms: 0,
+  rooms_with_cameras: 0,
+  cameras: 0,
+  cameras_with_ip: 0,
+  edge_stations: 0,
+  edge_stations_online: 0,
+})
+const itAttentionItems = computed(() => {
+  const items = []
+  const missingCameraRooms = Math.max(0, (itSummary.value.classrooms || 0) - (itSummary.value.rooms_with_cameras || 0))
+  const missingIpCameras = Math.max(0, (itSummary.value.cameras || 0) - (itSummary.value.cameras_with_ip || 0))
+  if (missingCameraRooms > 0) {
+    items.push({
+      label: `${missingCameraRooms} classroom${missingCameraRooms === 1 ? '' : 's'} without cameras`,
+      to: { path: '/classes', query: { section: 'classrooms' } },
+    })
+  }
+  if (missingIpCameras > 0) {
+    items.push({
+      label: `${missingIpCameras} camera${missingIpCameras === 1 ? '' : 's'} missing IP`,
+      to: { path: '/classes', query: { section: 'cameras' } },
+    })
+  }
+  if ((itSummary.value.edge_stations || 0) === 0) {
+    items.push({
+      label: 'No edge stations registered',
+      to: { path: '/classes', query: { section: 'stations' } },
+    })
+  } else if ((itSummary.value.edge_stations_online || 0) === 0) {
+    items.push({
+      label: 'All edge stations offline',
+      to: { path: '/classes', query: { section: 'stations' } },
+    })
+  }
+  return items
+})
 
 const engagementBars = computed(() => {
   const distribution = dashboard.value.engagement.distribution
@@ -443,16 +490,16 @@ onBeforeUnmount(destroyCharts)
       </div>
       <img class="teacher-dashboard-hero-art" src="/illustrations/teacher-hero.webp" width="960" height="640" alt="" aria-hidden="true">
     </div>
-    <div v-else class="app-page-hero flex items-center justify-between gap-4 mb-6" :class="isSystemAdmin ? 'platform-hero' : 'dashboard-hero'">
+    <div v-else class="app-page-hero flex items-center justify-between gap-4 mb-6" :class="(isSystemAdmin || isItAdmin) ? 'platform-hero' : 'dashboard-hero'">
       <div>
         <h1 class="text-xl font-bold text-navy">{{ isSystemAdmin ? 'Platform overview' : `${greeting}, ${displayName}` }}</h1>
-        <p class="text-sm text-gray-400 mt-0.5">{{ isSystemAdmin ? 'Create organizations and assign their administrators, monthly plans, and billing.' : 'Here is the latest data available to your account.' }}</p>
+        <p class="text-sm text-gray-400 mt-0.5">{{ isSystemAdmin ? 'Create organizations and assign their administrators, monthly plans, and billing.' : isItAdmin ? 'Manage classrooms, camera IP addresses, and edge stations for your organization.' : 'Here is the latest data available to your account.' }}</p>
       </div>
-      <img v-if="isSystemAdmin" class="platform-hero-art" src="/illustrations/platform-hero.webp" width="960" height="640" alt="" aria-hidden="true">
-      <RouterLink :to="isSystemAdmin ? '/organizations' : '/session'" class="btn-primary">{{ isSystemAdmin ? 'Manage Organizations' : 'Start New Session' }}</RouterLink>
+      <img v-if="isSystemAdmin || isItAdmin" class="platform-hero-art" :src="isItAdmin ? '/illustrations/classes-hero.webp' : '/illustrations/platform-hero.webp'" width="960" height="640" alt="" aria-hidden="true">
+      <RouterLink :to="isSystemAdmin ? '/organizations' : isItAdmin ? '/classes' : '/session'" class="btn-primary">{{ isSystemAdmin ? 'Manage Organizations' : isItAdmin ? 'Open Infrastructure' : 'Start New Session' }}</RouterLink>
     </div>
 
-    <div v-if="error" class="mb-5 rounded-lg border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700">
+    <div v-if="error" class="mb-5 rounded-lg border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700" role="alert">
       {{ error }}
       <button type="button" class="ml-2 font-semibold underline" @click="loadDashboard">Try again</button>
     </div>
@@ -552,6 +599,98 @@ onBeforeUnmount(destroyCharts)
             </ul>
           </div>
           <span class="platform-link-indicator">Open plans &amp; billing <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14m-6-6 6 6-6 6" /></svg></span>
+        </RouterLink>
+      </div>
+    </template>
+
+    <template v-else-if="isItAdmin">
+      <div v-if="itAttentionItems.length" class="platform-attention-bar mb-6" role="status">
+        <div>
+          <p class="text-sm font-semibold">Needs attention</p>
+          <p class="text-xs text-gray-600">Complete classroom camera IP setup or bring an edge station online.</p>
+        </div>
+        <div class="platform-attention-links">
+          <RouterLink v-for="item in itAttentionItems" :key="item.label" :to="item.to" class="btn-secondary">
+            {{ item.label }} →
+          </RouterLink>
+        </div>
+      </div>
+
+      <div class="platform-stats grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4 mb-6">
+        <RouterLink
+          v-for="card in statCards"
+          :key="card.label"
+          :to="card.to"
+          :aria-label="`Open ${card.label}`"
+          class="platform-stat-card stat-card"
+          :class="{ 'kpi-is-warning': card.icon === 'alert' && Number(card.value) > 0 }"
+        >
+          <span class="platform-stat-icon" aria-hidden="true">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+              <template v-if="card.icon === 'classroom'">
+                <path d="M3 21h18M5 21V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2v16M9 7h2m2 0h2M9 11h2m2 0h2M9 15h6" />
+              </template>
+              <template v-else-if="card.icon === 'camera'">
+                <rect x="3" y="6" width="13" height="12" rx="2" /><path d="m16 10 5-3v10l-5-3" />
+              </template>
+              <template v-else-if="card.icon === 'station'">
+                <rect x="3" y="4" width="18" height="7" rx="2" /><rect x="3" y="13" width="18" height="7" rx="2" /><path d="M7 7.5h.01M7 16.5h.01M11 7.5h6M11 16.5h6" />
+              </template>
+              <template v-else>
+                <path d="M12 9v4m0 4h.01M10.3 3.9 2.6 17.3A2 2 0 0 0 4.3 20h15.4a2 2 0 0 0 1.7-2.7L13.7 3.9a2 2 0 0 0-3.4 0Z" />
+              </template>
+            </svg>
+          </span>
+          <div class="platform-stat-copy">
+            <p class="text-sm font-medium text-gray-500">{{ card.label }}</p>
+            <h3 class="text-3xl font-bold text-navy text-right">{{ card.value }}</h3>
+            <p class="text-xs text-gray-400">{{ card.hint }}</p>
+          </div>
+        </RouterLink>
+      </div>
+
+      <div class="platform-links platform-links-three grid gap-5 lg:grid-cols-3">
+        <RouterLink :to="{ path: '/classes', query: { section: 'classrooms' } }" class="platform-link-card page-card p-6 hover:border-brand transition-colors">
+          <h3 class="text-base font-semibold text-navy">Classrooms</h3>
+          <p class="mt-2 text-sm text-gray-500">Create rooms, set room capacity, and track camera readiness.</p>
+          <div class="platform-link-body">
+            <img src="/illustrations/classes-hero.webp" width="960" height="640" loading="lazy" alt="" aria-hidden="true">
+            <ul>
+              <li v-for="item in ['Add and edit classrooms', 'Set building and seat capacity', 'Track camera readiness per room']" :key="item">
+                <span class="platform-check-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="m5 12 4.5 4.5L19 7" /></svg></span>
+                <span>{{ item }}</span>
+              </li>
+            </ul>
+          </div>
+          <span class="platform-link-indicator">Manage classrooms <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14m-6-6 6 6-6 6" /></svg></span>
+        </RouterLink>
+        <RouterLink :to="{ path: '/classes', query: { section: 'cameras' } }" class="platform-link-card page-card p-6 hover:border-brand transition-colors">
+          <h3 class="text-base font-semibold text-navy">Cameras</h3>
+          <p class="mt-2 text-sm text-gray-500">Assign front, left, and right IP cameras and manage device status.</p>
+          <div class="platform-link-body">
+            <img src="/illustrations/organizations.webp" width="960" height="640" loading="lazy" alt="" aria-hidden="true">
+            <ul>
+              <li v-for="item in ['Assign front, left, and right positions', 'Edit camera IP addresses inline', 'Toggle active or disabled status']" :key="item">
+                <span class="platform-check-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="m5 12 4.5 4.5L19 7" /></svg></span>
+                <span>{{ item }}</span>
+              </li>
+            </ul>
+          </div>
+          <span class="platform-link-indicator">Configure cameras <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14m-6-6 6 6-6 6" /></svg></span>
+        </RouterLink>
+        <RouterLink :to="{ path: '/classes', query: { section: 'stations' } }" class="platform-link-card page-card p-6 hover:border-brand transition-colors">
+          <h3 class="text-base font-semibold text-navy">Edge Stations</h3>
+          <p class="mt-2 text-sm text-gray-500">Register classroom processing nodes, rotate keys, and check status.</p>
+          <div class="platform-link-body">
+            <img src="/illustrations/platform-hero.webp" width="960" height="640" loading="lazy" alt="" aria-hidden="true">
+            <ul>
+              <li v-for="item in [`${itSummary.edge_stations} registered · ${itSummary.edge_stations_online} online`, 'Copy setup command & rotate keys', 'Assign stations to classrooms']" :key="item">
+                <span class="platform-check-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="m5 12 4.5 4.5L19 7" /></svg></span>
+                <span>{{ item }}</span>
+              </li>
+            </ul>
+          </div>
+          <span class="platform-link-indicator">Open edge stations <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14m-6-6 6 6-6 6" /></svg></span>
         </RouterLink>
       </div>
     </template>

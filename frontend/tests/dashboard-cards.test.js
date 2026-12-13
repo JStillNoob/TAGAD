@@ -53,6 +53,35 @@ test('buildDashboardStatCards keeps infrastructure cards for organization admins
   assert.equal(adminCards[2].value, 15)
 })
 
+test('buildDashboardStatCards shows infrastructure-only cards for IT administrators', () => {
+  const itCards = buildDashboardStatCards({
+    role: 'it_admin',
+    dashboard: {
+      it_summary: {
+        classrooms: 4,
+        rooms_with_cameras: 3,
+        cameras: 9,
+        cameras_with_ip: 8,
+        edge_stations: 2,
+        edge_stations_online: 1,
+      },
+    },
+  })
+
+  assert.deepEqual(
+    itCards.map((card) => card.label),
+    ['Classrooms', 'Cameras', 'Edge Stations', 'Rooms Needing Cameras'],
+  )
+  assert.equal(itCards[0].value, 4)
+  assert.equal(itCards[0].hint, '3 with cameras configured')
+  assert.equal(itCards[1].value, 9)
+  assert.equal(itCards[1].hint, '8 with IP configured')
+  assert.equal(itCards[2].value, 2)
+  assert.equal(itCards[2].hint, '1 online now')
+  assert.equal(itCards[3].value, 1)
+  assert.equal(itCards[3].hint, 'Assign cameras in Infrastructure')
+})
+
 test('DashboardView renders clickable stat cards and teacher My Schedule quick action', () => {
   assert.match(dashboardViewSource, /buildDashboardStatCards/)
   assert.match(dashboardViewSource, /teacher-stat-link/)

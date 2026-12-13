@@ -61,6 +61,46 @@ test('orderedClassSections follows setup order for admins and keeps Subjects fir
   assert.equal(defaultClassSection({ canManage: false, canSchedule: false, requestedSection: 'stations' }), 'subjects')
   assert.equal(defaultClassSection({ canManage: false, canSchedule: false, requestedSection: 'cameras' }), 'subjects')
   assert.equal(defaultClassSection({ canManage: false, canSchedule: false, requestedSection: 'my_schedule' }), 'my_schedule')
+
+  const itAdminTabs = orderedClassSections({
+    canManage: true,
+    canSchedule: false,
+    canManageSubjects: false,
+    canManageStations: true,
+    counts: { classrooms: 2, cameras: 6, subjects: 0 },
+  })
+  assert.deepEqual(
+    itAdminTabs.map((tab) => [tab.id, tab.label]),
+    [
+      ['classrooms', 'Classrooms'],
+      ['cameras', 'Cameras'],
+      ['stations', 'Edge Stations'],
+    ],
+  )
+  assert.equal(
+    defaultClassSection({ canManage: true, canSchedule: false, canManageSubjects: false, canManageStations: true }),
+    'classrooms',
+  )
+  assert.equal(
+    defaultClassSection({
+      canManage: true,
+      canSchedule: false,
+      canManageSubjects: false,
+      canManageStations: true,
+      requestedSection: 'stations',
+    }),
+    'stations',
+  )
+  assert.equal(
+    defaultClassSection({
+      canManage: true,
+      canSchedule: false,
+      canManageSubjects: false,
+      canManageStations: true,
+      requestedSection: 'subjects',
+    }),
+    'classrooms',
+  )
 })
 
 test('edgeStationLaunchCommand produces a clean copyable PowerShell command', () => {

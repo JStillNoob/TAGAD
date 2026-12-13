@@ -91,6 +91,7 @@ class User(AbstractUser):
     class Role(models.TextChoices):
         SYSTEM_ADMIN = 'system_admin', 'System Administrator'
         ORG_ADMIN = 'org_admin', 'Organization Administrator'
+        IT_ADMIN = 'it_admin', 'IT Administrator'
         TEACHER = 'teacher', 'Teacher'
 
     class Status(models.TextChoices):

@@ -22,6 +22,7 @@ const activeClassrooms = ref([])
 const loading = ref(true)
 const saving = ref(false)
 const pageError = ref('')
+const pageSuccess = ref('')
 const formError = ref('')
 const fieldErrors = ref({})
 const revealedKey = ref(null)
@@ -137,6 +138,7 @@ async function submitForm() {
   saving.value = true
   formError.value = ''
   fieldErrors.value = {}
+  pageSuccess.value = ''
   try {
     const payload = {
       name: form.name.trim(),
@@ -145,11 +147,13 @@ async function submitForm() {
     }
     if (editingStation.value) {
       await updateEdgeStation(editingStation.value.id, payload)
+      pageSuccess.value = `Updated edge station ${payload.name}.`
     } else {
       const created = await createEdgeStation(payload)
       revealedKey.value = { name: created.name, key: created.station_key }
       copied.value = false
       copiedCommand.value = false
+      pageSuccess.value = `Registered edge station ${created.name}.`
     }
     modalOpen.value = false
     editingStation.value = null
@@ -170,11 +174,13 @@ async function handleRotateKey(station) {
   })
   if (!confirmed) return
   pageError.value = ''
+  pageSuccess.value = ''
   try {
     const updated = await rotateEdgeStationKey(station.id)
     revealedKey.value = { name: updated.name, key: updated.station_key }
     copied.value = false
     copiedCommand.value = false
+    pageSuccess.value = `Rotated station key for ${updated.name}.`
     await loadStations()
   } catch (error) {
     pageError.value = error.message
@@ -190,9 +196,11 @@ async function handleRevoke(station) {
   })
   if (!confirmed) return
   pageError.value = ''
+  pageSuccess.value = ''
   try {
     await revokeEdgeStation(station.id)
     if (revealedKey.value?.name === station.name) revealedKey.value = null
+    pageSuccess.value = `Disabled edge station ${station.name} and revoked its key.`
     await loadStations()
   } catch (error) {
     pageError.value = error.message
@@ -235,7 +243,14 @@ onMounted(() => {
       <button type="button" class="btn-primary justify-center" @click="openCreate">Register Edge Station</button>
     </div>
 
-    <div v-if="pageError" class="mx-5 mt-4 rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700" role="alert">{{ pageError }}</div>
+    <div v-if="pageError" class="mx-5 mt-4 flex items-center justify-between gap-3 rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700" role="alert">
+      <span>{{ pageError }}</span>
+      <button type="button" class="text-xs font-semibold underline flex-shrink-0" @click="pageError = ''">Dismiss</button>
+    </div>
+    <div v-if="pageSuccess" class="mx-5 mt-4 flex items-center justify-between gap-3 rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm text-emerald-800" role="status" aria-live="polite">
+      <span>{{ pageSuccess }}</span>
+      <button type="button" class="text-xs font-semibold underline flex-shrink-0" @click="pageSuccess = ''">Dismiss</button>
+    </div>
 
     <div v-if="revealedKey" class="mx-5 mt-4 rounded-xl border border-indigo-200 bg-indigo-50/70 p-4 space-y-3" role="status">
       <div class="flex flex-wrap items-center justify-between gap-2">

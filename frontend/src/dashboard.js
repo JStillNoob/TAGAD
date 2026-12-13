@@ -75,6 +75,55 @@ export function buildDashboardStatCards({ role = '', dashboard = {} } = {}) {
     ]
   }
 
+  if (role === 'it_admin') {
+    const it = dashboard.it_summary || {
+      classrooms: 0,
+      rooms_with_cameras: 0,
+      cameras: 0,
+      cameras_with_ip: 0,
+      edge_stations: 0,
+      edge_stations_online: 0,
+    }
+    const classroomsCount = Number(it.classrooms || 0)
+    const roomsWithCameras = Number(it.rooms_with_cameras || 0)
+    const roomsNeedingCameras = Math.max(0, classroomsCount - roomsWithCameras)
+    const camerasCount = Number(it.cameras || 0)
+    const camerasWithIp = Number(it.cameras_with_ip || 0)
+    const edgeStations = Number(it.edge_stations || 0)
+    const edgeStationsOnline = Number(it.edge_stations_online || 0)
+
+    return [
+      {
+        icon: 'classroom',
+        label: 'Classrooms',
+        value: classroomsCount,
+        hint: `${roomsWithCameras} with cameras configured`,
+        to: { path: '/classes', query: { section: 'classrooms' } },
+      },
+      {
+        icon: 'camera',
+        label: 'Cameras',
+        value: camerasCount,
+        hint: `${camerasWithIp} with IP configured`,
+        to: { path: '/classes', query: { section: 'cameras' } },
+      },
+      {
+        icon: 'station',
+        label: 'Edge Stations',
+        value: edgeStations,
+        hint: `${edgeStationsOnline} online now`,
+        to: { path: '/classes', query: { section: 'stations' } },
+      },
+      {
+        icon: 'alert',
+        label: 'Rooms Needing Cameras',
+        value: roomsNeedingCameras,
+        hint: roomsNeedingCameras > 0 ? 'Assign cameras in Infrastructure' : 'All classrooms have cameras',
+        to: { path: '/classes', query: { section: 'classrooms' } },
+      },
+    ]
+  }
+
   return [
     {
       icon: 'classroom',

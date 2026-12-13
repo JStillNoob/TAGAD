@@ -32,25 +32,27 @@ test('system administrators have a dedicated platform management UI', () => {
   assert.match(routerSource, /path: '\/organizations'/)
   assert.match(routerSource, /roles: \['system_admin'\]/)
   assert.match(layoutSource, /v-if="isSystemAdmin"[\s\S]*to="\/organizations"/)
-  assert.match(layoutSource, /v-if="!isSystemAdmin"[\s\S]*to="\/session"/)
+  assert.match(layoutSource, /v-if="!isSystemAdmin && !isItAdmin"[\s\S]*to="\/session"/)
   assert.doesNotMatch(layoutSource, /Advanced Django admin/)
   assert.match(dashboardSource, /Platform overview/)
   assert.match(dashboardSource, /Organization Administrators/)
   assert.match(dashboardSource, /Create organizations and assign their administrators/)
   assert.match(routerSource, /path: '\/analytics'[\s\S]*roles: \['org_admin', 'teacher'\]/)
-  assert.match(routerSource, /path: '\/classes'[\s\S]*roles: \['org_admin', 'teacher'\]/)
+  assert.match(routerSource, /path: '\/classes'[\s\S]*roles: \['org_admin', 'it_admin', 'teacher'\]/)
   assert.match(routerSource, /path: '\/reports'[\s\S]*roles: \['org_admin', 'teacher'\]/)
   assert.match(organizationsSource, /Add Organization/)
   assert.match(organizationsSource, /saveOrganization/)
   assert.match(userManagementSource, /Assign an administrator to each organization/)
 })
 
-test('organization administrators and teachers share the new organization UI', () => {
-  assert.match(layoutSource, /\["system_admin", "org_admin", "teacher"\]\.includes/)
+test('organization administrators, IT administrators, and teachers share the new organization UI', () => {
+  assert.match(layoutSource, /\["system_admin", "org_admin", "it_admin", "teacher"\]\.includes/)
   assert.match(dashboardSource, /\['org_admin', 'teacher'\]\.includes/)
   assert.match(sessionSource, /\['org_admin', 'teacher'\]\.includes/)
   assert.match(layoutSource, /\["system_admin", "org_admin"\]\.includes/)
   assert.match(routerSource, /path: '\/users'[\s\S]*roles: \['system_admin', 'org_admin'\]/)
+  assert.match(routerSource, /path: '\/logs'[\s\S]*roles: \['org_admin', 'it_admin', 'teacher'\]/)
+  assert.match(layoutSource, /isItAdmin \? "Infrastructure" : "Classes"/)
 })
 
 test('page heroes share the compact global hero dimensions', () => {

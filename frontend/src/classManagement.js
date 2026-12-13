@@ -101,7 +101,13 @@ export function classroomReadiness(classroom) {
   return { key: 'subject', label: 'Needs subject', badgeClass: 'badge-bored' }
 }
 
-export function orderedClassSections({ canManage = false, canSchedule = false, counts = {} } = {}) {
+export function orderedClassSections({
+  canManage = false,
+  canSchedule = false,
+  canManageSubjects = canManage,
+  canManageStations = canSchedule,
+  counts = {},
+} = {}) {
   const classrooms = { id: 'classrooms', label: 'Classrooms', count: counts.classrooms }
   const cameras = { id: 'cameras', label: 'Cameras', count: counts.cameras }
   const subjects = { id: 'subjects', label: canManage ? 'Subjects' : 'My Subjects', count: counts.subjects }
@@ -114,13 +120,9 @@ export function orderedClassSections({ canManage = false, canSchedule = false, c
   return [
     classrooms,
     cameras,
-    subjects,
-    ...(canSchedule
-      ? [
-          { id: 'schedule', label: 'Schedule' },
-          { id: 'stations', label: 'Edge Stations' },
-        ]
-      : []),
+    ...(canManageSubjects ? [subjects] : []),
+    ...(canSchedule ? [{ id: 'schedule', label: 'Schedule' }] : []),
+    ...(canManageStations ? [{ id: 'stations', label: 'Edge Stations' }] : []),
   ]
 }
 
@@ -128,8 +130,19 @@ export function fetchTeacherTimetable(parameters = {}) {
   return apiRequest(`/api/auth/my-schedule/timetable/${paginationQuery(parameters)}`)
 }
 
-export function defaultClassSection({ canManage = false, canSchedule = false, requestedSection = '' } = {}) {
-  const allowed = orderedClassSections({ canManage, canSchedule }).map((section) => section.id)
+export function defaultClassSection({
+  canManage = false,
+  canSchedule = false,
+  canManageSubjects = canManage,
+  canManageStations = canSchedule,
+  requestedSection = '',
+} = {}) {
+  const allowed = orderedClassSections({
+    canManage,
+    canSchedule,
+    canManageSubjects,
+    canManageStations,
+  }).map((section) => section.id)
   if (requestedSection && allowed.includes(requestedSection)) return requestedSection
   return canManage ? 'classrooms' : 'subjects'
 }

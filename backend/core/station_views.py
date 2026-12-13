@@ -6,7 +6,7 @@ from rest_framework.views import APIView
 
 from .edge_stations import generate_station_key, station_is_online
 from .models import Classroom, ClassroomSession, ScheduleStation, SystemLog
-from .permissions import IsOrganizationAdmin
+from .permissions import CanManageInfrastructure
 from .request_metadata import request_ip
 from .scheduled_sessions import lock_organization
 
@@ -81,7 +81,7 @@ class EdgeStationInputSerializer(serializers.Serializer):
 
 
 class EdgeStationListCreateView(APIView):
-    permission_classes = [IsOrganizationAdmin]
+    permission_classes = [CanManageInfrastructure]
 
     def get(self, request):
         stations = (
@@ -131,7 +131,7 @@ class EdgeStationListCreateView(APIView):
 
 
 class EdgeStationDetailView(APIView):
-    permission_classes = [IsOrganizationAdmin]
+    permission_classes = [CanManageInfrastructure]
 
     def _get_station(self, request, pk):
         return get_object_or_404(
@@ -194,7 +194,7 @@ class EdgeStationDetailView(APIView):
 
 
 class EdgeStationRotateKeyView(APIView):
-    permission_classes = [IsOrganizationAdmin]
+    permission_classes = [CanManageInfrastructure]
 
     def post(self, request, pk):
         with transaction.atomic():
@@ -217,7 +217,7 @@ class EdgeStationRotateKeyView(APIView):
 
 
 class EdgeStationRevokeView(APIView):
-    permission_classes = [IsOrganizationAdmin]
+    permission_classes = [CanManageInfrastructure]
 
     def post(self, request, pk):
         with transaction.atomic():

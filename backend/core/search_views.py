@@ -33,7 +33,7 @@ def _classrooms_for_user(user):
     ).select_related('organization')
     if user.role == User.Role.SYSTEM_ADMIN:
         return classrooms
-    if user.role == User.Role.ORG_ADMIN:
+    if user.role in (User.Role.ORG_ADMIN, User.Role.IT_ADMIN):
         return classrooms.filter(organization=user.organization)
     return classrooms.filter(subjects__teacher=user).distinct()
 
@@ -77,6 +77,23 @@ class GlobalSearchView(APIView):
                     'subtitle': f'{user.username} · {user.organization.organization_name}',
                     'url': _query_url('/users', search=user.username),
                 } for user in users),
+            ]})
+
+        if request.user.role == User.Role.IT_ADMIN:
+            classrooms = _classrooms_for_user(request.user).filter(
+                Q(room_code__icontains=query)
+                | Q(building__icontains=query)
+                | Q(organization__organization_name__icontains=query)
+            ).order_by('room_code')[:RESULTS_PER_TYPE]
+            return Response({'results': [
+                {
+                    'type': 'classroom',
+                    'id': classroom.pk,
+                    'title': classroom.room_code,
+                    'subtitle': f'{classroom.building or "Building not specified"} · {classroom.organization.organization_name}',
+                    'url': _query_url('/classes', search=classroom.room_code),
+                }
+                for classroom in classrooms
             ]})
 
         users = _users_for_user(request.user).filter(
