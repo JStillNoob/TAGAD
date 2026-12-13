@@ -1499,7 +1499,7 @@ onUnmounted(() => {
       <p class="text-sm">The last action is still unconfirmed. Reconnect and check its saved status before continuing.</p>
       <div class="mt-3 flex flex-wrap items-center gap-4">
         <button type="button" class="btn-primary" :disabled="actionBusy" @click="checkPendingAction">{{ actionBusy ? 'Checking status…' : 'Check status' }}</button>
-        <a href="/" class="text-sm font-semibold text-brand">Sign in again</a>
+        <a href="/login" class="text-sm font-semibold text-brand">Sign in again</a>
       </div>
     </div>
 

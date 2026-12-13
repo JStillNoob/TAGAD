@@ -91,7 +91,7 @@ async function handleSubmit() {
   error.value = ''
   try {
     await confirmPasswordReset({ ...tokenData(), ...form })
-    await router.replace({ path: '/', query: { reset: '1' } })
+    await router.replace({ path: '/login', query: { reset: '1' } })
   } catch (requestError) {
     error.value = requestErrorMessage(requestError)
     if (requestError.status === 400 && requestError.fields?.detail) invalid.value = true

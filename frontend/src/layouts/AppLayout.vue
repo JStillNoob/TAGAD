@@ -148,7 +148,7 @@ async function handleLogout() {
   logoutError.value = "";
   try {
     await logout();
-    await router.replace("/");
+    await router.replace("/login");
   } catch (error) {
     logoutError.value = error.message;
   } finally {
