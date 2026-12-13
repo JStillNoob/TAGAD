@@ -255,6 +255,51 @@ class EngagementIngestionTests(TestCase):
         self.assertIsNotNone(last['alert'])
         self.assertEqual(EngagementAlert.objects.count(), 2)
 
+    def test_multi_camera_single_window_does_not_trigger_consecutive_alert(self):
+        classroom = self.session.subject.classroom
+        cameras = [
+            Camera.objects.create(
+                classroom=classroom,
+                camera_name=f'{position.title()} Cam',
+                position=position,
+            )
+            for position in (Camera.Position.FRONT, Camera.Position.LEFT, Camera.Position.RIGHT)
+        ]
+        for cam in cameras:
+            SessionCamera.objects.create(session=self.session, camera=cam)
+
+        high = {'engaged': 1, 'attentive': 1, 'confused': 1, 'bored': 1, 'disengaged': 6}
+        for cam in cameras:
+            response = self.submit(self.payload(
+                schema_version=2,
+                camera_id=cam.pk,
+                counts=high,
+                total_detected=10,
+                unclassified_count=0,
+            ))
+            self.assertEqual(response.status_code, 201)
+            self.assertIsNone(response.json()['alert'])
+        self.assertEqual(EngagementAlert.objects.count(), 0)
+
+        # Two more consecutive high windows from the Front camera completes its 3-window streak.
+        second = self.submit(self.payload(
+            schema_version=2,
+            camera_id=cameras[0].pk,
+            counts=high,
+            total_detected=10,
+            unclassified_count=0,
+        ))
+        self.assertIsNone(second.json()['alert'])
+        third = self.submit(self.payload(
+            schema_version=2,
+            camera_id=cameras[0].pk,
+            counts=high,
+            total_detected=10,
+            unclassified_count=0,
+        ))
+        self.assertIsNotNone(third.json()['alert'])
+        self.assertEqual(EngagementAlert.objects.count(), 1)
+
     @override_settings(DEBUG=True, ENABLE_PIPELINE_SIMULATOR=True)
     def test_simulator_is_owner_scoped_and_feeds_analytics(self):
         self.client.force_login(self.teacher)

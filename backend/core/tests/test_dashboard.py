@@ -306,17 +306,56 @@ class DashboardTests(TestCase):
         self.assertEqual(data['engagement'], {
             'has_data': True,
             'total_detected': 10,
-            'average_score': 80,
+            'average_score': 60.0,
             'distribution': {
-                'engaged': 60,
-                'attentive': 20,
-                'confused': 10,
-                'bored': 10,
+                'engaged': 60.0,
+                'attentive': 20.0,
+                'confused': 10.0,
+                'bored': 10.0,
                 'disengaged': 0,
             },
         })
         self.assertEqual(data['alerts_today'], 1)
-        self.assertEqual(data['recent_sessions'][0]['average_engagement'], 80)
+        self.assertEqual(data['recent_sessions'][0]['average_engagement'], 60.0)
+
+    def test_dashboard_analytics_and_session_history_match_when_unclassified_present(self):
+        slide = PresentationSlide.objects.create(
+            presentation=self.presentation,
+            slide_number=1,
+            slide_title='Unified Metric Slide',
+        )
+        event = SlideEvent.objects.create(
+            session=self.session,
+            slide=slide,
+            entered_at=self.now - timedelta(minutes=45),
+        )
+        EngagementSummary.objects.create(
+            event=event,
+            engaged_count=6,
+            attentive_count=2,
+            confused_count=1,
+            bored_count=1,
+            disengaged_count=0,
+            unclassified_count=5,
+            total_detected=15,
+            average_confidence=Decimal('90.00'),
+        )
+        self.client.force_login(self.teacher)
+
+        dashboard_data = self.client.get(self.url).json()
+        analytics_data = self.client.get(reverse('session-analytics', args=[self.session.pk])).json()
+        sessions_data = self.client.get(reverse('session-list')).json()['results']
+        matching_session = next(item for item in sessions_data if item['id'] == self.session.pk)
+
+        self.assertEqual(dashboard_data['engagement']['average_score'], 60.0)
+        self.assertEqual(dashboard_data['recent_sessions'][0]['average_engagement'], 60.0)
+        self.assertEqual(analytics_data['summary']['average_engagement'], 60.0)
+        self.assertEqual(matching_session['average_engagement'], 60.0)
+        self.assertEqual(
+            dashboard_data['engagement']['distribution'],
+            analytics_data['distribution'],
+        )
+        self.assertEqual(sum(dashboard_data['engagement']['distribution'].values()), 100.0)
 
     def test_teacher_dashboard_exposes_teacher_summary_without_leaking_to_org_admin(self):
         term = AcademicTerm.objects.create(

@@ -150,7 +150,10 @@ def ingest_engagement(validated_data):
         event.save(update_fields=['disengagement_alert_active'])
     elif high and not event.disengagement_alert_active:
         required = max(1, settings.ENGAGEMENT_ALERT_CONSECUTIVE_WINDOWS)
-        recent = list(event.summaries.order_by('-captured_at', '-pk')[:required])
+        recent = list(
+            event.summaries.filter(camera_id=summary.camera_id)
+            .order_by('-captured_at', '-pk')[:required]
+        )
         if len(recent) == required and all(_is_high_disengagement(item) for item in recent):
             alert = EngagementAlert.objects.create(
                 summary=summary,

@@ -28,6 +28,10 @@ def _percentage(count, total):
     return round(count * 100 / total, 1) if total else None
 
 
+def engaged_percentage(engaged, classified):
+    return _percentage(engaged or 0, classified)
+
+
 def _session_engagement(session):
     counts = defaultdict(int)
     for summary in EngagementSummary.objects.filter(event__session=session):
@@ -37,7 +41,7 @@ def _session_engagement(session):
             counts[category] += count
             classified += count
         counts['total'] += classified
-    return _percentage(counts['engaged'], counts['total'])
+    return engaged_percentage(counts['engaged'], counts['total'])
 
 
 def _insight(row, field):
@@ -458,7 +462,7 @@ def build_session_analytics(session, previous_session=None):
         slides.append(row)
 
     classified_detections = overall_counts['total']
-    average_engagement = _percentage(overall_counts['engaged'], classified_detections)
+    average_engagement = engaged_percentage(overall_counts['engaged'], classified_detections)
     average_confidence = (
         round(confidence_weighted_total / classified_detections, 1)
         if classified_detections else None

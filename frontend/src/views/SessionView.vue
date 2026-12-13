@@ -1692,7 +1692,7 @@ onUnmounted(() => {
                   Session cameras
                   <span v-if="!setupGuide.steps[2].done && setupGuide.steps[0].done && setupGuide.steps[1].done" class="session-required-pill ml-2">Required next</span>
                 </h3>
-                <p class="text-xs text-gray-400 mt-1">Connections are checked automatically before preparation. Camera video is never shown.</p>
+                <p class="text-xs text-gray-400 mt-1">Connections are checked automatically before preparation. Camera video is never recorded or saved.</p>
                 </div>
               </div>
               <span class="rounded-full px-2.5 py-1 text-xs font-semibold flex-shrink-0" :class="cameraSummaryStatus.cls">{{ cameraSummaryStatus.label }}</span>

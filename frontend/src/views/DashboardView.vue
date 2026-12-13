@@ -335,7 +335,7 @@ onBeforeUnmount(destroyCharts)
                     <canvas ref="donutCanvas" aria-label="Today's engagement breakdown chart"></canvas>
                     <div class="teacher-donut-center" aria-hidden="true">
                       <strong>{{ dashboard.engagement.average_score }}%</strong>
-                      <span>Positive</span>
+                      <span>Engaged</span>
                     </div>
                   </div>
                   <div class="mt-4 grid w-full grid-cols-2 gap-x-4 gap-y-2 text-xs">
@@ -645,7 +645,7 @@ onBeforeUnmount(destroyCharts)
                 <div>
                 <h3 class="text-sm font-semibold text-navy">Today's Engagement</h3>
                 <p v-if="dashboard.engagement.has_data" class="text-xs text-gray-400 mt-1">
-                  {{ dashboard.engagement.total_detected }} detections · {{ dashboard.engagement.average_score }}% positive
+                  {{ dashboard.engagement.total_detected }} detections · {{ dashboard.engagement.average_score }}% engaged
                 </p>
                 </div>
               </div>

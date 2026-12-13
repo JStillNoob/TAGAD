@@ -294,3 +294,49 @@ class RequestIpTrustTests(TestCase):
         )
 
         self.assertEqual(request_ip(request), '198.51.100.99')
+
+
+@override_settings(
+    CACHES=THROTTLE_TEST_CACHE,
+    REGISTRATION_THROTTLE_CLIENT_MAX_REQUESTS=3,
+    REGISTRATION_THROTTLE_WINDOW_SECONDS=900,
+    REGISTRATION_THROTTLE_BLOCK_SECONDS=900,
+)
+class RegistrationThrottlingTests(ThrottleTestMixin, TestCase):
+    def setUp(self):
+        super().setUp()
+        self.organization = Organization.objects.create(
+            organization_name='Registration Throttle School',
+            organization_code='REG-THROT',
+        )
+        self.url = reverse('register')
+
+    def test_registration_attempts_are_rate_limited_per_client_ip(self):
+        with patch('core.auth_throttling.security_logger.warning') as warning_log:
+            for index in range(3):
+                response = self.client.post(
+                    self.url,
+                    {'organization_code': 'WRONG-CODE', 'username': f'user{index}'},
+                    content_type='application/json',
+                    REMOTE_ADDR='203.0.113.88',
+                )
+                self.assertEqual(response.status_code, 400)
+
+            blocked = self.client.post(
+                self.url,
+                {'organization_code': 'WRONG-CODE', 'username': 'user3'},
+                content_type='application/json',
+                REMOTE_ADDR='203.0.113.88',
+            )
+            self.assertEqual(blocked.status_code, 429)
+            self.assertGreater(int(blocked['Retry-After']), 0)
+            self.assertIn('retry_after', blocked.json())
+            self.assertTrue(warning_log.called)
+
+            other_ip = self.client.post(
+                self.url,
+                {'organization_code': 'WRONG-CODE', 'username': 'user4'},
+                content_type='application/json',
+                REMOTE_ADDR='203.0.113.89',
+            )
+            self.assertEqual(other_ip.status_code, 400)

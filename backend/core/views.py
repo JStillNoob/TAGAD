@@ -27,6 +27,7 @@ from .models import (
     SystemLog,
     User,
 )
+from .analytics import _percentage, engaged_percentage
 from .billing import check_organization_quota, effective_subscription_status, ensure_organization_subscription
 from .lifecycle import (
     archive_record,
@@ -43,7 +44,9 @@ from .auth_throttling import (
     clear_login_failures,
     login_throttle_state,
     record_login_failure,
+    record_registration_attempt,
     record_security_throttle,
+    registration_throttle_state,
     throttle_message,
 )
 from .request_metadata import request_ip
@@ -72,6 +75,28 @@ from .serializers import (
 class RegistrationView(generics.CreateAPIView):
     permission_classes = [AllowAny]
     serializer_class = RegistrationSerializer
+
+    def create(self, request, *args, **kwargs):
+        client_ip = request_ip(request)
+        throttle = registration_throttle_state(client_ip)
+        if throttle.limited:
+            return Response(
+                {
+                    'detail': throttle_message('registration attempts', throttle.retry_after),
+                    'retry_after': throttle.retry_after,
+                },
+                status=status.HTTP_429_TOO_MANY_REQUESTS,
+                headers={'Retry-After': str(throttle.retry_after)},
+            )
+        attempt = record_registration_attempt(client_ip)
+        if attempt.newly_limited:
+            record_security_throttle(
+                request,
+                request.data.get('email') or request.data.get('username') or '',
+                'Rate-limited repeated account registration attempts.',
+                'registration_throttled',
+            )
+        return super().create(request, *args, **kwargs)
 
 
 @method_decorator(ensure_csrf_cookie, name='dispatch')
@@ -1201,10 +1226,11 @@ def _engagement_snapshot(sessions):
         for key in ('engaged', 'attentive', 'confused', 'bored', 'disengaged')
     }
     total_detected = totals['total_detected'] or 0
-    if not total_detected:
+    classified = sum(distribution_counts.values())
+    if not classified:
         return {
             'has_data': False,
-            'total_detected': 0,
+            'total_detected': total_detected,
             'average_score': None,
             'distribution': {key: 0 for key in distribution_counts},
         }
@@ -1212,12 +1238,9 @@ def _engagement_snapshot(sessions):
     return {
         'has_data': True,
         'total_detected': total_detected,
-        'average_score': round(
-            100 * (distribution_counts['engaged'] + distribution_counts['attentive'])
-            / total_detected
-        ),
+        'average_score': engaged_percentage(distribution_counts['engaged'], classified),
         'distribution': {
-            key: round(100 * count / total_detected)
+            key: _percentage(count, classified) or 0
             for key, count in distribution_counts.items()
         },
     }

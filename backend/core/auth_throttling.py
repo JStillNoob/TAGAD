@@ -160,6 +160,21 @@ def record_password_reset_request(email, client_ip):
     )
 
 
+def registration_throttle_state(client_ip):
+    retry_after = _remaining_block('registration-client', client_ip)
+    return ThrottleState(retry_after=retry_after)
+
+
+def record_registration_attempt(client_ip):
+    return _increment(
+        'registration-client',
+        client_ip,
+        settings.REGISTRATION_THROTTLE_CLIENT_MAX_REQUESTS,
+        settings.REGISTRATION_THROTTLE_WINDOW_SECONDS,
+        settings.REGISTRATION_THROTTLE_BLOCK_SECONDS,
+    )
+
+
 def record_security_throttle(request, identity, activity, event):
     user = User.objects.filter(
         Q(username__iexact=_normalize(identity))

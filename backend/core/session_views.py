@@ -15,6 +15,7 @@ from rest_framework import serializers, status
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
+from .analytics import engaged_percentage
 from .billing import (
     effective_subscription_status,
     get_organization_subscription,
@@ -463,7 +464,7 @@ def _attach_engagement_snapshots(page):
             + (row['disengaged'] or 0)
         )
         by_session[row['event__session_id']] = (
-            round(engaged * 100 / classified, 1) if classified else None,
+            engaged_percentage(engaged, classified),
             row['windows'] or 0,
         )
     for session in items:
