@@ -4,7 +4,7 @@ import { currentUser } from './auth'
 import { captureFatalError, clearFatalError, fatalError } from './errorBoundary'
 import ThemeToggle from './components/ThemeToggle.vue'
 
-const fallbackDestination = computed(() => currentUser.value ? '/dashboard' : '/')
+const fallbackDestination = computed(() => currentUser.value ? '/dashboard' : '/login')
 
 onErrorCaptured((error, _instance, info) => {
   captureFatalError(error, info)

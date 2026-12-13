@@ -7,7 +7,7 @@
           </div>
           <h2 class="text-2xl font-bold text-navy">Check your email</h2>
           <p class="text-sm text-gray-500 mt-3 leading-relaxed">If an active account matches that email, a password reset link has been sent. In development, check the Django terminal for the email.</p>
-          <RouterLink to="/" class="btn-primary w-full justify-center mt-7">Return to sign in</RouterLink>
+          <RouterLink to="/login" class="btn-primary w-full justify-center mt-7">Return to sign in</RouterLink>
         </div>
 
         <form v-else @submit.prevent="handleSubmit">
@@ -18,7 +18,7 @@
           </label>
           <p v-if="error" class="mt-4 text-sm text-red-600" role="alert">{{ error }}</p>
           <button type="submit" class="btn-primary w-full justify-center mt-6 disabled:opacity-50" :disabled="submitting">{{ submitting ? 'Sending…' : 'Send reset link' }}</button>
-          <div class="auth-footer-link text-center mt-5"><RouterLink to="/" class="text-sm font-medium text-brand">Back to sign in</RouterLink></div>
+          <div class="auth-footer-link text-center mt-5"><RouterLink to="/login" class="text-sm font-medium text-brand">Back to sign in</RouterLink></div>
         </form>
       </div>
   </AuthShell>

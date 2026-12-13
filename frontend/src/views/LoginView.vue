@@ -41,6 +41,8 @@
             <div class="login-support-link"><RouterLink to="/forgot-password">Forgot password?</RouterLink></div>
             <div class="login-register-link">Need an account? <RouterLink to="/register">Register</RouterLink></div>
             <div class="mt-4 flex flex-wrap items-center justify-center gap-x-3 gap-y-1 text-xs text-gray-500">
+              <RouterLink to="/" class="hover:underline">Home</RouterLink>
+              <span aria-hidden="true">·</span>
               <RouterLink to="/privacy" class="hover:underline">Privacy Policy</RouterLink>
               <span aria-hidden="true">·</span>
               <RouterLink to="/terms" class="hover:underline">Terms &amp; Refund Policy</RouterLink>

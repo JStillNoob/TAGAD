@@ -44,7 +44,7 @@ function close() {
     <div v-if="pending" class="mt-5 space-y-3" role="status">
       <p class="text-sm">The result is still unconfirmed. Reconnect and check the saved status.</p>
       <button type="button" class="btn-primary w-full justify-center" :disabled="Boolean(busyAction)" @click="emit('recover')">{{ busyAction ? 'Checking status…' : 'Check status' }}</button>
-      <a href="/" class="block text-center text-sm font-semibold text-brand">Sign in again</a>
+      <a href="/login" class="block text-center text-sm font-semibold text-brand">Sign in again</a>
     </div>
     <div v-else class="mt-6 flex flex-col gap-3 sm:flex-row sm:flex-wrap">
       <button v-if="canSave && !confirmFinish" type="button" class="btn-primary justify-center" :disabled="locked" @click="emit('choose', 'save')">{{ busyAction === 'save' ? 'Saving…' : 'Save & Continue Later' }}</button>

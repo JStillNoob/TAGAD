@@ -1,6 +1,7 @@
 import { createRouter, createWebHistory } from 'vue-router'
 import { fetchCurrentUser } from '../auth'
 
+const LandingView = () => import('../views/LandingView.vue')
 const LoginView = () => import('../views/LoginView.vue')
 const RegisterView = () => import('../views/RegisterView.vue')
 const DashboardView = () => import('../views/DashboardView.vue')
@@ -23,7 +24,8 @@ const NotFoundView = () => import('../views/NotFoundView.vue')
 export const router = createRouter({
   history: createWebHistory(),
   routes: [
-    { path: '/',           component: LoginView, meta: { public: true } },
+    { path: '/',           component: LandingView, meta: { public: true, allowAuthenticated: true } },
+    { path: '/login',      component: LoginView, meta: { public: true } },
     { path: '/register',   component: RegisterView, meta: { public: true } },
     { path: '/forgot-password', component: ForgotPasswordView, meta: { public: true } },
     { path: '/reset-password/:uid/:token', component: ResetPasswordView, meta: { public: true, allowAuthenticated: true } },
@@ -75,7 +77,7 @@ router.beforeEach(async (to) => {
     user = await fetchCurrentUser()
   } catch {
     if (to.meta.public) return true
-    return { path: '/', query: { redirect: to.fullPath } }
+    return { path: '/login', query: { redirect: to.fullPath } }
   }
 
   if (to.meta.public) {
@@ -84,7 +86,7 @@ router.beforeEach(async (to) => {
   }
 
   if (!user) {
-    return { path: '/', query: { redirect: to.fullPath } }
+    return { path: '/login', query: { redirect: to.fullPath } }
   }
 
   if (to.meta.roles && !to.meta.roles.includes(user.role)) {
