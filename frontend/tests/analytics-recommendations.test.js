@@ -9,6 +9,7 @@ import {
 
 const analyticsViewSource = await readFile(new URL('../src/views/AnalyticsView.vue', import.meta.url), 'utf8')
 const presentationPanelSource = await readFile(new URL('../src/components/PresentationInsightsPanel.vue', import.meta.url), 'utf8')
+const comparePanelSource = await readFile(new URL('../src/components/CompareSessionsPanel.vue', import.meta.url), 'utf8')
 const mainCssSource = await readFile(new URL('../src/assets/main.css', import.meta.url), 'utf8')
 
 test('normalizeRecommendations returns structured R1 recommendations directly', () => {
@@ -90,8 +91,11 @@ test('Presentation Insights supports exact deck and combined-title modes for org
   assert.equal(presentationEngagementBadgeClass(null), 'bg-gray-100 text-gray-600')
 
   assert.match(analyticsViewSource, /isOrgAdmin/)
+  assert.match(analyticsViewSource, /Compare Sessions/)
+  assert.match(analyticsViewSource, /<CompareSessionsPanel/)
   assert.match(analyticsViewSource, /Presentation Insights/)
   assert.match(analyticsViewSource, /<PresentationInsightsPanel/)
+  assert.match(presentationPanelSource, /progressChartCanvas/)
   assert.match(presentationPanelSource, /Exact Deck/)
   assert.match(presentationPanelSource, /Combine Same Title/)
   assert.match(presentationPanelSource, /Generalized Slide-by-Slide Engagement/)
@@ -104,4 +108,11 @@ test('Presentation Insights supports exact deck and combined-title modes for org
   assert.match(presentationPanelSource, /role="alert"/)
   assert.match(presentationPanelSource, /role="status"/)
   assert.doesNotMatch(presentationPanelSource, /linear-gradient|radial-gradient|bg-gradient-/)
+
+  assert.match(comparePanelSource, /Session 1 \(Left\)/)
+  assert.match(comparePanelSource, /Session 2 \(Right\)/)
+  assert.match(comparePanelSource, /Same PPT only/)
+  assert.match(comparePanelSource, /Swap Left &amp; Right/)
+  assert.match(comparePanelSource, /grid-cols-1 lg:grid-cols-2/)
+  assert.doesNotMatch(comparePanelSource, /linear-gradient|radial-gradient|bg-gradient-/)
 })

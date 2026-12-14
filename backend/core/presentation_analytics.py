@@ -14,6 +14,9 @@ DATA_SOURCE_LABELS = {
     'none': 'No data',
 }
 
+TREND_THRESHOLD = 3.0
+MAX_PROGRESS_POINTS = 12
+
 
 def _classify_source(has_pipeline, has_simulator):
     if has_pipeline and has_simulator:
@@ -29,7 +32,7 @@ def _normalize_title_key(title):
     return ' '.join((title or '').strip().lower().split())
 
 
-def _org_presentation_sessions(organization, *, search='', subject_id=None):
+def _org_presentation_sessions(organization, *, teacher=None, search='', subject_id=None):
     queryset = (
         ClassroomSession.objects.select_related(
             'presentation',
@@ -48,6 +51,8 @@ def _org_presentation_sessions(organization, *, search='', subject_id=None):
         )
         .order_by('-started_at', '-pk')
     )
+    if teacher is not None:
+        queryset = queryset.filter(user=teacher)
     if subject_id:
         queryset = queryset.filter(subject_id=subject_id)
     if search:
@@ -153,6 +158,7 @@ def _build_group_summary(key, group_by, title, sessions, session_totals, session
     has_pipeline = False
     has_simulator = False
     session_engagements = []
+    chronological_engagements = []
     slide_buckets = defaultdict(lambda: {
         'title': '',
         'sessions': set(),
@@ -182,6 +188,7 @@ def _build_group_summary(key, group_by, title, sessions, session_totals, session
             eng = engaged_percentage(st['engaged'], st['classified'])
             if eng is not None:
                 session_engagements.append(eng)
+                chronological_engagements.append((session.started_at, session.pk, eng))
 
         for slide in session_slides.get(sid, []):
             num = slide['slide_number']
@@ -233,6 +240,25 @@ def _build_group_summary(key, group_by, title, sessions, session_totals, session
     avg_eng = engaged_percentage(totals['engaged'], total_classified)
     latest_date = max((s.session_date for s in sessions if s.session_date), default=None)
 
+    improvement = None
+    if len(chronological_engagements) >= 2:
+        chronological_engagements.sort(key=lambda item: (item[0], item[1]))
+        first_eng = chronological_engagements[0][2]
+        latest_eng = chronological_engagements[-1][2]
+        change = round(latest_eng - first_eng, 1)
+        if change >= TREND_THRESHOLD:
+            trend_status = 'improving'
+        elif change <= -TREND_THRESHOLD:
+            trend_status = 'declining'
+        else:
+            trend_status = 'steady'
+        improvement = {
+            'first_engagement': first_eng,
+            'latest_engagement': latest_eng,
+            'change': change,
+            'status': trend_status,
+        }
+
     group_dict = {
         'key': key,
         'group_by': group_by,
@@ -250,6 +276,7 @@ def _build_group_summary(key, group_by, title, sessions, session_totals, session
         'total_classified': total_classified,
         'high_session_engagement': max(session_engagements) if session_engagements else None,
         'low_session_engagement': min(session_engagements) if session_engagements else None,
+        'improvement': improvement,
         'total_alerts': total_alerts,
         'best_slide': best_slide,
         'lowest_slide': lowest_slide,
@@ -260,9 +287,96 @@ def _build_group_summary(key, group_by, title, sessions, session_totals, session
     return group_dict, slides_summary, totals['engaged'], total_classified
 
 
-def build_presentation_insights(organization, *, group_by='presentation', search='', subject_id=None):
+def _build_progress_summary(sessions, session_totals, *, is_teacher=False):
+    chronological = []
+    for session in sorted(sessions, key=lambda item: (item.started_at, item.pk)):
+        st = session_totals.get(session.pk)
+        if not st or not st['classified']:
+            continue
+        eng = engaged_percentage(st['engaged'], st['classified'])
+        if eng is None:
+            continue
+        date_label = session.session_date.strftime('%b %d') if session.session_date else f'#{session.pk}'
+        chronological.append({
+            'session_id': session.pk,
+            'session_date': session.session_date.isoformat() if session.session_date else None,
+            'label': f'{date_label} · {session.subject.subject_code}',
+            'presentation_title': (session.presentation.title or session.presentation.file_name or 'Untitled').strip(),
+            'subject_code': session.subject.subject_code,
+            'average_engagement': eng,
+        })
+
+    points = chronological[-MAX_PROGRESS_POINTS:]
+    count = len(chronological)
+    if count < 2:
+        takeaway = (
+            'Conduct at least 2 sessions with engagement data to track whether your teaching adjustments are lifting engagement.'
+            if is_teacher
+            else 'Collect at least 2 analyzed sessions to track school-wide engagement growth over time.'
+        )
+        return {
+            'status': 'insufficient',
+            'delta': None,
+            'earlier_average': None,
+            'recent_average': chronological[0]['average_engagement'] if count == 1 else None,
+            'latest_engagement': chronological[-1]['average_engagement'] if count == 1 else None,
+            'best_engagement': chronological[0]['average_engagement'] if count == 1 else None,
+            'sessions_analyzed': count,
+            'takeaway': takeaway,
+            'points': points,
+        }
+
+    midpoint = count // 2
+    earlier = chronological[:midpoint]
+    recent = chronological[midpoint:]
+    earlier_avg = round(sum(item['average_engagement'] for item in earlier) / len(earlier), 1)
+    recent_avg = round(sum(item['average_engagement'] for item in recent) / len(recent), 1)
+    delta = round(recent_avg - earlier_avg, 1)
+
+    if delta >= TREND_THRESHOLD:
+        status_key = 'improving'
+        takeaway = (
+            f'Your recent sessions averaged {recent_avg}% engagement (+{delta}% above earlier classes). Your pacing and slide refinements are improving student engagement.'
+            if is_teacher
+            else f'Recent sessions averaged {recent_avg}% engagement (+{delta}% above earlier classes), showing positive instructional momentum.'
+        )
+    elif delta <= -TREND_THRESHOLD:
+        status_key = 'declining'
+        takeaway = (
+            f'Recent sessions averaged {recent_avg}% ({delta}% vs earlier classes). Select your lowest-ranked presentation below to revise the weakest slides.'
+            if is_teacher
+            else f'Recent sessions averaged {recent_avg}% ({delta}% vs earlier classes). Review the lowest-ranked presentations below for slide-level coaching priorities.'
+        )
+    else:
+        status_key = 'steady'
+        sign = '+' if delta > 0 else ''
+        takeaway = (
+            f'Your engagement is holding steady at {recent_avg}% ({sign}{delta}% vs earlier classes). Compare your top and lowest presentations below to replicate high-engagement slides.'
+            if is_teacher
+            else f'School-wide engagement is holding steady at {recent_avg}% ({sign}{delta}% vs earlier classes). Compare decks below to spread high-engagement lesson designs.'
+        )
+
+    return {
+        'status': status_key,
+        'delta': delta,
+        'earlier_average': earlier_avg,
+        'recent_average': recent_avg,
+        'latest_engagement': chronological[-1]['average_engagement'],
+        'best_engagement': max(item['average_engagement'] for item in chronological),
+        'sessions_analyzed': count,
+        'takeaway': takeaway,
+        'points': points,
+    }
+
+
+def build_presentation_insights(organization, *, teacher=None, group_by='presentation', search='', subject_id=None):
     group_by = 'title' if group_by == 'title' else 'presentation'
-    sessions = _org_presentation_sessions(organization, search=search, subject_id=subject_id)
+    sessions = _org_presentation_sessions(
+        organization,
+        teacher=teacher,
+        search=search,
+        subject_id=subject_id,
+    )
     session_ids = [session.pk for session in sessions]
     session_totals, session_slides, alert_maps = _aggregate_session_metrics(session_ids)
 
@@ -319,17 +433,29 @@ def build_presentation_insights(organization, *, group_by='presentation', search
                 'session_count': low['session_count'],
             }
 
+    subjects_qs = Subject.objects.filter(
+        classroom__organization=organization,
+        archived_at__isnull=True,
+        classroom__archived_at__isnull=True,
+    )
+    if teacher is not None:
+        subjects_qs = subjects_qs.filter(
+            Q(teacher=teacher) | Q(sessions__user=teacher)
+        ).distinct()
     subjects = list(
-        Subject.objects.filter(
-            classroom__organization=organization,
-            archived_at__isnull=True,
-            classroom__archived_at__isnull=True,
-        )
+        subjects_qs
         .order_by('subject_code', 'subject_name')
         .values('id', 'subject_code', 'subject_name')
     )
 
+    progress = _build_progress_summary(
+        sessions,
+        session_totals,
+        is_teacher=teacher is not None,
+    )
+
     return {
+        'scope': 'teacher' if teacher is not None else 'organization',
         'group_by': group_by,
         'summary': {
             'presentations_analyzed': len(analyzed),
@@ -339,6 +465,7 @@ def build_presentation_insights(organization, *, group_by='presentation', search
             'top_presentation': top_presentation,
             'lowest_presentation': lowest_presentation,
         },
+        'progress': progress,
         'subjects': [
             {
                 'id': item['id'],
@@ -350,13 +477,13 @@ def build_presentation_insights(organization, *, group_by='presentation', search
     }
 
 
-def build_presentation_detail(organization, *, group_by='presentation', key=''):
+def build_presentation_detail(organization, *, teacher=None, group_by='presentation', key=''):
     group_by = 'title' if group_by == 'title' else 'presentation'
     raw_key = (key or '').strip()
     if not raw_key:
         return None
 
-    sessions = _org_presentation_sessions(organization)
+    sessions = _org_presentation_sessions(organization, teacher=teacher)
     if group_by == 'presentation':
         try:
             target_id = int(raw_key)

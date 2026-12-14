@@ -31,6 +31,8 @@ const engagementBand = ref('')
 const ordering = ref('')
 const currentPage = ref(1)
 
+const scope = ref('organization')
+const isTeacherScope = computed(() => scope.value === 'teacher')
 const loading = ref(true)
 const error = ref('')
 const summary = ref({
@@ -40,6 +42,17 @@ const summary = ref({
   overall_average_engagement: null,
   top_presentation: null,
   lowest_presentation: null,
+})
+const progress = ref({
+  status: 'insufficient',
+  delta: null,
+  earlier_average: null,
+  recent_average: null,
+  latest_engagement: null,
+  best_engagement: null,
+  sessions_analyzed: 0,
+  takeaway: '',
+  points: [],
 })
 const subjects = ref([])
 const rows = ref([])
@@ -52,7 +65,10 @@ const sessionSearch = ref('')
 const sessionSourceFilter = ref('')
 const sessionOrdering = ref('')
 const sessionPage = ref(1)
+const progressChartCanvas = ref(null)
 const slideChartCanvas = ref(null)
+const detailSectionRef = ref(null)
+let progressChart = null
 let slideChart = null
 let searchTimer = null
 
@@ -160,9 +176,93 @@ function resolvedColor(value) {
     : token
 }
 
+function trendBadgeClass(statusKey) {
+  return {
+    improving: 'bg-emerald-50 text-emerald-700',
+    steady: 'bg-indigo-50 text-indigo-700',
+    declining: 'bg-amber-50 text-amber-800',
+    insufficient: 'bg-gray-100 text-gray-600',
+  }[statusKey] || 'bg-gray-100 text-gray-600'
+}
+
+function formatTrendLabel(statusKey, delta) {
+  if (statusKey === 'insufficient' || delta === null || delta === undefined) {
+    return 'Building baseline'
+  }
+  const sign = delta > 0 ? '+' : ''
+  if (statusKey === 'improving') return `Improving (${sign}${delta}%)`
+  if (statusKey === 'declining') return `Needs review (${sign}${delta}%)`
+  return `Steady (${sign}${delta}%)`
+}
+
+function destroyProgressChart() {
+  if (progressChart) progressChart.destroy()
+  progressChart = null
+}
+
 function destroyChart() {
   if (slideChart) slideChart.destroy()
   slideChart = null
+}
+
+async function renderProgressChart() {
+  destroyProgressChart()
+  const points = progress.value?.points || []
+  if (points.length < 2) return
+  await nextTick()
+  if (!progressChartCanvas.value) return
+  const lineColor = resolvedColor('--primary')
+  progressChart = new Chart(progressChartCanvas.value, {
+    type: 'line',
+    data: {
+      labels: points.map((point) => point.label),
+      datasets: [
+        {
+          label: 'Avg. Engagement (%)',
+          data: points.map((point) => point.average_engagement),
+          borderColor: lineColor,
+          backgroundColor: lineColor,
+          borderWidth: 2.5,
+          pointRadius: 4,
+          pointHoverRadius: 6,
+          tension: 0.25,
+          fill: false,
+        },
+      ],
+    },
+    options: {
+      responsive: true,
+      maintainAspectRatio: false,
+      plugins: {
+        legend: { display: false },
+        tooltip: {
+          callbacks: {
+            title: (items) => {
+              const point = points[items[0]?.dataIndex]
+              return point ? `${point.presentation_title} (${point.label})` : ''
+            },
+            label: (context) => `Engaged: ${context.parsed.y}%`,
+          },
+        },
+      },
+      scales: {
+        x: {
+          grid: { display: false },
+          ticks: { color: resolvedColor('--text-subtle'), font: { size: 11 } },
+        },
+        y: {
+          min: 0,
+          max: 100,
+          grid: { color: resolvedColor('--border') },
+          ticks: {
+            color: resolvedColor('--text-subtle'),
+            font: { size: 11 },
+            callback: (value) => `${value}%`,
+          },
+        },
+      },
+    },
+  })
 }
 
 async function renderSlideChart() {
@@ -222,7 +322,7 @@ async function renderSlideChart() {
   })
 }
 
-async function loadDetail(key) {
+async function loadDetail(key, { scroll = false } = {}) {
   if (!key) {
     selectedKey.value = ''
     detail.value = null
@@ -249,6 +349,10 @@ async function loadDetail(key) {
     detailLoading.value = false
   }
   await renderSlideChart()
+  if (scroll) {
+    await nextTick()
+    detailSectionRef.value?.scrollIntoView({ behavior: 'smooth', block: 'start' })
+  }
 }
 
 async function loadInsights() {
@@ -261,9 +365,23 @@ async function loadInsights() {
       search: search.value.trim(),
       subject: subjectFilter.value,
     })
+    scope.value = response.scope || 'organization'
     summary.value = response.summary
+    progress.value = response.progress || {
+      status: 'insufficient',
+      delta: null,
+      earlier_average: null,
+      recent_average: null,
+      latest_engagement: null,
+      best_engagement: null,
+      sessions_analyzed: 0,
+      takeaway: '',
+      points: [],
+    }
     subjects.value = response.subjects || []
     rows.value = response.results || []
+
+    await renderProgressChart()
 
     const available = filteredRows.value
     if (available.length) {
@@ -276,6 +394,7 @@ async function loadInsights() {
   } catch (requestError) {
     error.value = requestError.message || 'Unable to load presentation insights.'
     rows.value = []
+    destroyProgressChart()
     await loadDetail('')
   } finally {
     loading.value = false
@@ -330,11 +449,15 @@ watch(search, () => {
     loadInsights()
   }, 250)
 })
-watch(currentTheme, renderSlideChart)
+watch(currentTheme, () => {
+  renderProgressChart()
+  renderSlideChart()
+})
 
 onMounted(loadInsights)
 onBeforeUnmount(() => {
   clearTimeout(searchTimer)
+  destroyProgressChart()
   destroyChart()
 })
 </script>
@@ -362,7 +485,7 @@ onBeforeUnmount(() => {
           </svg>
         </span>
         <div class="analytics-stat-copy">
-          <div class="analytics-stat-title">School Avg. Engagement</div>
+          <div class="analytics-stat-title">{{ isTeacherScope ? 'My Avg. Engagement' : 'School Avg. Engagement' }}</div>
           <div class="analytics-stat-value">{{ formatPercent(summary.overall_average_engagement) }}</div>
           <div class="analytics-stat-note">Weighted across classified detections</div>
         </div>
@@ -400,6 +523,38 @@ onBeforeUnmount(() => {
         </div>
       </div>
     </div>
+
+    <section class="page-card p-6" aria-label="Teaching engagement progress over time">
+      <div class="flex flex-wrap items-start justify-between gap-3">
+        <div>
+          <h2 class="text-base font-semibold text-navy">
+            {{ isTeacherScope ? 'My Teaching Engagement Progress' : 'Organization Engagement Progress' }}
+          </h2>
+          <p class="mt-1 text-xs text-gray-500">
+            {{ isTeacherScope
+              ? 'Private self-reflection trend tracking how your engagement evolves across sessions as you refine slides and pacing.'
+              : 'Tracks how engagement evolves across sessions over time to measure instructional improvement.' }}
+          </p>
+        </div>
+        <span
+          class="inline-flex items-center rounded-full px-3 py-1 text-xs font-semibold tabular-nums"
+          :class="trendBadgeClass(progress.status)"
+        >
+          {{ formatTrendLabel(progress.status, progress.delta) }}
+        </span>
+      </div>
+
+      <p v-if="progress.takeaway" class="mt-3 text-sm text-gray-700">
+        {{ progress.takeaway }}
+      </p>
+
+      <div v-if="progress.points && progress.points.length >= 2" class="mt-4 h-56">
+        <canvas ref="progressChartCanvas" aria-label="Engagement progress line chart" />
+      </div>
+      <div v-else class="mt-4 rounded-xl border border-gray-200 px-4 py-5 text-center text-xs text-gray-500">
+        Run at least 2 sessions with engagement detections to plot your session-by-session growth curve.
+      </div>
+    </section>
 
     <div class="platform-data-panel page-card overflow-hidden">
       <div class="classes-section-switcher border-b border-gray-200 px-4 py-3">
@@ -543,9 +698,19 @@ onBeforeUnmount(() => {
                   <span class="block text-xs text-gray-400">Last: {{ formatDate(row.last_session_date) }}</span>
                 </td>
                 <td data-label="Avg. Engagement" class="px-5 py-4">
-                  <span class="inline-flex rounded-full px-2.5 py-1 text-xs font-semibold tabular-nums" :class="presentationEngagementBadgeClass(row.average_engagement)">
-                    {{ formatPercent(row.average_engagement) }}
-                  </span>
+                  <div class="flex flex-col items-start gap-1">
+                    <span class="inline-flex rounded-full px-2.5 py-1 text-xs font-semibold tabular-nums" :class="presentationEngagementBadgeClass(row.average_engagement)">
+                      {{ formatPercent(row.average_engagement) }}
+                    </span>
+                    <span
+                      v-if="row.improvement"
+                      class="inline-flex rounded-full px-2 py-0.5 text-[11px] font-semibold tabular-nums"
+                      :class="trendBadgeClass(row.improvement.status)"
+                      :title="`First run ${row.improvement.first_engagement}% → Latest run ${row.improvement.latest_engagement}%`"
+                    >
+                      {{ row.improvement.change > 0 ? '+' : '' }}{{ row.improvement.change }}% vs 1st run
+                    </span>
+                  </div>
                 </td>
                 <td data-label="Session Range" class="px-5 py-4 text-xs tabular-nums text-gray-600">
                   <template v-if="row.high_session_engagement !== null">
@@ -571,9 +736,9 @@ onBeforeUnmount(() => {
                     <button
                       type="button"
                       class="platform-action-button"
-                      @click="loadDetail(row.key)"
+                      @click="loadDetail(row.key, { scroll: true })"
                     >
-                      {{ row.key === selectedKey ? 'Inspecting' : 'Compare' }}
+                      {{ row.key === selectedKey ? 'Comparing' : 'Compare' }}
                     </button>
                   </div>
                 </td>
@@ -593,7 +758,7 @@ onBeforeUnmount(() => {
       </section>
     </div>
 
-    <div v-if="selectedKey" class="platform-data-panel page-card overflow-hidden">
+    <div v-if="selectedKey" ref="detailSectionRef" class="platform-data-panel page-card overflow-hidden">
       <section class="classes-panel overflow-hidden" aria-label="Same-presentation comparison">
         <div class="classes-panel-heading classes-panel-header border-b border-gray-200">
           <div>
@@ -605,6 +770,13 @@ onBeforeUnmount(() => {
                 Generalized across {{ detail.presentation.session_count }} {{ detail.presentation.session_count === 1 ? 'session' : 'sessions' }}
                 <template v-if="detail.presentation.deck_count > 1"> ({{ detail.presentation.deck_count }} matching decks)</template>
                 · Overall engagement: <strong class="text-gray-900">{{ formatPercent(detail.presentation.average_engagement) }}</strong>
+                <template v-if="detail.presentation.improvement">
+                  · First → Latest:
+                  <strong class="text-gray-900">
+                    {{ detail.presentation.improvement.first_engagement }}% → {{ detail.presentation.improvement.latest_engagement }}%
+                    ({{ detail.presentation.improvement.change > 0 ? '+' : '' }}{{ detail.presentation.improvement.change }}%)
+                  </strong>
+                </template>
               </template>
               <template v-else>Loading slide averages and session comparison…</template>
             </p>

@@ -513,6 +513,7 @@ def build_session_analytics(session, previous_session=None):
             'id': session.pk,
             'subject_code': session.subject.subject_code,
             'subject_name': session.subject.subject_name,
+            'presentation_title': session.presentation.title if session.presentation_id else '',
             'classroom': session.subject.classroom.room_code,
             'teacher_name': session.user.get_full_name() or session.user.username,
             'session_date': session.session_date,

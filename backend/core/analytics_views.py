@@ -6,8 +6,9 @@ from rest_framework.views import APIView
 
 from .analytics import build_session_analytics, previous_compatible_session
 from .lifecycle import filter_lifecycle
+from .models import User
 from .pagination import paginated_response
-from .permissions import IsOrganizationAdmin, IsOrganizationUser
+from .permissions import IsOrganizationUser
 from .presentation_analytics import build_presentation_detail, build_presentation_insights
 from .report_generation import analytics_csv_content
 from .session_access import meeting_context, sessions_for_user
@@ -66,6 +67,7 @@ class AnalyticsSessionListView(APIView):
                     'id': session.pk,
                     'subject_code': session.subject.subject_code,
                     'subject_name': session.subject.subject_name,
+                    'presentation_title': session.presentation.title if session.presentation_id else '',
                     'classroom': session.subject.classroom.room_code,
                     'teacher_name': session.user.get_full_name() or session.user.username,
                     'session_date': session.session_date,
@@ -99,7 +101,7 @@ class SessionAnalyticsCsvView(AnalyticsSessionMixin, APIView):
 
 
 class PresentationInsightsListView(APIView):
-    permission_classes = [IsOrganizationAdmin]
+    permission_classes = [IsOrganizationUser]
 
     def get(self, request):
         group_by = request.query_params.get('group_by', 'presentation').strip().lower()
@@ -111,8 +113,10 @@ class PresentationInsightsListView(APIView):
                 subject_id = int(raw_subject)
             except ValueError:
                 return Response({'subject': ['Select a valid subject.']}, status=400)
+        teacher = request.user if request.user.role == User.Role.TEACHER else None
         payload = build_presentation_insights(
             request.user.organization,
+            teacher=teacher,
             group_by=group_by,
             search=search,
             subject_id=subject_id,
@@ -121,13 +125,15 @@ class PresentationInsightsListView(APIView):
 
 
 class PresentationInsightsDetailView(APIView):
-    permission_classes = [IsOrganizationAdmin]
+    permission_classes = [IsOrganizationUser]
 
     def get(self, request):
         group_by = request.query_params.get('group_by', 'presentation').strip().lower()
         key = request.query_params.get('key', '').strip()
+        teacher = request.user if request.user.role == User.Role.TEACHER else None
         detail = build_presentation_detail(
             request.user.organization,
+            teacher=teacher,
             group_by=group_by,
             key=key,
         )

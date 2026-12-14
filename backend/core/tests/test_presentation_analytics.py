@@ -297,8 +297,9 @@ class PresentationInsightsTests(TestCase):
         missing_detail = self.client.get(reverse('analytics-presentation-detail'), {'key': '999999'})
         self.assertEqual(missing_detail.status_code, 404)
 
-    def test_only_org_admin_can_access_and_cross_tenant_data_is_isolated(self):
-        for user in (self.teacher_1, self.it_admin, self.system_admin):
+    def test_teacher_scoped_insights_progress_and_role_isolation(self):
+        # IT Admin and System Admin remain blocked
+        for user in (self.it_admin, self.system_admin):
             with self.subTest(role=user.role):
                 self.client.force_login(user)
                 self.assertEqual(self.client.get(reverse('analytics-presentation-list')).status_code, 403)
@@ -310,9 +311,56 @@ class PresentationInsightsTests(TestCase):
                     403,
                 )
 
+        # Teacher 1 sees only Teacher 1's own presentation & sessions (never Teacher 2's)
+        self.client.force_login(self.teacher_1)
+        t1_list = self.client.get(reverse('analytics-presentation-list'), {'group_by': 'presentation'})
+        self.assertEqual(t1_list.status_code, 200)
+        t1_data = t1_list.json()
+        self.assertEqual(t1_data['scope'], 'teacher')
+        self.assertEqual(t1_data['summary']['presentations_analyzed'], 1)
+        self.assertEqual(t1_data['summary']['total_sessions'], 2)
+        self.assertEqual([r['key'] for r in t1_data['results']], [str(self.ppt_math_1.pk)])
+        self.assertEqual(t1_data['results'][0]['improvement']['first_engagement'], 70.0)
+        self.assertEqual(t1_data['results'][0]['improvement']['latest_engagement'], 70.0)
+        self.assertEqual(t1_data['results'][0]['improvement']['status'], 'steady')
+        self.assertEqual(t1_data['progress']['sessions_analyzed'], 2)
+        self.assertEqual(t1_data['progress']['status'], 'steady')
+        self.assertEqual(len(t1_data['progress']['points']), 2)
+
+        # Teacher 1 can drill down into own deck, but gets 404 for Teacher 2's deck
+        t1_own_detail = self.client.get(
+            reverse('analytics-presentation-detail'),
+            {'group_by': 'presentation', 'key': str(self.ppt_math_1.pk)},
+        )
+        self.assertEqual(t1_own_detail.status_code, 200)
+        self.assertEqual(len(t1_own_detail.json()['sessions']), 2)
+
+        t1_other_detail = self.client.get(
+            reverse('analytics-presentation-detail'),
+            {'group_by': 'presentation', 'key': str(self.ppt_sci.pk)},
+        )
+        self.assertEqual(t1_other_detail.status_code, 404)
+
+        # Verify improving trend when a later session rises significantly
+        self._create_session_with_data(
+            self.subj_math,
+            self.teacher_1,
+            self.ppt_math_1,
+            self.cam_a,
+            timezone.now() - timedelta(minutes=30),
+            [(self.math_1_slides[0], 10, 0, 0, 0, 0, False), (self.math_1_slides[1], 8, 2, 0, 0, 0, False)],
+        )
+        t1_improved = self.client.get(reverse('analytics-presentation-list'), {'group_by': 'presentation'}).json()
+        self.assertEqual(t1_improved['progress']['status'], 'improving')
+        self.assertGreater(t1_improved['progress']['delta'], 0)
+        self.assertEqual(t1_improved['results'][0]['improvement']['status'], 'improving')
+        self.assertEqual(t1_improved['results'][0]['improvement']['change'], 20.0)
+
         # Org A admin cannot access Org B's presentation
         self.client.force_login(self.org_admin)
-        listed_keys = {r['key'] for r in self.client.get(reverse('analytics-presentation-list')).json()['results']}
+        org_list = self.client.get(reverse('analytics-presentation-list')).json()
+        self.assertEqual(org_list['scope'], 'organization')
+        listed_keys = {r['key'] for r in org_list['results']}
         self.assertNotIn(str(self.ppt_b.pk), listed_keys)
         cross_detail = self.client.get(
             reverse('analytics-presentation-detail'),

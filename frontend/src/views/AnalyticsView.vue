@@ -4,6 +4,7 @@ import { useRoute, useRouter } from 'vue-router'
 import { Chart, registerables } from 'chart.js'
 import AppLayout from '../layouts/AppLayout.vue'
 import PaginationControls from '../components/PaginationControls.vue'
+import CompareSessionsPanel from '../components/CompareSessionsPanel.vue'
 import PresentationInsightsPanel from '../components/PresentationInsightsPanel.vue'
 import { currentUser } from '../auth'
 import {
@@ -23,9 +24,11 @@ const route = useRoute()
 const router = useRouter()
 const isOrgAdmin = computed(() => currentUser.value?.role === 'org_admin')
 const activeTab = ref(
-  isOrgAdmin.value && route.query.tab === 'presentations' && !route.query.session
-    ? 'presentations'
-    : 'sessions',
+  route.query.session
+    ? 'sessions'
+    : (route.query.tab === 'compare'
+      ? 'compare'
+      : (isOrgAdmin.value && route.query.tab === 'presentations' ? 'presentations' : 'sessions')),
 )
 
 const categories = [
@@ -188,8 +191,8 @@ async function selectAnalyticsTab(tab) {
   if (tab === 'presentations' && !isOrgAdmin.value) return
   activeTab.value = tab
   const nextQuery = { ...route.query }
-  if (tab === 'presentations') {
-    nextQuery.tab = 'presentations'
+  if (tab === 'presentations' || tab === 'compare') {
+    nextQuery.tab = tab
     delete nextQuery.session
   } else {
     delete nextQuery.tab
@@ -226,7 +229,7 @@ onBeforeUnmount(destroyChart)
       <section class="app-page-hero platform-management-hero page-card">
         <div class="platform-management-hero-copy">
           <h1>Analytics</h1>
-          <p>{{ isOrgAdmin ? 'Review per-slide classroom engagement and compare presentation effectiveness across your organization.' : 'Review per-slide classroom engagement, session duration, and data quality.' }}</p>
+          <p>{{ isOrgAdmin ? 'Review per-slide classroom engagement, school-wide teaching progress, and presentation effectiveness.' : 'Review per-slide classroom engagement, compare your presentations, and track your teaching progress over time.' }}</p>
           <div v-if="activeTab === 'sessions' && selectedSessionId" class="platform-management-hero-actions">
             <a
               :href="analyticsCsvUrl(selectedSessionId)"
@@ -243,7 +246,7 @@ onBeforeUnmount(destroyChart)
         <img src="/illustrations/teacher-hero.webp" width="960" height="640" alt="" aria-hidden="true" class="platform-management-hero-art">
       </section>
 
-      <div v-if="isOrgAdmin" class="page-card px-4 py-3">
+      <div class="page-card px-4 py-3">
         <div class="classes-section-tabs" role="tablist" aria-label="Analytics sections">
           <button
             type="button"
@@ -257,6 +260,16 @@ onBeforeUnmount(destroyChart)
           <button
             type="button"
             role="tab"
+            :aria-selected="activeTab === 'compare'"
+            :class="{ active: activeTab === 'compare' }"
+            @click="selectAnalyticsTab('compare')"
+          >
+            Compare Sessions
+          </button>
+          <button
+            v-if="isOrgAdmin"
+            type="button"
+            role="tab"
             :aria-selected="activeTab === 'presentations'"
             :class="{ active: activeTab === 'presentations' }"
             @click="selectAnalyticsTab('presentations')"
@@ -266,8 +279,13 @@ onBeforeUnmount(destroyChart)
         </div>
       </div>
 
+      <CompareSessionsPanel
+        v-if="activeTab === 'compare'"
+        @open-session="openSessionFromPresentations"
+      />
+
       <PresentationInsightsPanel
-        v-if="isOrgAdmin && activeTab === 'presentations'"
+        v-else-if="isOrgAdmin && activeTab === 'presentations'"
         @open-session="openSessionFromPresentations"
       />
 
