@@ -38,6 +38,9 @@ test('every navbar anchor link targets an existing section id on the landing pag
 
 test('landing page obeys flat no-gradient, reduced-motion, dark mode, and performance rules', () => {
   assert.doesNotMatch(css, /linear-gradient|radial-gradient|bg-gradient-/)
+  assert.match(css, /var\(--primary-action/)
+  assert.match(css, /#eef0ff/i)
+  assert.match(css, /#1a2a66/i)
   assert.match(css, /html\.dark \.landing-page/)
   assert.match(css, /@media \(prefers-reduced-motion: reduce\)/)
   assert.match(css, /@media \(max-width: 1024px\)/)
