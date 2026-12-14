@@ -3,7 +3,9 @@ import { computed, onMounted, onUnmounted, reactive, ref, watch } from 'vue'
 import { useRoute } from 'vue-router'
 import AppLayout from '../layouts/AppLayout.vue'
 import AppConfirmDialog from '../components/AppConfirmDialog.vue'
+import DatePickerField from '../components/DatePickerField.vue'
 import PaginationControls from '../components/PaginationControls.vue'
+import SearchableSelectField from '../components/SearchableSelectField.vue'
 import SessionTiming from '../components/SessionTiming.vue'
 import {
   REPORT_DATE_PRESETS,
@@ -50,7 +52,25 @@ let optionSearchTimer = null
 let resettingFilters = false
 const { confirmation, requestConfirmation, acceptConfirmation, cancelConfirmation } = useConfirmation()
 
-const selectedSession = computed(() => sessions.value.find(session => String(session.id) === String(selectedSessionId.value)) || null)
+const selectedSessionRecord = ref(null)
+const selectedSession = computed(() => (
+  sessions.value.find(session => String(session.id) === String(selectedSessionId.value))
+  || (selectedSessionRecord.value && String(selectedSessionRecord.value.id) === String(selectedSessionId.value) ? selectedSessionRecord.value : null)
+))
+const sessionOptions = computed(() => sessions.value.map((session) => ({
+  value: String(session.id),
+  label: sessionLabel(session),
+})))
+const selectedSessionLabel = computed(() => (selectedSession.value ? sessionLabel(selectedSession.value) : ''))
+watch(
+  () => [selectedSessionId.value, sessions.value],
+  () => {
+    const match = sessions.value.find((session) => String(session.id) === String(selectedSessionId.value))
+    if (match) selectedSessionRecord.value = match
+    else if (!selectedSessionId.value) selectedSessionRecord.value = null
+  },
+  { immediate: true },
+)
 const hasActiveFilters = computed(() => (
   Boolean(filters.search.trim() || filters.report_type || filters.date_from || filters.date_to)
 ))
@@ -123,12 +143,16 @@ async function fetchFilteredReports(page = reportPage.value, { refreshSummary = 
 async function loadOptions(page = optionPage.value) {
   optionsLoading.value = true
   try {
-    const data = await fetchReportOptions({ page, search: optionSearch.value.trim() })
+    const data = await fetchReportOptions({
+      page,
+      search: optionSearch.value.trim(),
+      ...(optionSearch.value.trim() ? {} : (selectedSessionId.value ? { selected: selectedSessionId.value } : {})),
+    })
     optionPage.value = page
     optionCount.value = data.count
     sessions.value = data.results
-    if (!sessions.value.some((item) => String(item.id) === selectedSessionId.value)) {
-      selectedSessionId.value = sessions.value.length ? String(sessions.value[0].id) : ''
+    if (!selectedSessionId.value && sessions.value.length) {
+      selectedSessionId.value = String(sessions.value[0].id)
     }
   } catch (requestError) {
     error.value = requestError.message || 'Unable to load completed sessions.'
@@ -291,28 +315,35 @@ onUnmounted(() => {
       <section class="platform-data-panel page-card overflow-hidden" aria-label="Report generator and history">
         <div class="border-b border-gray-200 p-6">
           <div class="flex flex-col xl:flex-row xl:items-end justify-between gap-4">
-            <div class="grid grid-cols-1 md:grid-cols-[minmax(0,260px)_minmax(0,1fr)] gap-3 flex-1">
-              <label class="reports-picker-label">
-                Find closed class meeting
-                <input
-                  v-model="optionSearch"
-                  type="search"
-                  placeholder="Search subject, room, or teacher…"
-                  :disabled="Boolean(generating)"
-                >
-              </label>
-              <label class="reports-picker-label">
-                Closed class meeting
-                <select
+            <div class="flex-1 min-w-0">
+              <div class="reports-picker-label">
+                <label for="reports-session-combobox">Closed class meeting</label>
+                <SearchableSelectField
+                  id="reports-session-combobox"
                   v-model="selectedSessionId"
-                  :disabled="loading || optionsLoading || !sessions.length || Boolean(generating)"
+                  v-model:search="optionSearch"
+                  :options="sessionOptions"
+                  :selected-label-fallback="selectedSessionLabel"
+                  remote
+                  :loading="optionsLoading"
+                  :disabled="loading || Boolean(generating) || (!sessions.length && !optionSearch.trim())"
+                  placeholder="No closed class meetings available"
+                  search-placeholder="Find closed class meeting (subject, room, or teacher)…"
+                  :empty-label="optionSearch.trim() ? 'No closed meetings match your search.' : 'No closed class meetings available.'"
+                  aria-label="Find closed class meeting"
                 >
-                  <option v-if="!sessions.length" value="">
-                    {{ optionSearch.trim() ? 'No closed meetings match your search' : 'No closed class meetings available' }}
-                  </option>
-                  <option v-for="session in sessions" :key="session.id" :value="String(session.id)">{{ sessionLabel(session) }}</option>
-                </select>
-              </label>
+                  <template v-if="optionCount > pageSize" #footer>
+                    <PaginationControls
+                      class="border-t-0 p-0"
+                      :page="optionPage"
+                      :count="optionCount"
+                      :page-size="pageSize"
+                      :disabled="loading || optionsLoading || Boolean(generating)"
+                      @change="loadOptions"
+                    />
+                  </template>
+                </SearchableSelectField>
+              </div>
             </div>
 
             <div class="flex flex-col sm:flex-row gap-2.5 shrink-0">
@@ -334,8 +365,6 @@ onUnmounted(() => {
             <span><span class="app-review-summary-label">Outcome:</span> <strong>{{ meetingOutcome(selectedSession) }}</strong></span>
           </div>
           <p v-else-if="!loading" class="mt-3 text-xs text-gray-500">Each report covers one closed meeting, including classes saved for later. Complete a classroom session to enable PDF and CSV generation.</p>
-
-          <PaginationControls v-if="optionCount > pageSize" class="mt-4 border-t-0 px-0 pb-0" :page="optionPage" :count="optionCount" :page-size="pageSize" :disabled="loading || optionsLoading || Boolean(generating)" @change="loadOptions" />
 
           <div v-if="error" class="mt-4 flex items-center justify-between gap-3 rounded-xl border border-red-200 bg-red-50 px-4 py-2.5 text-sm text-red-700" role="alert">
             <span>{{ error }}</span>
@@ -398,14 +427,14 @@ onUnmounted(() => {
                 </option>
               </select>
             </label>
-            <label class="logs-filter-field">
-              Class From
-              <input v-model="filters.date_from" type="date" @change="onCustomDateChange">
-            </label>
-            <label class="logs-filter-field">
-              Class To
-              <input v-model="filters.date_to" type="date" @change="onCustomDateChange">
-            </label>
+            <div class="logs-filter-field">
+              <label for="reports-date-from">Class From</label>
+              <DatePickerField id="reports-date-from" v-model="filters.date_from" :max="filters.date_to || undefined" placeholder="Any start date" aria-label="Class from date" @change="onCustomDateChange" />
+            </div>
+            <div class="logs-filter-field">
+              <label for="reports-date-to">Class To</label>
+              <DatePickerField id="reports-date-to" v-model="filters.date_to" :min="filters.date_from || undefined" placeholder="Any end date" aria-label="Class to date" @change="onCustomDateChange" />
+            </div>
             <div class="logs-filter-reset">
               <button type="button" class="btn-secondary w-full justify-center" :disabled="loading || !hasActiveFilters" @click="resetFilters">
                 Reset

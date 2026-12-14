@@ -35,7 +35,7 @@ function resultLabel(box) {
 }
 
 function valueLabel(value, unit = '', decimals = 2) {
-  return value == null ? '—' : `${value.toFixed(decimals)}${unit}`
+  return value == null ? '-' : `${value.toFixed(decimals)}${unit}`
 }
 
 function featureLabel(key) {
@@ -163,65 +163,81 @@ onUnmounted(() => {
 </script>
 
 <template>
-  <AppDialog open labelledby="camera-preview-title" panel-class="classes-dialog-panel-wide" @close="$emit('close')">
-    <div class="space-y-4 p-5">
-      <div class="flex flex-wrap items-start justify-between gap-3">
-        <h2 id="camera-preview-title" class="text-xl font-semibold">{{ camera.name }} preview</h2>
+  <AppDialog open labelledby="camera-preview-title" size="xl" panel-class="classes-dialog-panel-wide" @close="$emit('close')">
+    <div class="app-dialog-shell">
+      <div class="app-dialog-header">
+        <div class="app-dialog-heading">
+          <h2 id="camera-preview-title" class="app-dialog-title">{{ camera.name }} preview</h2>
+          <p class="app-dialog-subtitle">Live detection check. Video frames are never recorded or stored.</p>
+        </div>
+        <button type="button" data-dialog-close class="app-dialog-close" aria-label="Close camera preview" @click="$emit('close')">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M6 6 18 18M18 6 6 18" /></svg>
+        </button>
+      </div>
+
+      <div class="app-dialog-body space-y-4">
+        <p v-if="message" class="border-b border-gray-200 pb-4 text-sm text-gray-600" role="status">{{ message }}</p>
+        <canvas v-show="hasFrame" ref="canvas" class="mx-auto max-h-[56dvh] max-w-full rounded-xl" role="img" :aria-label="`Latest analyzed frame from ${camera.name}`" />
+
+        <div class="flex flex-wrap items-center justify-between gap-3">
+          <label class="flex min-h-11 cursor-pointer items-center gap-2 text-sm font-semibold">
+            <input v-model="showDetections" type="checkbox" class="h-4 w-4 rounded border-gray-300">
+            <span>Show detections</span>
+          </label>
+          <ul v-if="showDetections" class="flex flex-wrap gap-x-4 gap-y-2 text-xs" aria-label="Detection box legend">
+            <li v-for="(color, state) in colors" :key="state" class="flex items-center gap-2 capitalize">
+              <span aria-hidden="true" class="size-3 rounded-sm border border-gray-500" :style="{ backgroundColor: color }" />
+              {{ state }}
+            </li>
+          </ul>
+        </div>
+
+        <section v-if="showDetections && selectedTrack" class="app-dialog-section space-y-3" aria-labelledby="preview-signals-title">
+          <div class="flex flex-wrap items-center justify-between gap-2">
+            <h3 id="preview-signals-title" class="app-dialog-section-title">Pipeline readings</h3>
+            <label class="flex items-center gap-2 text-sm font-medium">
+              <span>Track</span>
+              <select :value="selectedTrack.track_id" class="app-dialog-select w-auto min-w-24" @change="selectedId = Number($event.target.value)">
+                <option v-for="track in tracks" :key="track.track_id" :value="track.track_id">#{{ track.track_id }}</option>
+              </select>
+            </label>
+          </div>
+          <dl class="grid grid-cols-2 gap-3 text-sm sm:grid-cols-3">
+            <div><dt class="text-xs text-gray-500">Engagement estimate</dt><dd class="font-semibold">{{ resultLabel(selectedTrack) }}</dd></div>
+            <div><dt class="text-xs text-gray-500">Face model class</dt><dd>{{ selectedTrack.raw_state || '-' }}</dd></div>
+            <div><dt class="text-xs text-gray-500">Peak class probability</dt><dd>{{ valueLabel(selectedTrack.state_score == null ? null : selectedTrack.state_score * 100, '%', 1) }}</dd></div>
+            <div><dt class="text-xs text-gray-500">Temporal attention</dt><dd>{{ selectedTrack.attention || (selectedTrack.features ? 'Warming up' : '-') }}</dd></div>
+            <div><dt class="text-xs text-gray-500">Attention decision margin</dt><dd>{{ valueLabel(selectedTrack.attention_margin) }}</dd></div>
+            <div v-for="[feature, label, unit] in geometry" :key="feature">
+              <dt class="text-xs text-gray-500">{{ label }}</dt><dd>{{ valueLabel(selectedTrack.features?.[feature], unit) }}</dd>
+            </div>
+          </dl>
+          <p v-if="!selectedTrack.features" class="text-sm text-gray-500">Facial measurements are unavailable for this frame.</p>
+          <details v-if="blendshapes.length || selectedTrack.attention_features" class="border-t border-gray-200 pt-2">
+            <summary class="min-h-11 cursor-pointer py-2.5 text-sm font-semibold">Model inputs</summary>
+            <div v-if="blendshapes.length" class="mb-3">
+              <h4 class="mb-1 text-sm font-semibold">Facial blendshapes</h4>
+              <dl class="grid grid-cols-2 gap-2 text-xs sm:grid-cols-4">
+                <div v-for="[feature, value] in blendshapes" :key="feature">
+                  <dt class="break-all text-gray-500">{{ feature.slice(3) }}</dt><dd>{{ valueLabel(value, '', 3) }}</dd>
+                </div>
+              </dl>
+            </div>
+            <div v-if="selectedTrack.attention_features">
+              <h4 class="mb-1 text-sm font-semibold">Temporal attention inputs</h4>
+              <dl class="grid grid-cols-2 gap-2 text-xs sm:grid-cols-4">
+                <div v-for="(value, feature) in selectedTrack.attention_features" :key="feature">
+                  <dt class="text-gray-500">{{ featureLabel(feature) }}</dt><dd>{{ valueLabel(value, /yaw|pitch|roll/.test(feature) ? '°' : '', 3) }}</dd>
+                </div>
+              </dl>
+            </div>
+          </details>
+        </section>
+      </div>
+
+      <div class="app-dialog-footer">
         <button type="button" class="btn-secondary" @click="$emit('close')">Close Preview</button>
       </div>
-      <p v-if="message" class="rounded-xl border border-gray-200 p-4 text-sm" role="status">{{ message }}</p>
-      <canvas v-show="hasFrame" ref="canvas" class="mx-auto max-h-[60dvh] max-w-full rounded-xl" role="img" :aria-label="`Latest analyzed frame from ${camera.name}`" />
-      <label class="flex min-h-11 items-center gap-2 text-sm font-semibold">
-        <input v-model="showDetections" type="checkbox">
-        Show detections
-      </label>
-      <ul v-if="showDetections" class="flex flex-wrap gap-x-4 gap-y-2 text-xs" aria-label="Detection box legend">
-        <li v-for="(color, state) in colors" :key="state" class="flex items-center gap-2 capitalize">
-          <span aria-hidden="true" class="size-3 rounded-sm border border-gray-500" :style="{ backgroundColor: color }" />
-          {{ state }}
-        </li>
-      </ul>
-      <section v-if="showDetections && selectedTrack" class="space-y-3 rounded-xl border border-gray-200 p-4" aria-labelledby="preview-signals-title">
-        <div class="flex flex-wrap items-center justify-between gap-2">
-          <h3 id="preview-signals-title" class="font-semibold">Pipeline readings</h3>
-          <label class="flex items-center gap-2 text-sm">
-            Track
-            <select :value="selectedTrack.track_id" class="min-h-11 rounded-xl border border-gray-200 px-3" @change="selectedId = Number($event.target.value)">
-              <option v-for="track in tracks" :key="track.track_id" :value="track.track_id">#{{ track.track_id }}</option>
-            </select>
-          </label>
-        </div>
-        <dl class="grid grid-cols-2 gap-3 text-sm sm:grid-cols-3">
-          <div><dt>Engagement estimate</dt><dd class="font-semibold">{{ resultLabel(selectedTrack) }}</dd></div>
-          <div><dt>Face model class</dt><dd>{{ selectedTrack.raw_state || '—' }}</dd></div>
-          <div><dt>Peak class probability</dt><dd>{{ valueLabel(selectedTrack.state_score == null ? null : selectedTrack.state_score * 100, '%', 1) }}</dd></div>
-          <div><dt>Temporal attention</dt><dd>{{ selectedTrack.attention || (selectedTrack.features ? 'Warming up' : '—') }}</dd></div>
-          <div><dt>Attention decision margin</dt><dd>{{ valueLabel(selectedTrack.attention_margin) }}</dd></div>
-          <div v-for="[feature, label, unit] in geometry" :key="feature">
-            <dt>{{ label }}</dt><dd>{{ valueLabel(selectedTrack.features?.[feature], unit) }}</dd>
-          </div>
-        </dl>
-        <p v-if="!selectedTrack.features" class="text-sm text-gray-500">Facial measurements are unavailable for this frame.</p>
-        <details v-if="blendshapes.length || selectedTrack.attention_features">
-          <summary class="min-h-11 cursor-pointer py-3 text-sm font-semibold">Model inputs</summary>
-          <div v-if="blendshapes.length" class="mb-3">
-            <h4 class="mb-1 text-sm font-semibold">Facial blendshapes</h4>
-            <dl class="grid grid-cols-2 gap-2 text-xs sm:grid-cols-4">
-              <div v-for="[feature, value] in blendshapes" :key="feature">
-                <dt class="break-all">{{ feature.slice(3) }}</dt><dd>{{ valueLabel(value, '', 3) }}</dd>
-              </div>
-            </dl>
-          </div>
-          <div v-if="selectedTrack.attention_features">
-            <h4 class="mb-1 text-sm font-semibold">Temporal attention inputs</h4>
-            <dl class="grid grid-cols-2 gap-2 text-xs sm:grid-cols-4">
-              <div v-for="(value, feature) in selectedTrack.attention_features" :key="feature">
-                <dt>{{ featureLabel(feature) }}</dt><dd>{{ valueLabel(value, /yaw|pitch|roll/.test(feature) ? '°' : '', 3) }}</dd>
-              </div>
-            </dl>
-          </div>
-        </details>
-      </section>
     </div>
   </AppDialog>
 </template>

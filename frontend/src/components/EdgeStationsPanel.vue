@@ -314,18 +314,24 @@ onMounted(() => {
   <AppDialog
     :open="modalOpen"
     labelledby="station-form-title"
+    size="md"
     panel-class="classes-dialog-panel"
     :busy="saving"
     @close="closeModal"
   >
-    <form @submit.prevent="submitForm">
-      <div class="sticky top-0 z-10 flex items-center justify-between border-b bg-white px-6 py-4">
-        <h2 id="station-form-title" class="text-lg font-bold text-gray-900">{{ editingStation ? 'Edit Processing Station' : 'Register Processing Station' }}</h2>
-        <button type="button" class="text-gray-400" aria-label="Close station dialog" @click="closeModal">✕</button>
+    <form class="app-dialog-form" @submit.prevent="submitForm">
+      <div class="app-dialog-header">
+        <div class="app-dialog-heading">
+          <h2 id="station-form-title" class="app-dialog-title">{{ editingStation ? 'Edit Processing Station' : 'Register Processing Station' }}</h2>
+        </div>
+        <button type="button" data-dialog-close class="app-dialog-close" aria-label="Close station dialog" :disabled="saving" @click="closeModal">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M6 6 18 18M18 6 6 18" /></svg>
+        </button>
       </div>
-      <div class="space-y-4 p-6">
-        <div v-if="formError" class="rounded-lg bg-red-50 p-3 text-sm text-red-700" role="alert">{{ formError }}</div>
-        <label class="block text-sm font-medium text-gray-700">Station name *
+      <div class="app-dialog-body space-y-5">
+        <div v-if="formError" class="app-dialog-error" role="alert">{{ formError }}</div>
+        <label class="app-dialog-field">
+          <span>Station name *</span>
           <input
             v-model.trim="form.name"
             type="text"
@@ -333,29 +339,29 @@ onMounted(() => {
             maxlength="100"
             placeholder="e.g. Room 201 Laptop"
             :aria-invalid="Boolean(firstError('name'))"
-            class="mt-1.5 w-full rounded-lg border border-gray-300 px-3 py-2.5"
+            class="app-dialog-input"
           >
-          <span v-if="firstError('name')" class="mt-1 block text-xs text-red-600">{{ firstError('name') }}</span>
+          <span v-if="firstError('name')" class="app-field-error">{{ firstError('name') }}</span>
         </label>
 
-        <fieldset class="space-y-2">
-          <legend class="text-sm font-medium text-gray-700">Assigned classrooms (optional)</legend>
-          <p class="text-xs text-gray-500">Leave unchecked to let this station serve all classrooms in your organization.</p>
-          <div v-if="selectableClassrooms.length" class="grid grid-cols-2 gap-2 pt-1">
-            <label v-for="room in selectableClassrooms" :key="room.id" class="flex min-h-11 items-center gap-2 rounded-lg border border-gray-200 px-3 py-2 text-sm">
-              <input type="checkbox" :checked="form.classrooms.includes(room.id)" @change="toggleClassroom(room.id)">
+        <fieldset class="app-dialog-section space-y-2">
+          <legend class="app-dialog-section-title">Assigned classrooms (optional)</legend>
+          <p class="app-dialog-hint">Leave unchecked to let this station serve all classrooms in your organization.</p>
+          <div v-if="selectableClassrooms.length" class="grid grid-cols-2 gap-x-4 gap-y-1 pt-1">
+            <label v-for="room in selectableClassrooms" :key="room.id" class="flex min-h-11 cursor-pointer items-center gap-2.5 rounded-lg px-2 py-1.5 text-sm hover:bg-[var(--primary-tint)]">
+              <input type="checkbox" :checked="form.classrooms.includes(room.id)" class="h-4 w-4 rounded border-gray-300" @change="toggleClassroom(room.id)">
               <span>{{ room.room_code }}</span>
             </label>
           </div>
-          <p v-else class="text-xs text-gray-500">No active classrooms found yet. Add a classroom first, or leave unchecked to serve all future classrooms.</p>
+          <p v-else class="app-dialog-hint">No active classrooms found yet. Add a classroom first, or leave unchecked to serve all future classrooms.</p>
         </fieldset>
 
-        <label class="flex min-h-11 items-center gap-2 text-sm font-medium text-gray-700">
-          <input v-model="form.scheduled_enabled" type="checkbox">
-          Enable scheduled class starts on this station
+        <label class="app-dialog-section flex min-h-11 cursor-pointer items-center gap-2.5 text-sm font-medium text-gray-700">
+          <input v-model="form.scheduled_enabled" type="checkbox" class="h-4 w-4 rounded border-gray-300">
+          <span>Enable scheduled class starts on this station</span>
         </label>
       </div>
-      <div class="flex justify-end gap-3 border-t px-6 py-4">
+      <div class="app-dialog-footer">
         <button type="button" class="btn-secondary" :disabled="saving" @click="closeModal">Cancel</button>
         <button type="submit" class="btn-primary" :disabled="saving">{{ saving ? 'Saving…' : (editingStation ? 'Save Changes' : 'Register Station') }}</button>
       </div>

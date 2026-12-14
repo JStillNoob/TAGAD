@@ -77,7 +77,7 @@ const enterpriseInquiryText = computed(() => {
 
 const enterpriseMailtoHref = computed(() => {
   const orgName = subscription.value?.organization_name || 'Institution'
-  const subject = encodeURIComponent(`TAGAD Enterprise Plan Inquiry — ${orgName}`)
+  const subject = encodeURIComponent(`TAGAD Enterprise Plan Inquiry: ${orgName}`)
   const body = encodeURIComponent(enterpriseInquiryText.value)
   return `mailto:sales@tagad.edu.ph?subject=${subject}&body=${body}`
 })
@@ -520,7 +520,7 @@ onMounted(async () => {
           <div v-if="activeTab === 'plans'" role="tabpanel" aria-label="Monthly subscription plans">
             <div class="border-b border-gray-200 px-6 py-4 space-y-1.5">
               <p class="text-xs font-semibold text-gray-800">
-                Software-only subscription — monthly prices cover TAGAD platform access, analytics, and reports only. Physical hardware (edge server, classroom cameras, mounts, and cabling) is provided separately by your institution.
+                Software-only subscription: monthly prices cover TAGAD platform access, analytics, and reports only. Physical hardware (edge server, classroom cameras, mounts, and cabling) is provided separately by your institution.
               </p>
               <p class="text-xs text-gray-500">
                 Renew early to add 30 days to your current cycle, or upgrade anytime for higher classroom, camera, and teacher limits.
@@ -642,23 +642,23 @@ onMounted(async () => {
                 </span>
               </div>
 
-              <div class="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
-                <div class="rounded-xl border border-gray-200 p-3.5">
+              <div class="grid gap-4 border-t border-gray-200 pt-4 sm:grid-cols-2 lg:grid-cols-4 lg:divide-x lg:divide-gray-200">
+                <div class="min-w-0 lg:pr-4">
                   <p class="text-xs font-semibold text-gray-900">Edge AI Server (1 unit)</p>
                   <p class="mt-1 text-sm font-semibold tabular-nums text-[var(--primary-dark)]">₱35,000 – ₱50,000</p>
                   <p class="mt-1 text-xs text-gray-500">Desktop/Mini-PC with Intel i5 or Ryzen 5, 16 GB RAM, 512 GB SSD, and NVIDIA CUDA GPU (RTX 3050 / 4060).</p>
                 </div>
-                <div class="rounded-xl border border-gray-200 p-3.5">
+                <div class="min-w-0 lg:px-4">
                   <p class="text-xs font-semibold text-gray-900">3× RTSP IP Cameras</p>
                   <p class="mt-1 text-sm font-semibold tabular-nums text-[var(--primary-dark)]">₱3,600 – ₱7,500</p>
                   <p class="mt-1 text-xs text-gray-500">1080p Front, Left, and Right classroom cameras (e.g., Tapo / Hikvision / Dahua, ~₱1,200–₱2,500 each).</p>
                 </div>
-                <div class="rounded-xl border border-gray-200 p-3.5">
+                <div class="min-w-0 lg:px-4">
                   <p class="text-xs font-semibold text-gray-900">Mounts &amp; Cabling</p>
                   <p class="mt-1 text-sm font-semibold tabular-nums text-[var(--primary-dark)]">₱1,000 – ₱2,500</p>
                   <p class="mt-1 text-xs text-gray-500">Wall/ceiling brackets (6–7 ft recommended height), power adapters, and Cat6 UTP cables per room.</p>
                 </div>
-                <div class="rounded-xl border border-gray-200 p-3.5">
+                <div class="min-w-0 lg:pl-4">
                   <p class="text-xs font-semibold text-gray-900">Router / PoE Switch</p>
                   <p class="mt-1 text-sm font-semibold tabular-nums text-[var(--primary-dark)]">₱1,500 – ₱3,500</p>
                   <p class="mt-1 text-xs text-gray-500">Dedicated local gigabit router or PoE switch connecting classroom cameras to the Edge AI server.</p>
@@ -824,21 +824,23 @@ onMounted(async () => {
     <AppDialog
       :open="Boolean(selectedPayment)"
       labelledby="payment-detail-title"
-      panel-class="max-w-lg"
+      size="md"
       @close="closePaymentDetails"
     >
-      <div v-if="selectedPayment">
-        <div class="flex items-center justify-between border-b border-gray-200 px-6 py-4">
-          <div>
-            <h2 id="payment-detail-title" class="text-lg font-semibold text-gray-900">
+      <div v-if="selectedPayment" class="app-dialog-shell">
+        <div class="app-dialog-header">
+          <div class="app-dialog-heading">
+            <h2 id="payment-detail-title" class="app-dialog-title">
               {{ selectedPayment.status === 'paid' ? 'Payment Receipt' : 'Invoice Details' }}
             </h2>
-            <p class="mt-0.5 font-mono text-xs text-gray-500">{{ selectedPayment.invoice_number }}</p>
+            <p class="app-dialog-subtitle font-mono">{{ selectedPayment.invoice_number }}</p>
           </div>
-          <button type="button" class="rounded-lg p-2 text-gray-400 hover:bg-gray-100" aria-label="Close" @click="closePaymentDetails">✕</button>
+          <button type="button" data-dialog-close class="app-dialog-close" aria-label="Close payment details" @click="closePaymentDetails">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M6 6 18 18M18 6 6 18" /></svg>
+          </button>
         </div>
 
-        <dl class="grid gap-3 p-6 text-sm sm:grid-cols-2">
+        <dl class="app-dialog-body grid gap-4 text-sm sm:grid-cols-2">
           <div>
             <dt class="text-xs font-semibold uppercase tracking-wider text-gray-500">Status</dt>
             <dd class="mt-1">
@@ -865,7 +867,7 @@ onMounted(async () => {
           </div>
           <div>
             <dt class="text-xs font-semibold uppercase tracking-wider text-gray-500">Reference</dt>
-            <dd class="mt-1 font-mono text-xs text-gray-700">{{ selectedPayment.reference_number || '—' }}</dd>
+            <dd class="mt-1 font-mono text-xs text-gray-700">{{ selectedPayment.reference_number || '-' }}</dd>
           </div>
           <div>
             <dt class="text-xs font-semibold uppercase tracking-wider text-gray-500">Created</dt>
@@ -873,21 +875,21 @@ onMounted(async () => {
           </div>
           <div>
             <dt class="text-xs font-semibold uppercase tracking-wider text-gray-500">{{ selectedPayment.paid_at ? 'Paid At' : 'Approved By' }}</dt>
-            <dd class="mt-1 text-gray-700">{{ selectedPayment.paid_at ? formatDateTime(selectedPayment.paid_at) : (selectedPayment.approved_by_name || '—') }}</dd>
+            <dd class="mt-1 text-gray-700">{{ selectedPayment.paid_at ? formatDateTime(selectedPayment.paid_at) : (selectedPayment.approved_by_name || '-') }}</dd>
           </div>
-          <div v-if="selectedPayment.period_start && selectedPayment.period_end" class="sm:col-span-2">
+          <div v-if="selectedPayment.period_start && selectedPayment.period_end" class="sm:col-span-2 border-t border-gray-200 pt-3">
             <dt class="text-xs font-semibold uppercase tracking-wider text-gray-500">Covered Billing Cycle</dt>
             <dd class="mt-1 text-gray-800">
               {{ formatBillingDate(selectedPayment.period_start) }} – {{ formatBillingDate(selectedPayment.period_end) }}
             </dd>
           </div>
-          <div v-if="selectedPayment.notes" class="sm:col-span-2">
+          <div v-if="selectedPayment.notes" class="sm:col-span-2 border-t border-gray-200 pt-3">
             <dt class="text-xs font-semibold uppercase tracking-wider text-gray-500">Notes</dt>
-            <dd class="mt-1 rounded-xl border border-gray-200 bg-gray-50 p-3 text-xs text-gray-700">{{ selectedPayment.notes }}</dd>
+            <dd class="mt-1 text-xs leading-5 text-gray-700">{{ selectedPayment.notes }}</dd>
           </div>
         </dl>
 
-        <div class="flex justify-end gap-3 border-t border-gray-200 px-6 py-4">
+        <div class="app-dialog-footer">
           <button
             v-if="selectedPayment.status === 'paid'"
             type="button"
@@ -904,42 +906,44 @@ onMounted(async () => {
     <AppDialog
       :open="invoiceModalOpen"
       labelledby="org-invoice-title"
-      panel-class="max-w-lg"
+      size="md"
       :busy="busy"
       @close="closeInvoiceDialog"
     >
-      <form @submit.prevent="submitInvoice">
-        <div class="flex items-center justify-between border-b border-gray-200 px-6 py-4">
-          <h2 id="org-invoice-title" class="text-lg font-semibold text-gray-900">
-            Request Institutional Invoice
-          </h2>
-          <button type="button" class="rounded-lg p-2 text-gray-400 hover:bg-gray-100" aria-label="Close" @click="closeInvoiceDialog">✕</button>
-        </div>
-        <div class="space-y-4 p-6">
-          <div v-if="invoiceError" class="rounded-lg border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700" role="alert">{{ invoiceError }}</div>
-          <div v-if="invoicePlan" class="rounded-xl border border-gray-200 bg-gray-50 p-4 text-sm">
-            <p class="font-semibold text-gray-900">{{ invoicePlan.name }} — {{ formatPhp(invoicePlan.price_php) }} / month</p>
-            <p class="mt-1 text-xs text-gray-600">
-              Up to {{ invoicePlan.max_classrooms }} classrooms, {{ invoicePlan.max_cameras }} cameras, and {{ invoicePlan.max_teachers }} active teachers.
+      <form class="app-dialog-form" @submit.prevent="submitInvoice">
+        <div class="app-dialog-header">
+          <div class="app-dialog-heading">
+            <h2 id="org-invoice-title" class="app-dialog-title">Request Institutional Invoice</h2>
+            <p v-if="invoicePlan" class="app-dialog-subtitle">
+              {{ invoicePlan.name }} · {{ formatPhp(invoicePlan.price_php) }} / month
             </p>
           </div>
-          <label class="block text-sm font-semibold text-gray-700">
-            Bank transfer / PO reference (optional)
+          <button type="button" data-dialog-close class="app-dialog-close" aria-label="Close invoice request" :disabled="busy" @click="closeInvoiceDialog">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M6 6 18 18M18 6 6 18" /></svg>
+          </button>
+        </div>
+        <div class="app-dialog-body space-y-4">
+          <div v-if="invoiceError" class="app-dialog-error" role="alert">{{ invoiceError }}</div>
+          <p v-if="invoicePlan" class="border-b border-gray-200 pb-3 text-xs text-gray-600">
+            Includes up to {{ invoicePlan.max_classrooms }} classrooms, {{ invoicePlan.max_cameras }} cameras, and {{ invoicePlan.max_teachers }} active teachers.
+          </p>
+          <label class="app-dialog-field">
+            <span>Bank transfer / PO reference (optional)</span>
             <input
               v-model.trim="invoiceForm.reference_number"
               maxlength="100"
               placeholder="e.g. PO-2026-0412 or bank reference"
-              class="mt-1.5 w-full rounded-xl border border-gray-300 px-3 py-2.5 text-sm font-normal outline-none focus:border-indigo-500"
+              class="app-dialog-input"
             />
           </label>
-          <label class="block text-sm font-semibold text-gray-700">
-            Notes for System Administrator (optional)
+          <label class="app-dialog-field">
+            <span>Notes for System Administrator (optional)</span>
             <textarea
               v-model.trim="invoiceForm.notes"
               rows="3"
               maxlength="500"
               placeholder="Include payment date, school finance contact, or billing instructions."
-              class="mt-1.5 w-full rounded-xl border border-gray-300 px-3 py-2.5 text-sm font-normal outline-none focus:border-indigo-500"
+              class="app-dialog-textarea"
             ></textarea>
           </label>
           <label for="invoice-terms-consent" class="flex items-start gap-2.5 text-xs text-gray-600 cursor-pointer">
@@ -958,7 +962,7 @@ onMounted(async () => {
             </span>
           </label>
         </div>
-        <div class="flex justify-end gap-3 border-t border-gray-200 px-6 py-4">
+        <div class="app-dialog-footer">
           <button type="button" class="btn-secondary" :disabled="busy" @click="closeInvoiceDialog">Cancel</button>
           <button type="submit" class="btn-primary" :disabled="busy || !invoiceForm.accepted_terms">{{ busy ? 'Submitting…' : 'Submit Invoice Request' }}</button>
         </div>
@@ -968,37 +972,37 @@ onMounted(async () => {
     <AppDialog
       :open="checkoutTermsOpen"
       labelledby="org-checkout-terms-title"
-      panel-class="max-w-2xl"
+      size="lg"
       :busy="busy"
       @close="closeCheckoutTermsDialog"
     >
-      <form @submit.prevent="confirmOnlineCheckout">
-        <div class="flex items-center justify-between border-b border-gray-200 px-6 py-4">
-          <div>
-            <h2 id="org-checkout-terms-title" class="text-lg font-semibold text-gray-900">
+      <form class="app-dialog-form" @submit.prevent="confirmOnlineCheckout">
+        <div class="app-dialog-header">
+          <div class="app-dialog-heading">
+            <h2 id="org-checkout-terms-title" class="app-dialog-title">
               Review Terms of Service &amp; Privacy Policy
             </h2>
-            <p class="mt-0.5 text-xs text-gray-500">
+            <p class="app-dialog-subtitle">
               Please read and accept both policies before proceeding to Stripe Checkout.
             </p>
           </div>
-          <button type="button" class="rounded-lg p-2 text-gray-400 hover:bg-gray-100" aria-label="Close" @click="closeCheckoutTermsDialog">✕</button>
+          <button type="button" data-dialog-close class="app-dialog-close" aria-label="Close terms review dialog" :disabled="busy" @click="closeCheckoutTermsDialog">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M6 6 18 18M18 6 6 18" /></svg>
+          </button>
         </div>
 
-        <div class="space-y-4 p-6">
-          <div v-if="checkoutTermsError" class="rounded-lg border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700" role="alert">
+        <div class="app-dialog-body space-y-4">
+          <div v-if="checkoutTermsError" class="app-dialog-error" role="alert">
             {{ checkoutTermsError }}
           </div>
 
-          <div v-if="checkoutPlan" class="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[var(--border)] bg-[var(--primary-tint)]/40 px-4 py-3 text-xs">
-            <div>
-              <p class="font-semibold text-gray-900">
-                Selected Plan: {{ checkoutPlan.name }} — {{ formatPhp(checkoutPlan.price_php) }} / month
-              </p>
-              <p class="mt-0.5 text-gray-600">
-                Software-only subscription (up to {{ checkoutPlan.max_classrooms }} classrooms, {{ checkoutPlan.max_cameras }} cameras, {{ checkoutPlan.max_teachers }} active teachers). Physical hardware is excluded.
-              </p>
-            </div>
+          <div v-if="checkoutPlan" class="border-b border-gray-200 pb-3 text-xs">
+            <p class="font-semibold text-gray-900">
+              Selected Plan: {{ checkoutPlan.name }} — {{ formatPhp(checkoutPlan.price_php) }} / month
+            </p>
+            <p class="mt-0.5 text-gray-600">
+              Software-only subscription (up to {{ checkoutPlan.max_classrooms }} classrooms, {{ checkoutPlan.max_cameras }} cameras, {{ checkoutPlan.max_teachers }} active teachers). Physical hardware is excluded.
+            </p>
           </div>
 
           <div
@@ -1085,7 +1089,7 @@ onMounted(async () => {
           </label>
         </div>
 
-        <div class="flex justify-end gap-3 border-t border-gray-200 px-6 py-4">
+        <div class="app-dialog-footer">
           <button type="button" class="btn-secondary" :disabled="busy" @click="closeCheckoutTermsDialog">Cancel</button>
           <button
             type="submit"
@@ -1101,68 +1105,68 @@ onMounted(async () => {
     <AppDialog
       :open="enterpriseModalOpen"
       labelledby="org-enterprise-title"
-      panel-class="max-w-lg"
+      size="md"
       @close="closeEnterpriseDialog"
     >
-      <div>
-        <div class="flex items-center justify-between border-b border-gray-200 px-6 py-4">
-          <h2 id="org-enterprise-title" class="text-lg font-semibold text-gray-900">
-            Request Enterprise Custom Plan
-          </h2>
-          <button type="button" class="rounded-lg p-2 text-gray-400 hover:bg-gray-100" aria-label="Close" @click="closeEnterpriseDialog">✕</button>
+      <div class="app-dialog-shell">
+        <div class="app-dialog-header">
+          <div class="app-dialog-heading">
+            <h2 id="org-enterprise-title" class="app-dialog-title">Request Enterprise Custom Plan</h2>
+            <p class="app-dialog-subtitle">Tell us your required capacity for custom quotas and billing terms.</p>
+          </div>
+          <button type="button" data-dialog-close class="app-dialog-close" aria-label="Close enterprise inquiry" @click="closeEnterpriseDialog">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M6 6 18 18M18 6 6 18" /></svg>
+          </button>
         </div>
-        <div class="space-y-4 p-6">
-          <p class="text-xs text-gray-600">
-            Tell us your school’s required capacity. Once approved, a TAGAD System Administrator will provision a custom Enterprise plan tailored to your exact quotas and billing terms.
-          </p>
+        <div class="app-dialog-body space-y-4">
           <div class="grid gap-3 sm:grid-cols-3">
-            <label class="block text-xs font-semibold text-gray-700">
-              Classrooms
+            <label class="app-dialog-field">
+              <span>Classrooms</span>
               <input
                 v-model.number="enterpriseForm.classrooms"
                 type="number"
                 min="1"
                 max="1000"
-                class="mt-1.5 w-full rounded-xl border border-gray-300 px-3 py-2 text-sm font-normal outline-none focus:border-indigo-500"
+                class="app-dialog-input"
               />
             </label>
-            <label class="block text-xs font-semibold text-gray-700">
-              Cameras
+            <label class="app-dialog-field">
+              <span>Cameras</span>
               <input
                 v-model.number="enterpriseForm.cameras"
                 type="number"
                 min="1"
                 max="3000"
-                class="mt-1.5 w-full rounded-xl border border-gray-300 px-3 py-2 text-sm font-normal outline-none focus:border-indigo-500"
+                class="app-dialog-input"
               />
             </label>
-            <label class="block text-xs font-semibold text-gray-700">
-              Active Teachers
+            <label class="app-dialog-field">
+              <span>Active Teachers</span>
               <input
                 v-model.number="enterpriseForm.teachers"
                 type="number"
                 min="1"
                 max="5000"
-                class="mt-1.5 w-full rounded-xl border border-gray-300 px-3 py-2 text-sm font-normal outline-none focus:border-indigo-500"
+                class="app-dialog-input"
               />
             </label>
           </div>
-          <label class="block text-xs font-semibold text-gray-700">
-            Additional deployment notes (optional)
+          <label class="app-dialog-field">
+            <span>Additional deployment notes (optional)</span>
             <textarea
               v-model.trim="enterpriseForm.notes"
               rows="3"
               maxlength="500"
               placeholder="e.g. Multi-building campus, dedicated edge servers, annual PO billing."
-              class="mt-1.5 w-full rounded-xl border border-gray-300 px-3 py-2 text-sm font-normal outline-none focus:border-indigo-500"
+              class="app-dialog-textarea"
             ></textarea>
           </label>
-          <div class="rounded-xl border border-gray-200 bg-gray-50 p-3.5 text-xs text-gray-600">
+          <div class="border-t border-gray-200 pt-3 text-xs text-gray-600">
             <p class="font-semibold text-gray-800">Direct contact: sales@tagad.edu.ph</p>
             <p class="mt-1">Software-only subscription; classroom cameras and edge hardware are provisioned separately.</p>
           </div>
         </div>
-        <div class="flex flex-wrap justify-end gap-2.5 border-t border-gray-200 px-6 py-4">
+        <div class="app-dialog-footer">
           <button type="button" class="btn-secondary" @click="closeEnterpriseDialog">Close</button>
           <button type="button" class="btn-secondary" @click="copyEnterpriseInquiry">
             {{ enterpriseCopied ? 'Inquiry Copied' : 'Copy Inquiry' }}

@@ -221,12 +221,12 @@ onMounted(loadSessionList)
     </div>
 
     <template v-else>
-      <section class="page-card p-5" aria-label="Comparison summary">
+      <section class="space-y-3 border-b border-gray-200 pb-4" aria-label="Comparison summary">
         <div class="flex flex-wrap items-center justify-between gap-3">
           <div class="min-w-0">
             <h2 class="text-base font-semibold text-navy">Side-by-Side Session Comparison</h2>
             <p class="mt-0.5 text-xs text-gray-500">
-              Pick any two sessions below — the same presentation or two different ones — to compare them side by side.
+              Pick any two sessions below to compare engagement and slide performance side by side.
             </p>
           </div>
           <div class="flex flex-wrap items-center gap-3">
@@ -246,7 +246,7 @@ onMounted(loadSessionList)
 
         <div
           v-if="sameSessionSelected"
-          class="mt-4 rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-xs text-amber-800"
+          class="rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-xs text-amber-800"
           role="status"
         >
           You selected the same session on both sides. Pick a different session on the right to compare.
@@ -254,7 +254,7 @@ onMounted(loadSessionList)
 
         <div
           v-else-if="comparisonVerdict"
-          class="mt-4 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-gray-200 px-4 py-3"
+          class="flex flex-wrap items-center justify-between gap-3 pt-1"
         >
           <div class="flex flex-wrap items-center gap-2.5">
             <span
@@ -320,20 +320,20 @@ onMounted(loadSessionList)
               </button>
             </div>
 
-            <div class="grid grid-cols-3 gap-3">
-              <div class="rounded-xl border border-gray-200 p-3">
+            <div class="grid grid-cols-3 divide-x divide-gray-200 border-b border-gray-200 pb-4">
+              <div class="pr-3">
                 <p class="text-[11px] font-semibold text-gray-500">Engaged</p>
                 <p class="mt-1 text-xl font-semibold tabular-nums text-navy">
                   {{ formatPercent(leftData.summary.average_engagement) }}
                 </p>
               </div>
-              <div class="rounded-xl border border-gray-200 p-3">
+              <div class="px-3">
                 <p class="text-[11px] font-semibold text-gray-500">Duration</p>
                 <p class="mt-1 text-xl font-semibold tabular-nums text-navy">
                   {{ formatDuration(leftData.session.duration_seconds) }}
                 </p>
               </div>
-              <div class="rounded-xl border border-gray-200 p-3">
+              <div class="pl-3">
                 <p class="text-[11px] font-semibold text-gray-500">Peak Students</p>
                 <p class="mt-1 text-xl font-semibold tabular-nums text-navy">
                   {{ leftData.summary.students_detected ?? 0 }}
@@ -359,13 +359,13 @@ onMounted(loadSessionList)
               </div>
             </div>
 
-            <div class="space-y-2">
+            <div class="space-y-2 border-t border-gray-200 pt-4">
               <p class="text-xs font-semibold text-gray-600">Slide-by-Slide Engagement</p>
-              <div v-if="leftData.slides?.length" class="divide-y divide-gray-100 rounded-xl border border-gray-200">
+              <div v-if="leftData.slides?.length" class="divide-y divide-gray-100">
                 <div
                   v-for="slide in leftData.slides"
                   :key="`left-slide-${slide.slide_number}`"
-                  class="flex items-center justify-between gap-3 px-3.5 py-2.5 text-xs"
+                  class="flex items-center justify-between gap-3 py-2 text-xs"
                 >
                   <div class="min-w-0">
                     <span class="font-semibold text-navy">Slide {{ slide.slide_number }}</span>
@@ -379,12 +379,12 @@ onMounted(loadSessionList)
                   </span>
                 </div>
               </div>
-              <p v-else class="rounded-xl border border-gray-200 p-4 text-center text-xs text-gray-400">
+              <p v-else class="py-3 text-center text-xs text-gray-400">
                 No slide engagement data recorded for this session.
               </p>
             </div>
 
-            <div v-if="leftRecommendations.length" class="rounded-xl border border-gray-200 p-3.5 text-xs">
+            <div v-if="leftRecommendations.length" class="border-t border-gray-200 pt-4 text-xs">
               <p class="font-semibold text-navy">Top Takeaway</p>
               <p class="mt-1 text-gray-600">{{ leftRecommendations[0].summary }} {{ leftRecommendations[0].action }}</p>
             </div>
@@ -434,20 +434,20 @@ onMounted(loadSessionList)
               </button>
             </div>
 
-            <div class="grid grid-cols-3 gap-3">
-              <div class="rounded-xl border border-gray-200 p-3">
+            <div class="grid grid-cols-3 divide-x divide-gray-200 border-b border-gray-200 pb-4">
+              <div class="pr-3">
                 <p class="text-[11px] font-semibold text-gray-500">Engaged</p>
                 <p class="mt-1 text-xl font-semibold tabular-nums text-navy">
                   {{ formatPercent(rightData.summary.average_engagement) }}
                 </p>
               </div>
-              <div class="rounded-xl border border-gray-200 p-3">
+              <div class="px-3">
                 <p class="text-[11px] font-semibold text-gray-500">Duration</p>
                 <p class="mt-1 text-xl font-semibold tabular-nums text-navy">
                   {{ formatDuration(rightData.session.duration_seconds) }}
                 </p>
               </div>
-              <div class="rounded-xl border border-gray-200 p-3">
+              <div class="pl-3">
                 <p class="text-[11px] font-semibold text-gray-500">Peak Students</p>
                 <p class="mt-1 text-xl font-semibold tabular-nums text-navy">
                   {{ rightData.summary.students_detected ?? 0 }}
@@ -473,13 +473,13 @@ onMounted(loadSessionList)
               </div>
             </div>
 
-            <div class="space-y-2">
+            <div class="space-y-2 border-t border-gray-200 pt-4">
               <p class="text-xs font-semibold text-gray-600">Slide-by-Slide Engagement</p>
-              <div v-if="rightData.slides?.length" class="divide-y divide-gray-100 rounded-xl border border-gray-200">
+              <div v-if="rightData.slides?.length" class="divide-y divide-gray-100">
                 <div
                   v-for="slide in rightData.slides"
                   :key="`right-slide-${slide.slide_number}`"
-                  class="flex items-center justify-between gap-3 px-3.5 py-2.5 text-xs"
+                  class="flex items-center justify-between gap-3 py-2 text-xs"
                 >
                   <div class="min-w-0">
                     <span class="font-semibold text-navy">Slide {{ slide.slide_number }}</span>
@@ -493,12 +493,12 @@ onMounted(loadSessionList)
                   </span>
                 </div>
               </div>
-              <p v-else class="rounded-xl border border-gray-200 p-4 text-center text-xs text-gray-400">
+              <p v-else class="py-3 text-center text-xs text-gray-400">
                 No slide engagement data recorded for this session.
               </p>
             </div>
 
-            <div v-if="rightRecommendations.length" class="rounded-xl border border-gray-200 p-3.5 text-xs">
+            <div v-if="rightRecommendations.length" class="border-t border-gray-200 pt-4 text-xs">
               <p class="font-semibold text-navy">Top Takeaway</p>
               <p class="mt-1 text-gray-600">{{ rightRecommendations[0].summary }} {{ rightRecommendations[0].action }}</p>
             </div>

@@ -3,9 +3,11 @@ import { computed, nextTick, onMounted, onUnmounted, reactive, ref, watch } from
 import { useRoute } from 'vue-router'
 import AppConfirmDialog from '../components/AppConfirmDialog.vue'
 import AppDialog from '../components/AppDialog.vue'
+import PhoneInputField from '../components/PhoneInputField.vue'
 import AppLayout from '../layouts/AppLayout.vue'
 import PaginationControls from '../components/PaginationControls.vue'
 import SearchablePicker from '../components/SearchablePicker.vue'
+import { validateEmailAddress, validatePhoneNumber } from '../formControls'
 import { currentUser } from '../auth'
 import { fetchConfigurationOptions } from '../configurationOptions'
 import { useConfirmation } from '../useConfirmation'
@@ -155,9 +157,32 @@ watch([search, roleFilter, statusFilter], () => {
 
 async function saveUser() {
   if (saving.value) return
-  saving.value = true
   formError.value = ''
   fieldErrors.value = {}
+
+  const clientErrors = {}
+  if (!form.first_name.trim()) clientErrors.first_name = 'First name is required.'
+  if (!form.last_name.trim()) clientErrors.last_name = 'Last name is required.'
+  if (!form.username.trim()) clientErrors.username = 'Username is required.'
+  const emailIssue = validateEmailAddress(form.email, { required: true })
+  if (emailIssue) clientErrors.email = emailIssue
+  const phoneIssue = validatePhoneNumber(form.contact_no)
+  if (phoneIssue) clientErrors.contact_no = phoneIssue
+  if (!form.role) clientErrors.role = 'Role is required.'
+  if (organizationRequired.value && !form.organization) clientErrors.organization = 'Organization is required.'
+  if (!isEditing.value && !form.password) {
+    clientErrors.password = 'Password is required.'
+  } else if (form.password && form.password.length < 12) {
+    clientErrors.password = 'Password must be at least 12 characters.'
+  }
+  if (Object.keys(clientErrors).length) {
+    fieldErrors.value = clientErrors
+    await nextTick()
+    document.querySelector('.app-dialog [aria-invalid="true"]')?.focus()
+    return
+  }
+
+  saving.value = true
   const payload = { ...form }
   payload.organization = payload.organization || null
   if (isEditing.value && !payload.password) delete payload.password
@@ -318,53 +343,72 @@ onUnmounted(() => {
       :open="showForm"
       labelledby="user-form-title"
       describedby="user-form-description"
-      panel-class="platform-management-dialog max-w-3xl"
+      size="lg"
+      panel-class="platform-management-dialog"
       :busy="saving"
       @close="closeForm"
     >
-      <form @submit.prevent="saveUser">
-        <div class="flex items-center justify-between border-b border-gray-200 px-6 py-4">
-          <div>
-            <h2 id="user-form-title" class="text-lg font-bold text-gray-900">{{ isEditing ? 'Edit User' : 'Add User' }}</h2>
-            <p id="user-form-description" class="text-xs text-gray-500 mt-1">Fields marked with * are required.</p>
+      <form class="app-dialog-form" novalidate @submit.prevent="saveUser">
+        <div class="app-dialog-header">
+          <div class="app-dialog-heading">
+            <h2 id="user-form-title" class="app-dialog-title">{{ isEditing ? 'Edit User' : 'Add User' }}</h2>
+            <p id="user-form-description" class="app-dialog-subtitle">Fields marked with * are required.</p>
           </div>
-          <button type="button" class="rounded-lg p-2 text-gray-400 hover:bg-gray-100" aria-label="Close" @click="closeForm">✕</button>
+          <button type="button" data-dialog-close class="app-dialog-close" aria-label="Close user form" :disabled="saving" @click="closeForm">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M6 6 18 18M18 6 6 18" /></svg>
+          </button>
         </div>
 
-        <div class="p-6 grid gap-4 sm:grid-cols-2">
-          <div v-if="formError" class="sm:col-span-2 rounded-lg border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700" role="alert">{{ formError }}</div>
+        <div class="app-dialog-body grid gap-4 sm:grid-cols-2">
+          <div v-if="formError" class="app-dialog-error sm:col-span-2" role="alert">{{ formError }}</div>
 
-          <label class="text-sm font-medium text-gray-700">First name *
-            <input id="user-first-name" v-model.trim="form.first_name" required maxlength="150" :aria-invalid="Boolean(firstError('first_name'))" :aria-describedby="firstError('first_name') ? 'user-first-name-error' : undefined" class="mt-1.5 w-full rounded-lg border border-gray-300 px-3 py-2.5 outline-none focus:border-indigo-500" />
-            <span v-if="firstError('first_name')" id="user-first-name-error" class="mt-1 block text-xs text-red-600">{{ firstError('first_name') }}</span>
+          <label class="app-dialog-field">
+            <span>First name *</span>
+            <input id="user-first-name" v-model.trim="form.first_name" required maxlength="150" :aria-invalid="Boolean(firstError('first_name'))" :aria-describedby="firstError('first_name') ? 'user-first-name-error' : undefined" class="app-dialog-input" />
+            <span v-if="firstError('first_name')" id="user-first-name-error" class="app-field-error">{{ firstError('first_name') }}</span>
           </label>
-          <label class="text-sm font-medium text-gray-700">Last name *
-            <input id="user-last-name" v-model.trim="form.last_name" required maxlength="150" :aria-invalid="Boolean(firstError('last_name'))" :aria-describedby="firstError('last_name') ? 'user-last-name-error' : undefined" class="mt-1.5 w-full rounded-lg border border-gray-300 px-3 py-2.5 outline-none focus:border-indigo-500" />
-            <span v-if="firstError('last_name')" id="user-last-name-error" class="mt-1 block text-xs text-red-600">{{ firstError('last_name') }}</span>
+          <label class="app-dialog-field">
+            <span>Last name *</span>
+            <input id="user-last-name" v-model.trim="form.last_name" required maxlength="150" :aria-invalid="Boolean(firstError('last_name'))" :aria-describedby="firstError('last_name') ? 'user-last-name-error' : undefined" class="app-dialog-input" />
+            <span v-if="firstError('last_name')" id="user-last-name-error" class="app-field-error">{{ firstError('last_name') }}</span>
           </label>
-          <label class="text-sm font-medium text-gray-700">Middle name
-            <input id="user-middle-name" v-model.trim="form.middle_name" maxlength="50" :aria-invalid="Boolean(firstError('middle_name'))" :aria-describedby="firstError('middle_name') ? 'user-middle-name-error' : undefined" class="mt-1.5 w-full rounded-lg border border-gray-300 px-3 py-2.5 outline-none focus:border-indigo-500" />
-            <span v-if="firstError('middle_name')" id="user-middle-name-error" class="mt-1 block text-xs text-red-600">{{ firstError('middle_name') }}</span>
+          <label class="app-dialog-field">
+            <span>Middle name</span>
+            <input id="user-middle-name" v-model.trim="form.middle_name" maxlength="50" :aria-invalid="Boolean(firstError('middle_name'))" :aria-describedby="firstError('middle_name') ? 'user-middle-name-error' : undefined" class="app-dialog-input" />
+            <span v-if="firstError('middle_name')" id="user-middle-name-error" class="app-field-error">{{ firstError('middle_name') }}</span>
           </label>
-          <label class="text-sm font-medium text-gray-700">Contact number
-            <input id="user-contact-number" v-model.trim="form.contact_no" maxlength="20" inputmode="tel" :aria-invalid="Boolean(firstError('contact_no'))" :aria-describedby="firstError('contact_no') ? 'user-contact-number-error' : undefined" class="mt-1.5 w-full rounded-lg border border-gray-300 px-3 py-2.5 outline-none focus:border-indigo-500" />
-            <span v-if="firstError('contact_no')" id="user-contact-number-error" class="mt-1 block text-xs text-red-600">{{ firstError('contact_no') }}</span>
+          <div class="app-dialog-field">
+            <label for="user-contact-number">Contact number</label>
+            <PhoneInputField
+              id="user-contact-number"
+              v-model="form.contact_no"
+              inputmode="tel"
+              :disabled="saving"
+              :invalid="Boolean(firstError('contact_no'))"
+              :describedby="firstError('contact_no') ? 'user-contact-number-error' : undefined"
+              @update:model-value="delete fieldErrors.contact_no"
+            />
+            <span v-if="firstError('contact_no')" id="user-contact-number-error" class="app-field-error">{{ firstError('contact_no') }}</span>
+          </div>
+          <label class="app-dialog-field">
+            <span>Username *</span>
+            <input id="user-username" v-model.trim="form.username" required maxlength="150" autocomplete="off" :aria-invalid="Boolean(firstError('username'))" :aria-describedby="firstError('username') ? 'user-username-error' : undefined" class="app-dialog-input" />
+            <span v-if="firstError('username')" id="user-username-error" class="app-field-error">{{ firstError('username') }}</span>
           </label>
-          <label class="text-sm font-medium text-gray-700">Username *
-            <input id="user-username" v-model.trim="form.username" required maxlength="150" autocomplete="off" :aria-invalid="Boolean(firstError('username'))" :aria-describedby="firstError('username') ? 'user-username-error' : undefined" class="mt-1.5 w-full rounded-lg border border-gray-300 px-3 py-2.5 outline-none focus:border-indigo-500" />
-            <span v-if="firstError('username')" id="user-username-error" class="mt-1 block text-xs text-red-600">{{ firstError('username') }}</span>
+          <label class="app-dialog-field">
+            <span>Email address *</span>
+            <input id="user-email" v-model.trim="form.email" required type="email" maxlength="254" autocomplete="off" placeholder="name@school.edu.ph" :aria-invalid="Boolean(firstError('email'))" :aria-describedby="firstError('email') ? 'user-email-error' : undefined" class="app-dialog-input" @input="delete fieldErrors.email" />
+            <span v-if="firstError('email')" id="user-email-error" class="app-field-error">{{ firstError('email') }}</span>
           </label>
-          <label class="text-sm font-medium text-gray-700">Email address *
-            <input id="user-email" v-model.trim="form.email" required type="email" maxlength="254" autocomplete="off" :aria-invalid="Boolean(firstError('email'))" :aria-describedby="firstError('email') ? 'user-email-error' : undefined" class="mt-1.5 w-full rounded-lg border border-gray-300 px-3 py-2.5 outline-none focus:border-indigo-500" />
-            <span v-if="firstError('email')" id="user-email-error" class="mt-1 block text-xs text-red-600">{{ firstError('email') }}</span>
-          </label>
-          <label class="text-sm font-medium text-gray-700">Role *
-            <select id="user-role" v-model="form.role" required :disabled="isEditing && editingId === currentUser?.id" :aria-invalid="Boolean(firstError('role'))" :aria-describedby="firstError('role') ? 'user-role-error' : undefined" class="mt-1.5 w-full rounded-lg border border-gray-300 px-3 py-2.5 bg-white disabled:bg-gray-100">
+          <label class="app-dialog-field">
+            <span>Role *</span>
+            <select id="user-role" v-model="form.role" required :disabled="isEditing && editingId === currentUser?.id" :aria-invalid="Boolean(firstError('role'))" :aria-describedby="firstError('role') ? 'user-role-error' : undefined" class="app-dialog-select disabled:opacity-60">
               <option v-for="role in options.roles" :key="role.value" :value="role.value">{{ role.label }}</option>
             </select>
-            <span v-if="firstError('role')" id="user-role-error" class="mt-1 block text-xs text-red-600">{{ firstError('role') }}</span>
+            <span v-if="firstError('role')" id="user-role-error" class="app-field-error">{{ firstError('role') }}</span>
           </label>
-          <label class="text-sm font-medium text-gray-700">Organization {{ organizationRequired ? '*' : '' }}
+          <div class="app-dialog-field">
+            <label for="user-organization">Organization {{ organizationRequired ? '*' : '' }}</label>
             <SearchablePicker
               v-model="form.organization"
               :loader="loadOrganizationOptions"
@@ -378,23 +422,25 @@ onUnmounted(() => {
               :invalid="Boolean(firstError('organization'))"
               :describedby="firstError('organization') ? 'user-organization-error' : ''"
             />
-            <span v-if="firstError('organization')" id="user-organization-error" class="mt-1 block text-xs text-red-600">{{ firstError('organization') }}</span>
-          </label>
-          <label v-if="isEditing" class="text-sm font-medium text-gray-700">Status *
-            <select id="user-status" v-model="form.status" required :disabled="editingId === currentUser?.id" :aria-invalid="Boolean(firstError('status'))" :aria-describedby="firstError('status') ? 'user-status-error' : undefined" class="mt-1.5 w-full rounded-lg border border-gray-300 px-3 py-2.5 bg-white disabled:bg-gray-100">
+            <span v-if="firstError('organization')" id="user-organization-error" class="app-field-error">{{ firstError('organization') }}</span>
+          </div>
+          <label v-if="isEditing" class="app-dialog-field">
+            <span>Status *</span>
+            <select id="user-status" v-model="form.status" required :disabled="editingId === currentUser?.id" :aria-invalid="Boolean(firstError('status'))" :aria-describedby="firstError('status') ? 'user-status-error' : undefined" class="app-dialog-select disabled:opacity-60">
               <option v-for="status in options.statuses" :key="status.value" :value="status.value">{{ status.label }}</option>
             </select>
-            <span v-if="firstError('status')" id="user-status-error" class="mt-1 block text-xs text-red-600">{{ firstError('status') }}</span>
+            <span v-if="firstError('status')" id="user-status-error" class="app-field-error">{{ firstError('status') }}</span>
           </label>
-          <label class="text-sm font-medium text-gray-700" :class="isEditing ? '' : 'sm:col-span-2'">{{ isEditing ? 'New password' : 'Password *' }}
-            <input id="user-password" v-model="form.password" :required="!isEditing" type="password" autocomplete="new-password" minlength="12" :aria-invalid="Boolean(firstError('password'))" :aria-describedby="firstError('password') ? 'user-password-help user-password-error' : 'user-password-help'" class="mt-1.5 w-full rounded-lg border border-gray-300 px-3 py-2.5 outline-none focus:border-indigo-500" />
-            <span id="user-password-help" class="mt-1 block text-xs text-gray-500">{{ isEditing ? 'Leave blank to keep the current password.' : 'Use at least 12 characters and avoid common or personal passwords.' }}</span>
-            <span v-if="firstError('password')" id="user-password-error" class="mt-1 block text-xs text-red-600">{{ firstError('password') }}</span>
+          <label class="app-dialog-field" :class="isEditing ? '' : 'sm:col-span-2'">
+            <span>{{ isEditing ? 'New password' : 'Password *' }}</span>
+            <input id="user-password" v-model="form.password" :required="!isEditing" type="password" autocomplete="new-password" minlength="12" :aria-invalid="Boolean(firstError('password'))" :aria-describedby="firstError('password') ? 'user-password-help user-password-error' : 'user-password-help'" class="app-dialog-input" />
+            <span id="user-password-help" class="app-dialog-hint">{{ isEditing ? 'Leave blank to keep the current password.' : 'Use at least 12 characters and avoid common or personal passwords.' }}</span>
+            <span v-if="firstError('password')" id="user-password-error" class="app-field-error">{{ firstError('password') }}</span>
           </label>
         </div>
 
-        <div class="flex justify-end gap-3 border-t border-gray-200 px-6 py-4">
-          <button type="button" class="rounded-xl border border-gray-300 px-5 py-2.5 text-sm font-semibold text-gray-700 hover:bg-gray-50" :disabled="saving" @click="closeForm">Cancel</button>
+        <div class="app-dialog-footer">
+          <button type="button" class="btn-secondary" :disabled="saving" @click="closeForm">Cancel</button>
           <button type="submit" class="btn-primary" :disabled="saving">{{ saving ? 'Saving…' : (isEditing ? 'Save Changes' : 'Create User') }}</button>
         </div>
       </form>

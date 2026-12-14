@@ -2,7 +2,10 @@
 import { computed, onMounted, reactive, ref, watch } from 'vue'
 import AppDialog from './AppDialog.vue'
 import AppConfirmDialog from './AppConfirmDialog.vue'
+import DatePickerField from './DatePickerField.vue'
 import SearchablePicker from './SearchablePicker.vue'
+import SearchableSelectField from './SearchableSelectField.vue'
+import TimePickerField from './TimePickerField.vue'
 import { apiRequest } from '../api'
 import {
   addCalendarDays,
@@ -19,6 +22,7 @@ import {
   weeklyDateRange,
 } from '../calendarDates'
 import { fetchConfigurationOptions } from '../configurationOptions'
+import { compareScheduleTimes, getTimezoneOptions } from '../formControls'
 import { useConfirmation } from '../useConfirmation'
 
 const days = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday']
@@ -88,6 +92,7 @@ const dialogTitle = computed(() => ({ term: termForm.id ? 'Edit Academic Term' :
   copy: 'Copy to a New Term', extend: 'Extend Academic Term',
   class: editingClass.value ? 'Edit Class' : editingSlot.value ? 'Edit Weekly Slot' : 'Add Class',
   dates: singleDate.value ? 'Class Date Details' : 'Class Dates' })[modal.value])
+const timezoneOptions = computed(() => getTimezoneOptions(termForm.timezone))
 
 const send = (url, method, data) => apiRequest(url, { method, ...(data ? { body: JSON.stringify(data) } : {}) })
 const loadRooms = params => fetchConfigurationOptions('classrooms', params)
@@ -230,7 +235,8 @@ function applyDuration(target, minutes) {
 
 function handleStartTimeChange(target) {
   if (!target.start_time) return
-  if (!target.end_time || target.end_time <= target.start_time) {
+  const diff = compareScheduleTimes(target.start_time, target.end_time)
+  if (!target.end_time || diff === null || diff <= 0) {
     target.end_time = addMinutesToTime(target.start_time, 60)
   }
 }
@@ -270,6 +276,13 @@ async function runAction(action, { inDialog = false } = {}) {
 function saveTerm() {
   return runAction(async () => {
     const { id, academic_year, name, start_date, end_date, timezone } = termForm
+    if (modal.value === 'extend') {
+      if (!end_date) throw new Error('Select a new end date.')
+    } else {
+      if (!start_date || !end_date) throw new Error('Select both start and end dates.')
+      if (end_date < start_date) throw new Error('End date must be on or after the start date.')
+      if (!timezone) throw new Error('Select a time zone.')
+    }
     const draft = { academic_year, name, start_date, end_date, timezone }
     const action = modal.value
     const item = action === 'copy'
@@ -288,6 +301,13 @@ function saveTerm() {
 function saveClass() {
   return runAction(async () => {
     if (slotForms.value.some(slot => !slot.weekdays.length)) throw new Error('Select at least one day for each time slot.')
+    for (const [index, slot] of slotForms.value.entries()) {
+      if (!slot.start_time || !slot.end_time) throw new Error(`Select both start and end times for Weekly Slot ${index + 1}.`)
+      const diff = compareScheduleTimes(slot.start_time, slot.end_time)
+      if (diff !== null && diff <= 0) throw new Error(`Weekly Slot ${index + 1}: end time must be after start time.`)
+      if (!slot.effective_start || !slot.effective_end) throw new Error(`Select first and last dates for Weekly Slot ${index + 1}.`)
+      if (slot.effective_end < slot.effective_start) throw new Error(`Weekly Slot ${index + 1}: last date must be on or after the first date.`)
+    }
     const slots = slotForms.value.flatMap(({ weekdays, ...fields }) => {
       const times = meetingTimes(fields)
       return weekdays.map(weekday => ({ ...times, weekday }))
@@ -349,6 +369,10 @@ function openDates(subject, row = null) {
 
 function saveMakeup() {
   return runAction(async () => {
+    if (!makeup.date) throw new Error('Select a makeup class date.')
+    if (!makeup.start_time || !makeup.end_time) throw new Error('Select both start and end times for the makeup class.')
+    const diff = compareScheduleTimes(makeup.start_time, makeup.end_time)
+    if (diff !== null && diff <= 0) throw new Error('Makeup end time must be after start time.')
     const row = await send(datesUrl(), 'POST', meetingTimes(makeup))
     if (!dates.value.some(item => item.id === row.id)) {
       dates.value = [...dates.value, row].sort((first, second) => Date.parse(first.starts_at) - Date.parse(second.starts_at))
@@ -490,54 +514,189 @@ function cancelDate(row) {
     </template>
   </section>
 
-  <AppDialog :open="Boolean(modal)" labelledby="schedule-dialog-title" panel-class="classes-dialog-panel classes-dialog-panel-wide" :busy="busy" @close="modal = ''">
-    <div class="border-b border-gray-200 p-5"><h2 id="schedule-dialog-title" class="text-xl font-semibold text-navy">{{ dialogTitle }}</h2></div>
-    <div class="space-y-4 p-5">
-      <p v-if="formError" role="alert" class="rounded-lg bg-red-50 p-3 text-sm text-red-700">{{ formError }}</p>
-      <form v-if="['term', 'copy', 'extend'].includes(modal)" class="space-y-4" @submit.prevent="saveTerm">
+  <AppDialog
+    :open="Boolean(modal)"
+    labelledby="schedule-dialog-title"
+    :size="modal === 'extend' ? 'md' : 'lg'"
+    panel-class="classes-dialog-panel classes-dialog-panel-wide"
+    :busy="busy"
+    @close="modal = ''"
+  >
+    <form v-if="['term', 'copy', 'extend'].includes(modal)" class="app-dialog-form" @submit.prevent="saveTerm">
+      <div class="app-dialog-header">
+        <div class="app-dialog-heading">
+          <h2 id="schedule-dialog-title" class="app-dialog-title">{{ dialogTitle }}</h2>
+          <p v-if="modal === 'extend'" class="app-dialog-subtitle">Update the term end date, then publish weekly slots for the added dates.</p>
+          <p v-else-if="modal === 'copy'" class="app-dialog-subtitle">Weekly slots are copied as drafts while preserving the source term history.</p>
+        </div>
+        <button type="button" data-dialog-close class="app-dialog-close" aria-label="Close schedule dialog" :disabled="busy" @click="modal = ''">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M6 6 18 18M18 6 6 18" /></svg>
+        </button>
+      </div>
+
+      <div class="app-dialog-body space-y-5">
+        <p v-if="formError" role="alert" class="app-dialog-error">{{ formError }}</p>
+
         <template v-if="modal === 'extend'">
-          <p class="text-sm text-gray-500">The new end date changes the term’s eligibility. Edit and publish weekly slots to add classes on the new dates.</p>
-          <label>New End Date<input v-model="termForm.end_date" type="date" required :min="term.end_date"></label>
+          <div class="app-dialog-field">
+            <label for="term-extend-end">New End Date *</label>
+            <DatePickerField id="term-extend-end" v-model="termForm.end_date" :min="term.end_date" required :disabled="busy" aria-label="New end date" />
+          </div>
         </template>
         <template v-else>
-        <div class="grid gap-3 sm:grid-cols-2">
-          <label>Academic Year<input v-model.trim="termForm.academic_year" required maxlength="30" placeholder="2026–2027"></label>
-          <label>Term Name<input v-model.trim="termForm.name" required maxlength="80" placeholder="Semester 1"></label>
-          <label>Start Date<input v-model="termForm.start_date" type="date" required></label>
-          <label>End Date<input v-model="termForm.end_date" type="date" required :min="termForm.start_date"></label>
-          <label>Time Zone<input v-model.trim="termForm.timezone" required maxlength="64"></label>
-        </div>
-        <fieldset v-if="modal === 'copy'" class="rounded-xl border border-gray-200 p-4">
-          <legend class="px-1 font-semibold">Classes to copy</legend>
-          <p class="mb-3 text-sm text-gray-500">Weekly slots are copied as drafts. Keep the source term for its class history.</p>
-          <div class="max-h-48 space-y-2 overflow-auto">
-            <label v-for="subject in schedule.classes" :key="subject.id" class="flex items-center gap-2">
-              <input v-model="copiedClasses" type="checkbox" :value="subject.id">{{ classLabel(subject) }}
+          <div class="grid gap-4 sm:grid-cols-2">
+            <label class="app-dialog-field">
+              <span>Academic Year *</span>
+              <input v-model.trim="termForm.academic_year" required maxlength="30" placeholder="2026-2027" class="app-dialog-input">
             </label>
+            <label class="app-dialog-field">
+              <span>Term Name *</span>
+              <input v-model.trim="termForm.name" required maxlength="80" placeholder="Semester 1" class="app-dialog-input">
+            </label>
+            <div class="app-dialog-field">
+              <label for="term-start-date">Start Date *</label>
+              <DatePickerField id="term-start-date" v-model="termForm.start_date" required :disabled="busy" aria-label="Term start date" />
+            </div>
+            <div class="app-dialog-field">
+              <label for="term-end-date">End Date *</label>
+              <DatePickerField id="term-end-date" v-model="termForm.end_date" :min="termForm.start_date" required :disabled="busy" aria-label="Term end date" />
+            </div>
+            <div class="app-dialog-field sm:col-span-2">
+              <label for="term-timezone">Time Zone *</label>
+              <SearchableSelectField
+                id="term-timezone"
+                v-model="termForm.timezone"
+                :options="timezoneOptions"
+                required
+                :disabled="busy"
+                placeholder="Select time zone"
+                search-placeholder="Search IANA time zone (e.g. Asia/Manila)…"
+                aria-label="Time zone"
+              />
+            </div>
           </div>
-        </fieldset>
+
+          <div v-if="modal === 'copy'" class="app-dialog-section">
+            <div class="app-dialog-section-header">
+              <h3 class="app-dialog-section-title">Classes to copy</h3>
+              <span class="app-dialog-hint">{{ copiedClasses.length }} of {{ schedule.classes.length }} selected</span>
+            </div>
+            <div class="max-h-48 divide-y divide-gray-100 overflow-y-auto">
+              <label v-for="subject in schedule.classes" :key="subject.id" class="flex min-h-11 cursor-pointer items-center gap-3 py-2 text-sm text-gray-800">
+                <input v-model="copiedClasses" type="checkbox" :value="subject.id" class="h-4 w-4 rounded border-gray-300">
+                <span>{{ classLabel(subject) }}</span>
+              </label>
+            </div>
+          </div>
         </template>
-        <div class="flex flex-wrap justify-end gap-2"><button type="button" class="btn-secondary" :disabled="busy" @click="modal = ''">Cancel</button><button class="btn-primary" :disabled="busy || (modal === 'copy' && !copiedClasses.length)">{{ modal === 'copy' ? 'Create Draft Term' : modal === 'extend' ? 'Save Extension' : 'Save Term' }}</button></div>
-      </form>
-      <form v-else-if="modal === 'class'" class="space-y-4" @submit.prevent="saveClass">
-        <p class="text-sm text-gray-500">{{ term.name }} · {{ term.timezone }}</p>
-        <label v-if="!editingSlot && !editingClass && schedule.classes.length">Class<select v-model="existingClass"><option value="">Create a new class</option><option v-for="item in schedule.classes" :key="item.id" :value="item.id">{{ classLabel(item) }}</option></select></label>
-        <div v-if="!editingSlot && !existingClass" class="grid gap-3 sm:grid-cols-2">
-          <label>Subject Code<input v-model.trim="classForm.subject_code" required maxlength="30"></label>
-          <label>Subject Name<input v-model.trim="classForm.subject_name" required maxlength="150"></label>
-          <label>Section<input v-model.trim="classForm.section" required maxlength="80"></label>
-          <div>Classroom<SearchablePicker v-model="classForm.classroom" :loader="loadRooms" required select-label="Schedule classroom" search-label="Search schedule classrooms" /></div>
-          <div>Teacher<SearchablePicker v-model="classForm.teacher" :loader="loadTeachers" required select-label="Schedule teacher" search-label="Search schedule teachers" /></div>
+      </div>
+
+      <div class="app-dialog-footer">
+        <button type="button" class="btn-secondary" :disabled="busy" @click="modal = ''">Cancel</button>
+        <button type="submit" class="btn-primary" :disabled="busy || (modal === 'copy' && !copiedClasses.length)">
+          {{ busy ? 'Saving…' : (modal === 'copy' ? 'Create Draft Term' : modal === 'extend' ? 'Save Extension' : 'Save Term') }}
+        </button>
+      </div>
+    </form>
+
+    <form v-else-if="modal === 'class'" class="app-dialog-form" @submit.prevent="saveClass">
+      <div class="app-dialog-header">
+        <div class="app-dialog-heading">
+          <h2 id="schedule-dialog-title" class="app-dialog-title">{{ dialogTitle }}</h2>
+          <p class="app-dialog-subtitle">{{ term.name }} · {{ term.timezone }}</p>
         </div>
-        <fieldset v-for="(slot, index) in slotForms" :key="index" class="space-y-3 rounded-xl border border-gray-200 p-4">
-          <legend class="px-1 font-semibold">Weekly Slot {{ index + 1 }}</legend>
-          <label v-if="editingSlot">Day<select v-model="slot.weekdays[0]"><option v-for="(day, value) in days" :key="day" :value="value">{{ day }}</option></select></label>
-          <div v-else class="flex flex-wrap gap-3"><label v-for="(day, value) in days" :key="day" class="flex items-center gap-1"><input v-model="slot.weekdays" type="checkbox" :value="value">{{ day.slice(0, 3) }}</label></div>
-          <p id="slot-time-format" v-if="index === 0" class="text-sm text-gray-500">Pick Start Time and tap a duration button to auto-fill End Time, or adjust either clock directly.</p>
-          <div class="grid gap-3 sm:grid-cols-2">
-            <label>Start Time<input v-model="slot.start_time" type="time" aria-describedby="slot-time-format" required @change="handleStartTimeChange(slot)"></label>
-            <label>End Time<input v-model="slot.end_time" type="time" :min="slot.start_time || undefined" aria-describedby="slot-time-format" required></label>
+        <button type="button" data-dialog-close class="app-dialog-close" aria-label="Close class schedule dialog" :disabled="busy" @click="modal = ''">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M6 6 18 18M18 6 6 18" /></svg>
+        </button>
+      </div>
+
+      <div class="app-dialog-body space-y-5">
+        <p v-if="formError" role="alert" class="app-dialog-error">{{ formError }}</p>
+
+        <label v-if="!editingSlot && !editingClass && schedule.classes.length" class="app-dialog-field">
+          <span>Class</span>
+          <select v-model="existingClass" class="app-dialog-select">
+            <option value="">Create a new class</option>
+            <option v-for="item in schedule.classes" :key="item.id" :value="item.id">{{ classLabel(item) }}</option>
+          </select>
+        </label>
+
+        <div v-if="!editingSlot && !existingClass" class="grid gap-4 sm:grid-cols-2">
+          <label class="app-dialog-field">
+            <span>Subject Code *</span>
+            <input v-model.trim="classForm.subject_code" required maxlength="30" placeholder="e.g. IT-301" class="app-dialog-input">
+          </label>
+          <label class="app-dialog-field">
+            <span>Section *</span>
+            <input v-model.trim="classForm.section" required maxlength="80" placeholder="e.g. BSIT 3A" class="app-dialog-input">
+          </label>
+          <label class="app-dialog-field sm:col-span-2">
+            <span>Subject Name *</span>
+            <input v-model.trim="classForm.subject_name" required maxlength="150" placeholder="e.g. Data Structures" class="app-dialog-input">
+          </label>
+          <div class="app-dialog-field">
+            <label>Classroom *</label>
+            <SearchablePicker v-model="classForm.classroom" :loader="loadRooms" required select-label="Schedule classroom" search-label="Search schedule classrooms" />
           </div>
+          <div class="app-dialog-field">
+            <label>Teacher *</label>
+            <SearchablePicker v-model="classForm.teacher" :loader="loadTeachers" required select-label="Schedule teacher" search-label="Search schedule teachers" />
+          </div>
+        </div>
+
+        <div v-for="(slot, index) in slotForms" :key="index" class="app-dialog-section space-y-4">
+          <div class="app-dialog-section-header">
+            <h3 class="app-dialog-section-title">Weekly Slot {{ index + 1 }}</h3>
+            <button v-if="slotForms.length > 1" class="btn-secondary min-h-9 px-3 py-1.5 text-xs" type="button" :disabled="busy" @click="slotForms.splice(index, 1)">
+              Remove slot
+            </button>
+          </div>
+
+          <label v-if="editingSlot" class="app-dialog-field">
+            <span>Day *</span>
+            <select v-model="slot.weekdays[0]" class="app-dialog-select">
+              <option v-for="(day, value) in days" :key="day" :value="value">{{ day }}</option>
+            </select>
+          </label>
+          <div v-else class="app-dialog-field">
+            <span>Days *</span>
+            <div class="flex flex-wrap gap-2">
+              <label
+                v-for="(day, value) in days"
+                :key="day"
+                class="app-weekday-chip"
+                :class="{ 'is-selected': slot.weekdays.includes(value) }"
+              >
+                <input v-model="slot.weekdays" type="checkbox" :value="value" class="sr-only">
+                <span>{{ day.slice(0, 3) }}</span>
+              </label>
+            </div>
+          </div>
+
+          <div class="grid gap-4 sm:grid-cols-2">
+            <div class="app-dialog-field">
+              <label :for="`slot-start-time-${index}`">Start Time *</label>
+              <TimePickerField
+                :id="`slot-start-time-${index}`"
+                v-model="slot.start_time"
+                required
+                :disabled="busy"
+                label-prefix="Start time"
+                @change="handleStartTimeChange(slot)"
+              />
+            </div>
+            <div class="app-dialog-field">
+              <label :for="`slot-end-time-${index}`">End Time *</label>
+              <TimePickerField
+                :id="`slot-end-time-${index}`"
+                v-model="slot.end_time"
+                required
+                :disabled="busy"
+                label-prefix="End time"
+              />
+            </div>
+          </div>
+
           <div class="flex flex-wrap items-center gap-2" role="group" aria-label="Quick class duration">
             <span class="text-xs font-semibold text-gray-500">Duration:</span>
             <button
@@ -547,40 +706,101 @@ function cancelDate(row) {
               class="schedule-duration-pill"
               :class="{ active: isDurationActive(slot, preset.minutes) }"
               :aria-pressed="isDurationActive(slot, preset.minutes)"
+              :disabled="busy"
               @click="applyDuration(slot, preset.minutes)"
             >
               {{ preset.label }}
             </button>
             <span v-if="formatScheduleDuration(slot.start_time, slot.end_time)" class="text-xs text-gray-500">
-              {{ formatScheduleTime(slot.start_time) }} – {{ formatScheduleTime(slot.end_time) }} ({{ formatScheduleDuration(slot.start_time, slot.end_time) }})
+              {{ formatScheduleTime(toTimeInputValue(slot.start_time)) }} – {{ formatScheduleTime(toTimeInputValue(slot.end_time)) }} ({{ formatScheduleDuration(slot.start_time, slot.end_time) }})
             </span>
           </div>
-          <div class="grid gap-3 sm:grid-cols-2">
-            <label>First Date<input v-model="slot.effective_start" type="date" required :min="term.start_date" :max="term.end_date"></label>
-            <label>Last Date<input v-model="slot.effective_end" type="date" required :min="slot.effective_start" :max="term.end_date"></label>
+
+          <div class="grid gap-4 sm:grid-cols-2">
+            <div class="app-dialog-field">
+              <label :for="`slot-first-date-${index}`">First Date *</label>
+              <DatePickerField
+                :id="`slot-first-date-${index}`"
+                v-model="slot.effective_start"
+                :min="term.start_date"
+                :max="term.end_date"
+                required
+                :disabled="busy"
+                aria-label="Slot first date"
+              />
+            </div>
+            <div class="app-dialog-field">
+              <label :for="`slot-last-date-${index}`">Last Date *</label>
+              <DatePickerField
+                :id="`slot-last-date-${index}`"
+                v-model="slot.effective_end"
+                :min="slot.effective_start || term.start_date"
+                :max="term.end_date"
+                required
+                :disabled="busy"
+                aria-label="Slot last date"
+              />
+            </div>
           </div>
-          <button v-if="slotForms.length > 1" class="btn-secondary" type="button" @click="slotForms.splice(index, 1)">Remove this slot</button>
-        </fieldset>
-        <button v-if="!editingSlot && !editingClass" type="button" class="btn-secondary" @click="slotForms.push(newSlot())">Add Another Time Slot</button>
-        <div class="flex flex-wrap justify-end gap-2"><button type="button" class="btn-secondary" :disabled="busy" @click="modal = ''">Cancel</button><button class="btn-primary" :disabled="busy">Save Draft</button></div>
-      </form>
-      <template v-else-if="modal === 'dates'">
-        <p class="font-semibold">{{ classLabel(dateSubject) }}</p>
-        <p v-if="singleDate" class="text-sm text-gray-500">Room {{ dateSubject.room }} · {{ dateSubject.teacher }}</p>
-        <p v-if="!dates.length && !busy">There are no published dates for this class.</p>
-        <ul v-if="dates.length" class="max-h-64 space-y-2 overflow-auto" aria-label="Published dates">
-          <li v-for="row in dates" :key="row.id" class="flex flex-wrap items-center justify-between gap-2 border-b border-gray-200 py-2">
-            <span><time :datetime="row.date">{{ formatCalendarDate(row.date, { weekday: true }) }}</time> · {{ formatScheduleTime(row.starts_at) }}–{{ formatScheduleTime(row.ends_at) }}{{ row.makeup ? ' · Makeup' : '' }}{{ row.cancelled ? ' · Cancelled' : '' }}</span>
-            <button v-if="row.can_cancel && !scheduleReadOnly" type="button" class="btn-danger" :disabled="busy" @click="cancelDate(row)">Cancel This Date</button>
+        </div>
+
+        <button v-if="!editingSlot && !editingClass" type="button" class="btn-secondary" :disabled="busy" @click="slotForms.push(newSlot())">
+          + Add Another Time Slot
+        </button>
+      </div>
+
+      <div class="app-dialog-footer">
+        <button type="button" class="btn-secondary" :disabled="busy" @click="modal = ''">Cancel</button>
+        <button type="submit" class="btn-primary" :disabled="busy">{{ busy ? 'Saving…' : 'Save Draft' }}</button>
+      </div>
+    </form>
+
+    <div v-else-if="modal === 'dates'" class="app-dialog-shell">
+      <div class="app-dialog-header">
+        <div class="app-dialog-heading">
+          <h2 id="schedule-dialog-title" class="app-dialog-title">{{ dialogTitle }}</h2>
+          <p class="app-dialog-subtitle">
+            {{ classLabel(dateSubject) }}<template v-if="singleDate"> · Room {{ dateSubject.room }} · {{ dateSubject.teacher }}</template>
+          </p>
+        </div>
+        <button type="button" data-dialog-close class="app-dialog-close" aria-label="Close class dates dialog" :disabled="busy" @click="modal = ''">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M6 6 18 18M18 6 6 18" /></svg>
+        </button>
+      </div>
+
+      <div class="app-dialog-body space-y-5">
+        <p v-if="formError" role="alert" class="app-dialog-error">{{ formError }}</p>
+        <p v-if="!dates.length && !busy" class="text-sm text-gray-500">There are no published dates for this class.</p>
+        <ul v-if="dates.length" class="max-h-64 divide-y divide-gray-200 overflow-y-auto" aria-label="Published dates">
+          <li v-for="row in dates" :key="row.id" class="flex flex-wrap items-center justify-between gap-2 py-2.5 text-sm">
+            <span>
+              <time :datetime="row.date">{{ formatCalendarDate(row.date, { weekday: true }) }}</time>
+              · {{ formatScheduleTime(row.starts_at) }}–{{ formatScheduleTime(row.ends_at) }}{{ row.makeup ? ' · Makeup' : '' }}{{ row.cancelled ? ' · Cancelled' : '' }}
+            </span>
+            <button v-if="row.can_cancel && !scheduleReadOnly" type="button" class="btn-danger min-h-9 px-3 py-1.5 text-xs" :disabled="busy" @click="cancelDate(row)">
+              Cancel This Date
+            </button>
           </li>
         </ul>
-        <button v-if="!makeupOpen && dates.length && !scheduleReadOnly" type="button" class="btn-secondary" :disabled="busy" @click="makeupOpen = true">Add Makeup Class</button>
-        <form v-if="makeupOpen" class="space-y-3" @submit.prevent="saveMakeup">
-          <p id="makeup-time-format" class="text-sm text-gray-500">Pick Start Time and tap a duration button to auto-fill End Time.</p>
-          <div class="grid gap-3 sm:grid-cols-3">
-            <label>Makeup Date<input v-model="makeup.date" required type="date" :min="term.start_date" :max="term.end_date"></label>
-            <label>Start Time<input v-model="makeup.start_time" type="time" aria-describedby="makeup-time-format" required @change="handleStartTimeChange(makeup)"></label>
-            <label>End Time<input v-model="makeup.end_time" type="time" :min="makeup.start_time || undefined" aria-describedby="makeup-time-format" required></label>
+
+        <form v-if="makeupOpen" class="app-dialog-section space-y-4" @submit.prevent="saveMakeup">
+          <div class="app-dialog-section-header">
+            <h3 class="app-dialog-section-title">Add Makeup Class</h3>
+            <button type="button" class="text-xs font-semibold text-gray-500 hover:underline" :disabled="busy" @click="makeupOpen = false">Hide</button>
+          </div>
+          <div class="grid gap-4 sm:grid-cols-2">
+            <div class="app-dialog-field sm:col-span-2">
+              <label for="makeup-date">Makeup Date *</label>
+              <DatePickerField id="makeup-date" v-model="makeup.date" :min="term.start_date" :max="term.end_date" required :disabled="busy" aria-label="Makeup date" />
+            </div>
+            <div class="app-dialog-field">
+              <label for="makeup-start-time">Start Time *</label>
+              <TimePickerField id="makeup-start-time" v-model="makeup.start_time" required :disabled="busy" label-prefix="Makeup start time" @change="handleStartTimeChange(makeup)" />
+            </div>
+            <div class="app-dialog-field">
+              <label for="makeup-end-time">End Time *</label>
+              <TimePickerField id="makeup-end-time" v-model="makeup.end_time" required :disabled="busy" label-prefix="Makeup end time" />
+            </div>
           </div>
           <div class="flex flex-wrap items-center gap-2" role="group" aria-label="Quick makeup class duration">
             <span class="text-xs font-semibold text-gray-500">Duration:</span>
@@ -591,26 +811,33 @@ function cancelDate(row) {
               class="schedule-duration-pill"
               :class="{ active: isDurationActive(makeup, preset.minutes) }"
               :aria-pressed="isDurationActive(makeup, preset.minutes)"
+              :disabled="busy"
               @click="applyDuration(makeup, preset.minutes)"
             >
               {{ preset.label }}
             </button>
             <span v-if="formatScheduleDuration(makeup.start_time, makeup.end_time)" class="text-xs text-gray-500">
-              {{ formatScheduleTime(makeup.start_time) }} – {{ formatScheduleTime(makeup.end_time) }} ({{ formatScheduleDuration(makeup.start_time, makeup.end_time) }})
+              {{ formatScheduleTime(toTimeInputValue(makeup.start_time)) }} – {{ formatScheduleTime(toTimeInputValue(makeup.end_time)) }} ({{ formatScheduleDuration(makeup.start_time, makeup.end_time) }})
             </span>
           </div>
-          <button class="btn-primary" :disabled="busy">Save Makeup Class</button>
+          <div class="flex justify-end">
+            <button type="submit" class="btn-primary" :disabled="busy">{{ busy ? 'Saving…' : 'Save Makeup Class' }}</button>
+          </div>
         </form>
+      </div>
+
+      <div class="app-dialog-footer" :class="{ 'app-dialog-footer-split': !makeupOpen && dates.length && !scheduleReadOnly }">
+        <button v-if="!makeupOpen && dates.length && !scheduleReadOnly" type="button" class="btn-secondary" :disabled="busy" @click="makeupOpen = true">
+          + Add Makeup Class
+        </button>
         <button type="button" class="btn-secondary" :disabled="busy" @click="modal = ''">Close</button>
-      </template>
+      </div>
     </div>
   </AppDialog>
   <AppConfirmDialog v-if="confirmation" open v-bind="confirmation" @confirm="acceptConfirmation" @cancel="cancelConfirmation" />
 </template>
 
 <style scoped>
-form label { font-size: .875rem; font-weight: 600; }
-form input:not([type=checkbox]), form select { display: block; width: 100%; margin-top: .25rem; padding: .625rem .75rem; border: 1px solid var(--border); border-radius: 12px; color: var(--text); background: var(--card); }
 th, td { padding: .75rem; }
 .schedule-day { border-color: var(--border); }
 .schedule-day:hover { background: var(--primary-tint); }
