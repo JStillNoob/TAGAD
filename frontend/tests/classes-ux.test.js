@@ -9,6 +9,12 @@ import {
   sortArrow,
   sortDirection,
 } from '../src/classManagement.js'
+import {
+  addMinutesToTime,
+  formatScheduleDuration,
+  parseScheduleTime,
+  toTimeInputValue,
+} from '../src/calendarDates.js'
 import { edgeStationLaunchCommand } from '../src/edgeStations.js'
 
 const classesViewSource = await readFile(new URL('../src/views/StudentsView.vue', import.meta.url), 'utf8')
@@ -167,4 +173,29 @@ test('Teachers see My Subjects and read-only My Schedule without admin Camera Se
   assert.match(teacherScheduleSource, /Open Live Session/)
   assert.match(teacherScheduleSource, /fetchTeacherTimetable/)
   assert.doesNotMatch(teacherScheduleSource, /linear-gradient|radial-gradient|bg-gradient-/)
+})
+
+test('ClassSchedulePanel uses native time pickers with 1-click duration presets and helpers work cleanly', () => {
+  assert.equal(parseScheduleTime('13:30'), '13:30')
+  assert.equal(parseScheduleTime('08:15:00'), '08:15')
+  assert.equal(parseScheduleTime('1:30 PM'), '13:30')
+  assert.equal(toTimeInputValue('08:30:00'), '08:30')
+  assert.equal(toTimeInputValue('1:30 PM'), '13:30')
+  assert.equal(addMinutesToTime('13:30', 120), '15:30')
+  assert.equal(addMinutesToTime('13:30', 90), '15:00')
+  assert.equal(addMinutesToTime('23:00', 120), '23:59')
+  assert.equal(formatScheduleDuration('13:30', '15:30'), '2 hrs')
+  assert.equal(formatScheduleDuration('08:00', '09:30'), '1 hr 30 mins')
+  assert.equal(formatScheduleDuration('10:00', '09:00'), '')
+
+  assert.match(schedulePanelSource, /v-model="slot\.start_time" type="time"/)
+  assert.match(schedulePanelSource, /v-model="slot\.end_time" type="time"/)
+  assert.match(schedulePanelSource, /v-model="makeup\.start_time" type="time"/)
+  assert.match(schedulePanelSource, /v-model="makeup\.end_time" type="time"/)
+  assert.match(schedulePanelSource, /\+1 hr/)
+  assert.match(schedulePanelSource, /\+1\.5 hrs/)
+  assert.match(schedulePanelSource, /\+2 hrs/)
+  assert.match(schedulePanelSource, /\+3 hrs/)
+  assert.match(schedulePanelSource, /schedule-duration-pill/)
+  assert.doesNotMatch(schedulePanelSource, /linear-gradient|radial-gradient|bg-gradient-/)
 })

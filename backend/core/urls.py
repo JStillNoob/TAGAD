@@ -65,6 +65,8 @@ from .analytics_views import (
     PresentationInsightsListView,
     SessionAnalyticsCsvView,
     SessionAnalyticsView,
+    TeacherRankingDetailView,
+    TeacherRankingListView,
 )
 from .lesson_views import LessonContinueView, LessonDetailView, LessonFinishView, LessonListView, SessionDetailView
 from .report_views import (
@@ -245,6 +247,8 @@ urlpatterns = [
     path('sessions/<int:pk>/cameras/<int:camera_pk>/preview/', SessionCameraPreviewView.as_view(), name='session-camera-preview'),
     path('analytics/presentations/', PresentationInsightsListView.as_view(), name='analytics-presentation-list'),
     path('analytics/presentations/detail/', PresentationInsightsDetailView.as_view(), name='analytics-presentation-detail'),
+    path('analytics/teachers/', TeacherRankingListView.as_view(), name='analytics-teacher-ranking-list'),
+    path('analytics/teachers/<int:teacher_id>/', TeacherRankingDetailView.as_view(), name='analytics-teacher-ranking-detail'),
     path('analytics/sessions/', AnalyticsSessionListView.as_view(), name='analytics-session-list'),
     path('analytics/sessions/<int:pk>/', SessionAnalyticsView.as_view(), name='session-analytics'),
     path(

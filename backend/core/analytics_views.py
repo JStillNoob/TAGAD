@@ -8,10 +8,11 @@ from .analytics import build_session_analytics, previous_compatible_session
 from .lifecycle import filter_lifecycle
 from .models import User
 from .pagination import paginated_response
-from .permissions import IsOrganizationUser
+from .permissions import IsOrganizationAdmin, IsOrganizationUser
 from .presentation_analytics import build_presentation_detail, build_presentation_insights
 from .report_generation import analytics_csv_content
 from .session_access import meeting_context, sessions_for_user
+from .teacher_analytics import build_teacher_ranking, build_teacher_ranking_detail
 from .views import _log_activity
 
 
@@ -139,4 +140,49 @@ class PresentationInsightsDetailView(APIView):
         )
         if detail is None:
             return Response({'detail': 'Presentation analytics not found.'}, status=404)
+        return Response(detail)
+
+
+class TeacherRankingListView(APIView):
+    permission_classes = [IsOrganizationAdmin]
+
+    def get(self, request):
+        search = request.query_params.get('search', '').strip()
+        presentation_key = request.query_params.get('presentation', '').strip()
+        raw_subject = request.query_params.get('subject', '').strip()
+        subject_id = None
+        if raw_subject:
+            try:
+                subject_id = int(raw_subject)
+            except ValueError:
+                return Response({'subject': ['Select a valid subject.']}, status=400)
+        payload = build_teacher_ranking(
+            request.user.organization,
+            search=search,
+            subject_id=subject_id,
+            presentation_key=presentation_key,
+        )
+        return Response(payload)
+
+
+class TeacherRankingDetailView(APIView):
+    permission_classes = [IsOrganizationAdmin]
+
+    def get(self, request, teacher_id):
+        presentation_key = request.query_params.get('presentation', '').strip()
+        raw_subject = request.query_params.get('subject', '').strip()
+        subject_id = None
+        if raw_subject:
+            try:
+                subject_id = int(raw_subject)
+            except ValueError:
+                return Response({'subject': ['Select a valid subject.']}, status=400)
+        detail = build_teacher_ranking_detail(
+            request.user.organization,
+            teacher_id,
+            subject_id=subject_id,
+            presentation_key=presentation_key,
+        )
+        if detail is None:
+            return Response({'detail': 'Teacher ranking data not found.'}, status=404)
         return Response(detail)

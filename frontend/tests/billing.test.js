@@ -79,3 +79,16 @@ test('router forces unpaid org admins to Billing & Plan while AppLayout notifies
   assert.match(layoutSource, /Renew in Billing &amp; Plan/)
   assert.match(orgBillingSource, /fetchCurrentUser\(\{ force: true \}\)/)
 })
+
+test('OrgBillingView requires reading and accepting Terms & Privacy Policy before Stripe checkout or invoice', () => {
+  assert.match(orgBillingSource, /@click="openCheckoutTermsDialog\(plan\)"/)
+  assert.match(orgBillingSource, /Review Terms of Service &amp; Privacy Policy/)
+  assert.match(orgBillingSource, /Part 1 — Terms of Service &amp; Billing Policy/)
+  assert.match(orgBillingSource, /Part 2 — Privacy Policy \(RA 10173\)/)
+  assert.match(orgBillingSource, /@scroll="handleCheckoutTermsScroll"/)
+  assert.match(orgBillingSource, /:disabled="!hasReadCheckoutPolicies \|\| busy"/)
+  assert.match(orgBillingSource, /:disabled="busy \|\| !hasReadCheckoutPolicies \|\| !acceptedCheckoutTerms"/)
+  assert.match(orgBillingSource, /Agree & Proceed to Stripe/)
+  assert.match(orgBillingSource, /id="invoice-terms-consent"/)
+  assert.match(orgBillingSource, /accepted_terms: true/)
+})

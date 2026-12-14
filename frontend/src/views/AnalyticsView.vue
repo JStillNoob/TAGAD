@@ -5,7 +5,7 @@ import { Chart, registerables } from 'chart.js'
 import AppLayout from '../layouts/AppLayout.vue'
 import PaginationControls from '../components/PaginationControls.vue'
 import CompareSessionsPanel from '../components/CompareSessionsPanel.vue'
-import PresentationInsightsPanel from '../components/PresentationInsightsPanel.vue'
+import TeacherRankingPanel from '../components/TeacherRankingPanel.vue'
 import { currentUser } from '../auth'
 import {
   analyticsCsvUrl,
@@ -28,7 +28,7 @@ const activeTab = ref(
     ? 'sessions'
     : (route.query.tab === 'compare'
       ? 'compare'
-      : (isOrgAdmin.value && route.query.tab === 'presentations' ? 'presentations' : 'sessions')),
+      : (isOrgAdmin.value && ['teachers', 'presentations'].includes(route.query.tab) ? 'teachers' : 'sessions')),
 )
 
 const categories = [
@@ -188,10 +188,10 @@ async function loadSessions(page = sessionPage.value, requestedId = route.query.
 }
 
 async function selectAnalyticsTab(tab) {
-  if (tab === 'presentations' && !isOrgAdmin.value) return
+  if (tab === 'teachers' && !isOrgAdmin.value) return
   activeTab.value = tab
   const nextQuery = { ...route.query }
-  if (tab === 'presentations' || tab === 'compare') {
+  if (tab === 'teachers' || tab === 'compare') {
     nextQuery.tab = tab
     delete nextQuery.session
   } else {
@@ -229,7 +229,7 @@ onBeforeUnmount(destroyChart)
       <section class="app-page-hero platform-management-hero page-card">
         <div class="platform-management-hero-copy">
           <h1>Analytics</h1>
-          <p>{{ isOrgAdmin ? 'Review per-slide classroom engagement, school-wide teaching progress, and presentation effectiveness.' : 'Review per-slide classroom engagement, compare your presentations, and track your teaching progress over time.' }}</p>
+          <p>{{ isOrgAdmin ? 'Review per-slide classroom engagement, compare sessions side by side, and view teacher engagement rankings across your organization.' : 'Review per-slide classroom engagement, compare sessions side by side, and track your teaching progress.' }}</p>
           <div v-if="activeTab === 'sessions' && selectedSessionId" class="platform-management-hero-actions">
             <a
               :href="analyticsCsvUrl(selectedSessionId)"
@@ -270,11 +270,11 @@ onBeforeUnmount(destroyChart)
             v-if="isOrgAdmin"
             type="button"
             role="tab"
-            :aria-selected="activeTab === 'presentations'"
-            :class="{ active: activeTab === 'presentations' }"
-            @click="selectAnalyticsTab('presentations')"
+            :aria-selected="activeTab === 'teachers'"
+            :class="{ active: activeTab === 'teachers' }"
+            @click="selectAnalyticsTab('teachers')"
           >
-            Presentation Insights
+            Teacher Ranking
           </button>
         </div>
       </div>
@@ -284,8 +284,8 @@ onBeforeUnmount(destroyChart)
         @open-session="openSessionFromPresentations"
       />
 
-      <PresentationInsightsPanel
-        v-else-if="isOrgAdmin && activeTab === 'presentations'"
+      <TeacherRankingPanel
+        v-else-if="isOrgAdmin && activeTab === 'teachers'"
         @open-session="openSessionFromPresentations"
       />
 

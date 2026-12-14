@@ -201,7 +201,7 @@ class BillingAndQuotaTests(APITestCase):
         self.client.force_authenticate(self.org_admin_b)
         inv_resp = self.client.post(
             reverse('org-billing-invoice'),
-            {'plan_id': self.plans['standard'].pk, 'reference_number': 'PO-BETA-1'},
+            {'plan_id': self.plans['standard'].pk, 'reference_number': 'PO-BETA-1', 'accepted_terms': True},
             format='json',
         )
         self.assertEqual(inv_resp.status_code, 201)
@@ -322,6 +322,7 @@ class BillingAndQuotaTests(APITestCase):
                 'plan_id': self.plans['starter'].pk,
                 'reference_number': 'PO-2026-88',
                 'notes': 'School finance transfer',
+                'accepted_terms': True,
             },
             format='json',
         )
@@ -362,9 +363,10 @@ class BillingAndQuotaTests(APITestCase):
         self.sub_a.refresh_from_db()
         self.assertEqual(self.sub_a.current_period_end, first_end + timedelta(days=30))
 
-        # Audit logs recorded both invoice request and approval
+        # Audit logs recorded both invoice request (with terms acceptance) and approval
         self.assertTrue(SystemLog.objects.filter(activity__icontains='Approved payment').exists())
-        self.assertTrue(SystemLog.objects.filter(activity__icontains='Requested institutional invoice').exists())
+        self.assertTrue(SystemLog.objects.filter(activity__icontains='requested institutional invoice').exists())
+        self.assertTrue(SystemLog.objects.filter(activity__icontains='Accepted Terms & Privacy Policy').exists())
 
     def test_past_due_grace_vs_suspended_session_blocking_and_readonly_history(self):
         _, subject, presentation = self._create_ready_session_prereqs()
@@ -451,12 +453,41 @@ class BillingAndQuotaTests(APITestCase):
         }
 
         self.client.force_authenticate(self.org_admin_a)
-        checkout_resp = self.client.post(
+        # Missing or false accepted_terms must be blocked before calling Stripe
+        rejected_missing = self.client.post(
             reverse('org-billing-checkout'),
             {'plan_id': self.plans['standard'].pk},
             format='json',
         )
+        self.assertEqual(rejected_missing.status_code, 400)
+        self.assertIn('accepted_terms', rejected_missing.data)
+        rejected_false = self.client.post(
+            reverse('org-billing-checkout'),
+            {'plan_id': self.plans['standard'].pk, 'accepted_terms': False},
+            format='json',
+        )
+        self.assertEqual(rejected_false.status_code, 400)
+        self.assertIn('accepted_terms', rejected_false.data)
+        mock_create_checkout.assert_not_called()
+
+        # Invoice request also rejects missing/false accepted_terms
+        inv_rejected = self.client.post(
+            reverse('org-billing-invoice'),
+            {'plan_id': self.plans['standard'].pk, 'accepted_terms': False},
+            format='json',
+        )
+        self.assertEqual(inv_rejected.status_code, 400)
+        self.assertIn('accepted_terms', inv_rejected.data)
+
+        checkout_resp = self.client.post(
+            reverse('org-billing-checkout'),
+            {'plan_id': self.plans['standard'].pk, 'accepted_terms': True},
+            format='json',
+        )
         self.assertEqual(checkout_resp.status_code, 201)
+        self.assertTrue(
+            SystemLog.objects.filter(activity__icontains='Accepted Terms & Privacy Policy and started Stripe checkout').exists()
+        )
         invoice_number = checkout_resp.data['payment']['invoice_number']
         self.assertEqual(checkout_resp.data['checkout_url'], 'https://checkout.stripe.com/c/pay/cs_test_abc123')
 

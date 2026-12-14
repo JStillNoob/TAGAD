@@ -1,5 +1,5 @@
 <script setup>
-import { computed, onMounted, reactive, ref, watch } from 'vue'
+import { computed, nextTick, onMounted, reactive, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import AppDialog from '../components/AppDialog.vue'
 import PaginationControls from '../components/PaginationControls.vue'
@@ -36,11 +36,18 @@ const paymentPage = ref(1)
 const paymentPageSize = 10
 
 const selectedPayment = ref(null)
+const checkoutTermsOpen = ref(false)
+const checkoutPlan = ref(null)
+const checkoutTermsError = ref('')
+const hasReadCheckoutPolicies = ref(false)
+const acceptedCheckoutTerms = ref(false)
+const checkoutTermsScrollRef = ref(null)
 const invoiceModalOpen = ref(false)
 const invoicePlan = ref(null)
 const invoiceForm = reactive({
   reference_number: '',
   notes: '',
+  accepted_terms: false,
 })
 const invoiceError = ref('')
 const enterpriseModalOpen = ref(false)
@@ -246,21 +253,63 @@ async function handleCheckoutReturn() {
   }
 }
 
-async function startOnlineCheckout(plan) {
+function handleCheckoutTermsScroll() {
+  const el = checkoutTermsScrollRef.value
+  if (!el) return
+  if (el.scrollTop + el.clientHeight >= el.scrollHeight - 16) {
+    hasReadCheckoutPolicies.value = true
+  }
+}
+
+async function openCheckoutTermsDialog(plan) {
   if (busy.value) return
+  checkoutPlan.value = plan
+  checkoutTermsError.value = ''
+  hasReadCheckoutPolicies.value = false
+  acceptedCheckoutTerms.value = false
+  checkoutTermsOpen.value = true
+  await nextTick()
+  const el = checkoutTermsScrollRef.value
+  if (el) {
+    el.scrollTop = 0
+    if (el.scrollHeight <= el.clientHeight + 16) {
+      hasReadCheckoutPolicies.value = true
+    }
+  }
+}
+
+function closeCheckoutTermsDialog() {
+  if (busy.value) return
+  checkoutTermsOpen.value = false
+  checkoutPlan.value = null
+  checkoutTermsError.value = ''
+}
+
+async function confirmOnlineCheckout() {
+  if (!checkoutPlan.value || busy.value) return
+  if (!hasReadCheckoutPolicies.value) {
+    checkoutTermsError.value = 'Please scroll to the bottom to read both the Terms of Service and Privacy Policy first.'
+    return
+  }
+  if (!acceptedCheckoutTerms.value) {
+    checkoutTermsError.value = 'Please check the box confirming you agree to the Terms of Service and Privacy Policy.'
+    return
+  }
   busy.value = true
+  checkoutTermsError.value = ''
   pageError.value = ''
   notice.value = ''
   try {
-    const data = await createStripeCheckout(plan.id)
+    const data = await createStripeCheckout(checkoutPlan.value.id, { acceptedTerms: true })
     if (data.checkout_url) {
       window.location.assign(data.checkout_url)
       return
     }
+    checkoutTermsOpen.value = false
+    checkoutPlan.value = null
     await loadBilling()
   } catch (error) {
-    pageError.value = error.message
-    window.scrollTo({ top: 0, behavior: 'smooth' })
+    checkoutTermsError.value = error.message
   } finally {
     busy.value = false
   }
@@ -288,6 +337,7 @@ function openInvoiceDialog(plan) {
   invoicePlan.value = plan
   invoiceForm.reference_number = ''
   invoiceForm.notes = ''
+  invoiceForm.accepted_terms = false
   invoiceError.value = ''
   invoiceModalOpen.value = true
 }
@@ -300,6 +350,10 @@ function closeInvoiceDialog() {
 
 async function submitInvoice() {
   if (!invoicePlan.value || busy.value) return
+  if (!invoiceForm.accepted_terms) {
+    invoiceError.value = 'Please agree to the Terms of Service and Privacy Policy before submitting an invoice request.'
+    return
+  }
   busy.value = true
   invoiceError.value = ''
   pageError.value = ''
@@ -309,6 +363,7 @@ async function submitInvoice() {
       plan_id: invoicePlan.value.id,
       reference_number: invoiceForm.reference_number.trim(),
       notes: invoiceForm.notes.trim(),
+      accepted_terms: true,
     })
     notice.value = `Invoice ${data.payment.invoice_number} submitted for ${invoicePlan.value.name}. Your plan updates automatically once a System Administrator approves payment.`
     invoiceModalOpen.value = false
@@ -518,7 +573,7 @@ onMounted(async () => {
                           type="button"
                           class="btn-primary min-h-10 px-4 py-2 text-xs"
                           :disabled="busy"
-                          @click="startOnlineCheckout(plan)"
+                          @click="openCheckoutTermsDialog(plan)"
                         >
                           Pay Online
                         </button>
@@ -887,10 +942,158 @@ onMounted(async () => {
               class="mt-1.5 w-full rounded-xl border border-gray-300 px-3 py-2.5 text-sm font-normal outline-none focus:border-indigo-500"
             ></textarea>
           </label>
+          <label for="invoice-terms-consent" class="flex items-start gap-2.5 text-xs text-gray-600 cursor-pointer">
+            <input
+              id="invoice-terms-consent"
+              v-model="invoiceForm.accepted_terms"
+              type="checkbox"
+              class="mt-0.5 h-4 w-4 rounded border-gray-300 flex-shrink-0"
+              @change="invoiceError = ''"
+            />
+            <span>
+              I have read and agree to TAGAD’s
+              <RouterLink to="/terms" target="_blank" rel="noopener noreferrer" class="font-semibold text-[var(--primary-dark)] hover:underline">Terms of Service &amp; Billing Policy</RouterLink>
+              and
+              <RouterLink to="/privacy" target="_blank" rel="noopener noreferrer" class="font-semibold text-[var(--primary-dark)] hover:underline">Privacy Policy (RA 10173)</RouterLink>.
+            </span>
+          </label>
         </div>
         <div class="flex justify-end gap-3 border-t border-gray-200 px-6 py-4">
           <button type="button" class="btn-secondary" :disabled="busy" @click="closeInvoiceDialog">Cancel</button>
-          <button type="submit" class="btn-primary" :disabled="busy">{{ busy ? 'Submitting…' : 'Submit Invoice Request' }}</button>
+          <button type="submit" class="btn-primary" :disabled="busy || !invoiceForm.accepted_terms">{{ busy ? 'Submitting…' : 'Submit Invoice Request' }}</button>
+        </div>
+      </form>
+    </AppDialog>
+
+    <AppDialog
+      :open="checkoutTermsOpen"
+      labelledby="org-checkout-terms-title"
+      panel-class="max-w-2xl"
+      :busy="busy"
+      @close="closeCheckoutTermsDialog"
+    >
+      <form @submit.prevent="confirmOnlineCheckout">
+        <div class="flex items-center justify-between border-b border-gray-200 px-6 py-4">
+          <div>
+            <h2 id="org-checkout-terms-title" class="text-lg font-semibold text-gray-900">
+              Review Terms of Service &amp; Privacy Policy
+            </h2>
+            <p class="mt-0.5 text-xs text-gray-500">
+              Please read and accept both policies before proceeding to Stripe Checkout.
+            </p>
+          </div>
+          <button type="button" class="rounded-lg p-2 text-gray-400 hover:bg-gray-100" aria-label="Close" @click="closeCheckoutTermsDialog">✕</button>
+        </div>
+
+        <div class="space-y-4 p-6">
+          <div v-if="checkoutTermsError" class="rounded-lg border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700" role="alert">
+            {{ checkoutTermsError }}
+          </div>
+
+          <div v-if="checkoutPlan" class="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[var(--border)] bg-[var(--primary-tint)]/40 px-4 py-3 text-xs">
+            <div>
+              <p class="font-semibold text-gray-900">
+                Selected Plan: {{ checkoutPlan.name }} — {{ formatPhp(checkoutPlan.price_php) }} / month
+              </p>
+              <p class="mt-0.5 text-gray-600">
+                Software-only subscription (up to {{ checkoutPlan.max_classrooms }} classrooms, {{ checkoutPlan.max_cameras }} cameras, {{ checkoutPlan.max_teachers }} active teachers). Physical hardware is excluded.
+              </p>
+            </div>
+          </div>
+
+          <div
+            ref="checkoutTermsScrollRef"
+            class="max-h-72 overflow-y-auto rounded-xl border border-gray-200 p-4 space-y-5 text-xs leading-relaxed text-gray-700"
+            tabindex="0"
+            aria-label="Terms of Service and Privacy Policy summary"
+            @scroll="handleCheckoutTermsScroll"
+          >
+            <section class="space-y-2">
+              <div class="flex items-center justify-between gap-2">
+                <h3 class="text-sm font-semibold text-gray-900">Part 1 — Terms of Service &amp; Billing Policy</h3>
+                <RouterLink
+                  to="/terms"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  class="font-semibold text-[var(--primary-dark)] hover:underline"
+                >
+                  Open full Terms ↗
+                </RouterLink>
+              </div>
+              <ul class="list-disc pl-5 space-y-1.5">
+                <li><strong>Institutional authorization:</strong> By subscribing, you confirm you are authorized to represent your school or educational institution under the laws of the Republic of the Philippines.</li>
+                <li><strong>Software-only pricing:</strong> Monthly fees cover TAGAD platform access, AI engagement analytics, and PDF/CSV reports only. Classroom IP cameras, PoE switches, cabling, and local Edge AI workstations are procured and maintained separately by your institution.</li>
+                <li><strong>30-day prepaid billing &amp; quotas:</strong> Plans run on 30-day prepaid cycles with clear limits on active classrooms, cameras, and teachers. Renewing early adds 30 days to your current cycle end date; upgrading applies new quotas immediately.</li>
+                <li><strong>5-day grace period &amp; suspension:</strong> Unpaid renewals enter a 5-day grace period with reminders before pausing new live sessions. Organizations retain read-only access to completed historical analytics and reports while suspended.</li>
+                <li><strong>Cancellation &amp; refunds:</strong> No lock-in contracts. Completed monthly payments are non-refundable once active except for duplicate charges, verified billing errors, or confirmed platform outage (eligible claims within 14 calendar days).</li>
+                <li><strong>Instructional support only:</strong> Engagement metrics are class-level teaching indicators—never student grades, attendance records, or disciplinary evidence.</li>
+              </ul>
+            </section>
+
+            <hr class="border-gray-200" />
+
+            <section class="space-y-2">
+              <div class="flex items-center justify-between gap-2">
+                <h3 class="text-sm font-semibold text-gray-900">Part 2 — Privacy Policy (RA 10173)</h3>
+                <RouterLink
+                  to="/privacy"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  class="font-semibold text-[var(--primary-dark)] hover:underline"
+                >
+                  Open full Privacy Policy ↗
+                </RouterLink>
+              </div>
+              <ul class="list-disc pl-5 space-y-1.5">
+                <li><strong>Hybrid Edge-Cloud RAM-only guarantee:</strong> Classroom RTSP video streams are processed strictly in volatile memory (RAM) on your school’s local Edge AI station. Raw video, classroom audio, face crops, and facial landmarks are never saved to disk or uploaded to the cloud.</li>
+                <li><strong>No student identities or facial recognition:</strong> Students do not register accounts, and TAGAD never stores student names, IDs, or biometric templates. Only anonymized 3-second slide-level counts (Engaged, Attentive, Confused, Bored, Disengaged, and Unclassified) are sent to PostgreSQL.</li>
+                <li><strong>RA 10173 PIC / PIP responsibilities:</strong> Your school acts as the Personal Information Controller (PIC) responsible for visible classroom privacy notices and institutional/guardian consent for minors; TAGAD operates as the Personal Information Processor (PIP).</li>
+                <li><strong>Secure payment &amp; data retention:</strong> Online card details are entered directly on Stripe Checkout and never touch TAGAD servers. Default retention windows: 30 days for failed uploads, 180 days for anonymized engagement summaries and audit logs, and 365 days for generated reports.</li>
+              </ul>
+            </section>
+          </div>
+
+          <div class="flex flex-wrap items-center justify-between gap-2 text-xs">
+            <span
+              class="inline-flex items-center rounded-full px-3 py-1 font-semibold"
+              :class="hasReadCheckoutPolicies ? 'bg-emerald-50 text-emerald-700' : 'bg-amber-50 text-amber-800'"
+              role="status"
+            >
+              {{ hasReadCheckoutPolicies
+                ? 'Policies reviewed — you may now check the box and continue'
+                : 'Scroll to the bottom of the box above to finish reading both policies' }}
+            </span>
+          </div>
+
+          <label
+            for="checkout-terms-consent"
+            class="flex items-start gap-2.5 text-xs"
+            :class="hasReadCheckoutPolicies ? 'text-gray-700 cursor-pointer' : 'text-gray-400 cursor-not-allowed'"
+          >
+            <input
+              id="checkout-terms-consent"
+              v-model="acceptedCheckoutTerms"
+              type="checkbox"
+              :disabled="!hasReadCheckoutPolicies || busy"
+              class="mt-0.5 h-4 w-4 rounded border-gray-300 flex-shrink-0"
+              @change="checkoutTermsError = ''"
+            />
+            <span>
+              I have read and agree to TAGAD’s <strong>Terms of Service &amp; Billing Policy</strong> and
+              <strong>Privacy Policy (RA 10173)</strong>, and confirm I am authorized to subscribe on behalf of my organization.
+            </span>
+          </label>
+        </div>
+
+        <div class="flex justify-end gap-3 border-t border-gray-200 px-6 py-4">
+          <button type="button" class="btn-secondary" :disabled="busy" @click="closeCheckoutTermsDialog">Cancel</button>
+          <button
+            type="submit"
+            class="btn-primary"
+            :disabled="busy || !hasReadCheckoutPolicies || !acceptedCheckoutTerms"
+          >
+            {{ busy ? 'Redirecting to Stripe…' : 'Agree & Proceed to Stripe' }}
+          </button>
         </div>
       </form>
     </AppDialog>

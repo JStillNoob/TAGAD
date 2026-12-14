@@ -9,6 +9,7 @@ const calendarDay = value => new Date(`${value}T00:00:00Z`)
 
 export const scheduleTimePattern = '(0?[1-9]|1[0-2]):([0-5][0-9]) +([Aa][Mm]|[Pp][Mm])'
 const scheduleTimeInput = new RegExp(`^${scheduleTimePattern}$`)
+const clock24Pattern = /^([01]\d|2[0-3]):([0-5]\d)(?::[0-5]\d)?$/
 
 export function formatScheduleTime(value) {
   if (!value) return ''
@@ -18,11 +19,58 @@ export function formatScheduleTime(value) {
 }
 
 export function parseScheduleTime(value) {
-  const time = scheduleTimeInput.exec(value)
-  if (!time) throw new Error('Enter a time with AM or PM, such as 8:30 AM.')
+  const cleaned = String(value || '').trim()
+  const clock24 = clock24Pattern.exec(cleaned)
+  if (clock24) {
+    return `${clock24[1]}:${clock24[2]}`
+  }
+  const time = scheduleTimeInput.exec(cleaned)
+  if (!time) throw new Error('Enter a valid time, such as 8:30 AM or 13:30.')
   const [, hours, minutes, period] = time
   const hour = Number(hours) % 12 + (period.toUpperCase() === 'PM' ? 12 : 0)
   return `${String(hour).padStart(2, '0')}:${minutes}`
+}
+
+export function toTimeInputValue(value) {
+  if (!value) return ''
+  const cleaned = String(value).trim()
+  const clock = cleaned.includes('T') ? cleaned.slice(11, 16) : cleaned
+  if (clock24Pattern.test(clock)) return clock.slice(0, 5)
+  try {
+    return parseScheduleTime(clock)
+  } catch {
+    return ''
+  }
+}
+
+export function addMinutesToTime(value, minutesToAdd) {
+  const normalized = toTimeInputValue(value)
+  if (!normalized) return ''
+  const [hours, minutes] = normalized.split(':').map(Number)
+  const total = Math.min(23 * 60 + 59, Math.max(0, hours * 60 + minutes + Number(minutesToAdd || 0)))
+  const nextHours = Math.floor(total / 60)
+  const nextMinutes = total % 60
+  return `${String(nextHours).padStart(2, '0')}:${String(nextMinutes).padStart(2, '0')}`
+}
+
+export function scheduleDurationMinutes(start, end) {
+  const startNorm = toTimeInputValue(start)
+  const endNorm = toTimeInputValue(end)
+  if (!startNorm || !endNorm) return null
+  const [sh, sm] = startNorm.split(':').map(Number)
+  const [eh, em] = endNorm.split(':').map(Number)
+  const diff = (eh * 60 + em) - (sh * 60 + sm)
+  return diff > 0 ? diff : null
+}
+
+export function formatScheduleDuration(start, end) {
+  const mins = scheduleDurationMinutes(start, end)
+  if (!mins) return ''
+  const hours = Math.floor(mins / 60)
+  const rem = mins % 60
+  if (hours && rem) return `${hours} ${hours === 1 ? 'hr' : 'hrs'} ${rem} mins`
+  if (hours) return `${hours} ${hours === 1 ? 'hr' : 'hrs'}`
+  return `${rem} mins`
 }
 
 export function calendarDateKey(date, timeZone) {

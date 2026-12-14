@@ -29,6 +29,23 @@ export function fetchPresentationDetail({ groupBy = 'presentation', key = '' } =
   return apiRequest(`/api/auth/analytics/presentations/detail/?${params.toString()}`)
 }
 
+export function fetchTeacherRanking({ search = '', subject = '', presentation = '' } = {}) {
+  const params = new URLSearchParams()
+  if (search) params.set('search', search)
+  if (subject) params.set('subject', String(subject))
+  if (presentation) params.set('presentation', String(presentation))
+  const query = params.toString()
+  return apiRequest(`/api/auth/analytics/teachers/${query ? `?${query}` : ''}`)
+}
+
+export function fetchTeacherRankingDetail(teacherId, { subject = '', presentation = '' } = {}) {
+  const params = new URLSearchParams()
+  if (subject) params.set('subject', String(subject))
+  if (presentation) params.set('presentation', String(presentation))
+  const query = params.toString()
+  return apiRequest(`/api/auth/analytics/teachers/${teacherId}/${query ? `?${query}` : ''}`)
+}
+
 export function presentationEngagementBadgeClass(value) {
   if (value === null || value === undefined) return 'bg-gray-100 text-gray-600'
   if (value >= 60) return 'badge-engaged'

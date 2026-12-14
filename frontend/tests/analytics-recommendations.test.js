@@ -8,7 +8,7 @@ import {
 } from '../src/analytics.js'
 
 const analyticsViewSource = await readFile(new URL('../src/views/AnalyticsView.vue', import.meta.url), 'utf8')
-const presentationPanelSource = await readFile(new URL('../src/components/PresentationInsightsPanel.vue', import.meta.url), 'utf8')
+const teacherRankingSource = await readFile(new URL('../src/components/TeacherRankingPanel.vue', import.meta.url), 'utf8')
 const comparePanelSource = await readFile(new URL('../src/components/CompareSessionsPanel.vue', import.meta.url), 'utf8')
 const mainCssSource = await readFile(new URL('../src/assets/main.css', import.meta.url), 'utf8')
 
@@ -83,7 +83,7 @@ test('main.css styles recommendation cards using design tokens and responsive gr
   assert.match(mainCssSource, /@media \(max-width: 900px\)[\s\S]*\.analytics-recommendations-list \{ grid-template-columns: 1fr; \}/)
 })
 
-test('Presentation Insights supports exact deck and combined-title modes for org admins without gradients', () => {
+test('Teacher Ranking and Compare Sessions follow TAGAD UI contracts without gradients', () => {
   assert.equal(presentationEngagementBadgeClass(72), 'badge-engaged')
   assert.equal(presentationEngagementBadgeClass(48), 'badge-attentive')
   assert.equal(presentationEngagementBadgeClass(30), 'badge-confused')
@@ -93,21 +93,22 @@ test('Presentation Insights supports exact deck and combined-title modes for org
   assert.match(analyticsViewSource, /isOrgAdmin/)
   assert.match(analyticsViewSource, /Compare Sessions/)
   assert.match(analyticsViewSource, /<CompareSessionsPanel/)
-  assert.match(analyticsViewSource, /Presentation Insights/)
-  assert.match(analyticsViewSource, /<PresentationInsightsPanel/)
-  assert.match(presentationPanelSource, /progressChartCanvas/)
-  assert.match(presentationPanelSource, /Exact Deck/)
-  assert.match(presentationPanelSource, /Combine Same Title/)
-  assert.match(presentationPanelSource, /Generalized Slide-by-Slide Engagement/)
-  assert.match(presentationPanelSource, /Sessions Using This Presentation/)
-  assert.match(presentationPanelSource, /View Session →/)
-  assert.match(presentationPanelSource, /PaginationControls/)
-  assert.match(presentationPanelSource, /classes-data-table/)
-  assert.match(presentationPanelSource, /classes-sort-btn/)
-  assert.match(presentationPanelSource, /classes-table-filters/)
-  assert.match(presentationPanelSource, /role="alert"/)
-  assert.match(presentationPanelSource, /role="status"/)
-  assert.doesNotMatch(presentationPanelSource, /linear-gradient|radial-gradient|bg-gradient-/)
+  assert.match(analyticsViewSource, /Teacher Ranking/)
+  assert.match(analyticsViewSource, /<TeacherRankingPanel/)
+  assert.doesNotMatch(analyticsViewSource, /<PresentationInsightsPanel/)
+
+  assert.match(teacherRankingSource, /Teacher Engagement Ranking/)
+  assert.match(teacherRankingSource, /Presentation \(PPTX\)/)
+  assert.match(teacherRankingSource, /Top Performing Teacher/)
+  assert.match(teacherRankingSource, /progressChartCanvas/)
+  assert.match(teacherRankingSource, /View Session →/)
+  assert.match(teacherRankingSource, /PaginationControls/)
+  assert.match(teacherRankingSource, /classes-data-table/)
+  assert.match(teacherRankingSource, /classes-sort-btn/)
+  assert.match(teacherRankingSource, /classes-table-filters/)
+  assert.match(teacherRankingSource, /role="alert"/)
+  assert.match(teacherRankingSource, /role="status"/)
+  assert.doesNotMatch(teacherRankingSource, /linear-gradient|radial-gradient|bg-gradient-/)
 
   assert.match(comparePanelSource, /Session 1 \(Left\)/)
   assert.match(comparePanelSource, /Session 2 \(Right\)/)

@@ -52,10 +52,10 @@ export function requestInstitutionalInvoice(payload) {
   })
 }
 
-export function createStripeCheckout(planId) {
+export function createStripeCheckout(planId, { acceptedTerms = true } = {}) {
   return apiRequest('/api/auth/billing/checkout/', {
     method: 'POST',
-    body: JSON.stringify({ plan_id: planId }),
+    body: JSON.stringify({ plan_id: planId, accepted_terms: Boolean(acceptedTerms) }),
   })
 }
 

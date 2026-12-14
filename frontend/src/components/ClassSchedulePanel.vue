@@ -4,11 +4,30 @@ import AppDialog from './AppDialog.vue'
 import AppConfirmDialog from './AppConfirmDialog.vue'
 import SearchablePicker from './SearchablePicker.vue'
 import { apiRequest } from '../api'
-import { addCalendarDays, calendarDateKey, calendarWeekStart, formatCalendarDate, formatCalendarRange, formatScheduleTime, parseScheduleTime, scheduleTimePattern, weeklyDateRange } from '../calendarDates'
+import {
+  addCalendarDays,
+  addMinutesToTime,
+  calendarDateKey,
+  calendarWeekStart,
+  formatCalendarDate,
+  formatCalendarRange,
+  formatScheduleDuration,
+  formatScheduleTime,
+  parseScheduleTime,
+  scheduleDurationMinutes,
+  toTimeInputValue,
+  weeklyDateRange,
+} from '../calendarDates'
 import { fetchConfigurationOptions } from '../configurationOptions'
 import { useConfirmation } from '../useConfirmation'
 
 const days = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday']
+const durationPresets = [
+  { label: '+1 hr', minutes: 60 },
+  { label: '+1.5 hrs', minutes: 90 },
+  { label: '+2 hrs', minutes: 120 },
+  { label: '+3 hrs', minutes: 180 },
+]
 const termsUrl = '/api/auth/academic-terms/'
 const terms = ref([])
 const pilot = ref(null)
@@ -204,8 +223,24 @@ function closeTerm() {
   })
 }
 
+function applyDuration(target, minutes) {
+  if (!target.start_time) target.start_time = '08:00'
+  target.end_time = addMinutesToTime(target.start_time, minutes)
+}
+
+function handleStartTimeChange(target) {
+  if (!target.start_time) return
+  if (!target.end_time || target.end_time <= target.start_time) {
+    target.end_time = addMinutesToTime(target.start_time, 60)
+  }
+}
+
+function isDurationActive(target, minutes) {
+  return scheduleDurationMinutes(target.start_time, target.end_time) === minutes
+}
+
 function newSlot() {
-  return { weekdays: [], start_time: '', end_time: '', effective_start: term.value.start_date, effective_end: term.value.end_date }
+  return { weekdays: [], start_time: '08:00', end_time: '09:00', effective_start: term.value.start_date, effective_end: term.value.end_date }
 }
 
 function editClass(slot = null, subject = null) {
@@ -214,7 +249,7 @@ function editClass(slot = null, subject = null) {
   existingClass.value = ''
   Object.assign(classForm, { subject_code: subject?.code || '', subject_name: subject?.name || '', section: subject?.section || '', classroom: subject?.classroom || '', teacher: subject?.teacher_id || '' })
   slotForms.value = subject ? [] : [slot ? {
-    weekdays: [slot.weekday], start_time: formatScheduleTime(slot.start_time), end_time: formatScheduleTime(slot.end_time),
+    weekdays: [slot.weekday], start_time: toTimeInputValue(slot.start_time), end_time: toTimeInputValue(slot.end_time),
     effective_start: slot.effective_start, effective_end: slot.effective_end,
   } : newSlot()]
   modal.value = 'class'
@@ -307,7 +342,7 @@ function openDates(subject, row = null) {
   dateSubject.value = subject
   formError.value = ''
   makeupOpen.value = false
-  Object.assign(makeup, { date: '', start_time: '', end_time: '' })
+  Object.assign(makeup, { date: '', start_time: '08:00', end_time: '09:00' })
   modal.value = 'dates'
   if (!row) return runAction(async () => { dates.value = await apiRequest(datesUrl()) }, { inDialog: true })
 }
@@ -319,7 +354,7 @@ function saveMakeup() {
       dates.value = [...dates.value, row].sort((first, second) => Date.parse(first.starts_at) - Date.parse(second.starts_at))
     }
     makeupOpen.value = false
-    Object.assign(makeup, { date: '', start_time: '', end_time: '' })
+    Object.assign(makeup, { date: '', start_time: '08:00', end_time: '09:00' })
     await loadWeek()
   }, { inDialog: true })
 }
@@ -498,9 +533,32 @@ function cancelDate(row) {
           <legend class="px-1 font-semibold">Weekly Slot {{ index + 1 }}</legend>
           <label v-if="editingSlot">Day<select v-model="slot.weekdays[0]"><option v-for="(day, value) in days" :key="day" :value="value">{{ day }}</option></select></label>
           <div v-else class="flex flex-wrap gap-3"><label v-for="(day, value) in days" :key="day" class="flex items-center gap-1"><input v-model="slot.weekdays" type="checkbox" :value="value">{{ day.slice(0, 3) }}</label></div>
-          <p id="slot-time-format" v-if="index === 0" class="text-sm text-gray-500">Enter both times with AM or PM.</p>
-          <div class="grid gap-3 sm:grid-cols-2"><label>Start Time<input v-model.trim="slot.start_time" :pattern="scheduleTimePattern" placeholder="8:00 AM" aria-describedby="slot-time-format" required></label><label>End Time<input v-model.trim="slot.end_time" :pattern="scheduleTimePattern" placeholder="9:00 AM" aria-describedby="slot-time-format" required></label>
-          <label>First Date<input v-model="slot.effective_start" type="date" required :min="term.start_date" :max="term.end_date"></label><label>Last Date<input v-model="slot.effective_end" type="date" required :min="slot.effective_start" :max="term.end_date"></label></div>
+          <p id="slot-time-format" v-if="index === 0" class="text-sm text-gray-500">Pick Start Time and tap a duration button to auto-fill End Time, or adjust either clock directly.</p>
+          <div class="grid gap-3 sm:grid-cols-2">
+            <label>Start Time<input v-model="slot.start_time" type="time" aria-describedby="slot-time-format" required @change="handleStartTimeChange(slot)"></label>
+            <label>End Time<input v-model="slot.end_time" type="time" :min="slot.start_time || undefined" aria-describedby="slot-time-format" required></label>
+          </div>
+          <div class="flex flex-wrap items-center gap-2" role="group" aria-label="Quick class duration">
+            <span class="text-xs font-semibold text-gray-500">Duration:</span>
+            <button
+              v-for="preset in durationPresets"
+              :key="`slot-${index}-${preset.minutes}`"
+              type="button"
+              class="schedule-duration-pill"
+              :class="{ active: isDurationActive(slot, preset.minutes) }"
+              :aria-pressed="isDurationActive(slot, preset.minutes)"
+              @click="applyDuration(slot, preset.minutes)"
+            >
+              {{ preset.label }}
+            </button>
+            <span v-if="formatScheduleDuration(slot.start_time, slot.end_time)" class="text-xs text-gray-500">
+              {{ formatScheduleTime(slot.start_time) }} – {{ formatScheduleTime(slot.end_time) }} ({{ formatScheduleDuration(slot.start_time, slot.end_time) }})
+            </span>
+          </div>
+          <div class="grid gap-3 sm:grid-cols-2">
+            <label>First Date<input v-model="slot.effective_start" type="date" required :min="term.start_date" :max="term.end_date"></label>
+            <label>Last Date<input v-model="slot.effective_end" type="date" required :min="slot.effective_start" :max="term.end_date"></label>
+          </div>
           <button v-if="slotForms.length > 1" class="btn-secondary" type="button" @click="slotForms.splice(index, 1)">Remove this slot</button>
         </fieldset>
         <button v-if="!editingSlot && !editingClass" type="button" class="btn-secondary" @click="slotForms.push(newSlot())">Add Another Time Slot</button>
@@ -518,8 +576,29 @@ function cancelDate(row) {
         </ul>
         <button v-if="!makeupOpen && dates.length && !scheduleReadOnly" type="button" class="btn-secondary" :disabled="busy" @click="makeupOpen = true">Add Makeup Class</button>
         <form v-if="makeupOpen" class="space-y-3" @submit.prevent="saveMakeup">
-          <p id="makeup-time-format" class="text-sm text-gray-500">Enter both times with AM or PM.</p>
-          <div class="grid gap-3 sm:grid-cols-3"><label>Makeup Date<input v-model="makeup.date" required type="date" :min="term.start_date" :max="term.end_date"></label><label>Start Time<input v-model.trim="makeup.start_time" :pattern="scheduleTimePattern" placeholder="8:00 AM" aria-describedby="makeup-time-format" required></label><label>End Time<input v-model.trim="makeup.end_time" :pattern="scheduleTimePattern" placeholder="9:00 AM" aria-describedby="makeup-time-format" required></label></div>
+          <p id="makeup-time-format" class="text-sm text-gray-500">Pick Start Time and tap a duration button to auto-fill End Time.</p>
+          <div class="grid gap-3 sm:grid-cols-3">
+            <label>Makeup Date<input v-model="makeup.date" required type="date" :min="term.start_date" :max="term.end_date"></label>
+            <label>Start Time<input v-model="makeup.start_time" type="time" aria-describedby="makeup-time-format" required @change="handleStartTimeChange(makeup)"></label>
+            <label>End Time<input v-model="makeup.end_time" type="time" :min="makeup.start_time || undefined" aria-describedby="makeup-time-format" required></label>
+          </div>
+          <div class="flex flex-wrap items-center gap-2" role="group" aria-label="Quick makeup class duration">
+            <span class="text-xs font-semibold text-gray-500">Duration:</span>
+            <button
+              v-for="preset in durationPresets"
+              :key="`makeup-${preset.minutes}`"
+              type="button"
+              class="schedule-duration-pill"
+              :class="{ active: isDurationActive(makeup, preset.minutes) }"
+              :aria-pressed="isDurationActive(makeup, preset.minutes)"
+              @click="applyDuration(makeup, preset.minutes)"
+            >
+              {{ preset.label }}
+            </button>
+            <span v-if="formatScheduleDuration(makeup.start_time, makeup.end_time)" class="text-xs text-gray-500">
+              {{ formatScheduleTime(makeup.start_time) }} – {{ formatScheduleTime(makeup.end_time) }} ({{ formatScheduleDuration(makeup.start_time, makeup.end_time) }})
+            </span>
+          </div>
           <button class="btn-primary" :disabled="busy">Save Makeup Class</button>
         </form>
         <button type="button" class="btn-secondary" :disabled="busy" @click="modal = ''">Close</button>
@@ -537,4 +616,25 @@ th, td { padding: .75rem; }
 .schedule-day:hover { background: var(--primary-tint); }
 .schedule-day-selected,
 .schedule-day-selected:hover { background: var(--primary-action); border-color: var(--primary-action); color: white; }
+.schedule-duration-pill {
+  padding: .35rem .7rem;
+  border: 1px solid var(--border);
+  border-radius: 9999px;
+  font-size: .75rem;
+  font-weight: 600;
+  color: var(--text);
+  background: var(--card);
+  transition: background-color 150ms ease, border-color 150ms ease, color 150ms ease;
+}
+.schedule-duration-pill:hover {
+  background: var(--primary-tint);
+  border-color: var(--primary);
+  color: var(--primary-dark);
+}
+.schedule-duration-pill.active,
+.schedule-duration-pill.active:hover {
+  background: var(--primary-action);
+  border-color: var(--primary-action);
+  color: #ffffff;
+}
 </style>

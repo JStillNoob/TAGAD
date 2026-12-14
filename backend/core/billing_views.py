@@ -204,10 +204,26 @@ class OrgInvoiceRequestSerializer(serializers.Serializer):
     plan_id = serializers.IntegerField(min_value=1)
     reference_number = serializers.CharField(max_length=100, required=False, allow_blank=True, default='')
     notes = serializers.CharField(max_length=500, required=False, allow_blank=True, default='')
+    accepted_terms = serializers.BooleanField(required=True)
+
+    def validate_accepted_terms(self, value):
+        if not value:
+            raise serializers.ValidationError(
+                'You must read and accept the Terms of Service and Privacy Policy before submitting payment.'
+            )
+        return value
 
 
 class OrgCheckoutRequestSerializer(serializers.Serializer):
     plan_id = serializers.IntegerField(min_value=1)
+    accepted_terms = serializers.BooleanField(required=True)
+
+    def validate_accepted_terms(self, value):
+        if not value:
+            raise serializers.ValidationError(
+                'You must read and accept the Terms of Service and Privacy Policy before proceeding to Stripe checkout.'
+            )
+        return value
 
 
 class OrgCheckoutVerifySerializer(serializers.Serializer):
@@ -300,7 +316,7 @@ class OrgBillingInvoiceCreateView(APIView):
         record = PaymentRecord.objects.select_related('organization', 'plan', 'approved_by').get(pk=record.pk)
         _log_billing(
             request,
-            f'Requested institutional invoice {record.invoice_number} for {plan.name} (PHP {plan.price_php:.2f}).',
+            f'Accepted Terms & Privacy Policy and requested institutional invoice {record.invoice_number} for {plan.name} (PHP {plan.price_php:.2f}).',
         )
         return Response({'payment': _serialize_payment(record)}, status=status.HTTP_201_CREATED)
 
@@ -369,7 +385,7 @@ class OrgBillingCheckoutCreateView(APIView):
         record = PaymentRecord.objects.select_related('organization', 'plan', 'approved_by').get(pk=record.pk)
         _log_billing(
             request,
-            f'Started Stripe checkout {record.invoice_number} for {plan.name} (PHP {plan.price_php:.2f}).',
+            f'Accepted Terms & Privacy Policy and started Stripe checkout {record.invoice_number} for {plan.name} (PHP {plan.price_php:.2f}).',
         )
         return Response(
             {
