@@ -1374,26 +1374,38 @@ onUnmounted(() => clearTimeout(classroomSearchTimer))
       :open="Boolean(modal)"
       :labelledby="modalLabelId"
       :describedby="modalDescriptionId"
+      :size="modal === 'quick' ? 'xl' : 'md'"
       :panel-class="modalPanelClass"
       :busy="saving"
       @close="closeModal"
     >
-      <form v-if="modal === 'quick'" @submit.prevent="saveQuickSetup">
-        <div class="sticky top-0 z-10 flex items-center justify-between border-b bg-white px-6 py-4">
-          <div><h2 id="quick-setup-title" class="text-lg font-bold text-gray-900">Quick Classroom Setup</h2><p id="quick-setup-description" class="mt-0.5 text-xs text-gray-500">{{ canManageSubjects ? 'Configure the room, cameras, and first subject in one save.' : 'Configure the classroom and its cameras in one save.' }}</p></div>
-          <button type="button" class="text-gray-400" aria-label="Close quick setup" @click="closeModal">✕</button>
+      <form v-if="modal === 'quick'" class="app-dialog-form" @submit.prevent="saveQuickSetup">
+        <div class="app-dialog-header">
+          <div class="app-dialog-heading">
+            <h2 id="quick-setup-title" class="app-dialog-title">Quick Classroom Setup</h2>
+            <p id="quick-setup-description" class="app-dialog-subtitle">{{ canManageSubjects ? 'Configure the room, cameras, and first subject in one save.' : 'Configure the classroom and its cameras in one save.' }}</p>
+          </div>
+          <button type="button" data-dialog-close class="app-dialog-close" aria-label="Close quick setup" :disabled="saving" @click="closeModal">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M6 6 18 18M18 6 6 18" /></svg>
+          </button>
         </div>
 
-        <div class="space-y-6 p-6">
-          <div v-if="formError" class="rounded-lg bg-red-50 p-3 text-sm text-red-700" role="alert">{{ formError }}</div>
+        <div class="app-dialog-body space-y-6">
+          <div v-if="formError" class="app-dialog-error" role="alert">{{ formError }}</div>
 
           <section>
-            <div class="mb-3 flex items-center gap-3"><span class="flex h-7 w-7 items-center justify-center rounded-full bg-indigo-100 text-xs font-bold text-indigo-700">1</span><h3 class="font-bold text-gray-900">Classroom</h3></div>
-            <div v-if="classrooms.length" class="mb-4 inline-flex rounded-xl bg-gray-100 p-1 text-sm">
-              <button type="button" class="rounded-lg px-4 py-2 font-semibold" :class="quickForm.mode === 'existing' ? 'bg-white text-indigo-700 shadow-sm' : 'text-gray-500'" @click="quickForm.mode = 'existing'">Use existing</button>
-              <button type="button" class="rounded-lg px-4 py-2 font-semibold" :class="quickForm.mode === 'new' ? 'bg-white text-indigo-700 shadow-sm' : 'text-gray-500'" @click="quickForm.mode = 'new'">Create new</button>
+            <div class="mb-3 flex flex-wrap items-center justify-between gap-3">
+              <div class="flex items-center gap-3">
+                <span class="flex h-7 w-7 items-center justify-center rounded-full bg-indigo-100 text-xs font-bold text-indigo-700">1</span>
+                <h3 class="app-dialog-section-title">Classroom</h3>
+              </div>
+              <div v-if="classrooms.length" class="app-segmented-tabs" role="group" aria-label="Classroom setup mode">
+                <button type="button" class="app-segmented-tab" :class="{ 'is-active': quickForm.mode === 'existing' }" @click="quickForm.mode = 'existing'">Use existing</button>
+                <button type="button" class="app-segmented-tab" :class="{ 'is-active': quickForm.mode === 'new' }" @click="quickForm.mode = 'new'">Create new</button>
+              </div>
             </div>
-            <label v-if="quickForm.mode === 'existing'" class="block text-sm font-medium text-gray-700">Classroom *
+            <div v-if="quickForm.mode === 'existing'" class="app-dialog-field">
+              <label for="quick-classroom">Classroom *</label>
               <SearchablePicker
                 v-model="quickForm.classroom_id"
                 :loader="loadClassroomOptions"
@@ -1407,47 +1419,91 @@ onUnmounted(() => clearTimeout(classroomSearchTimer))
                 :describedby="nestedError('classroom_id') ? 'quick-classroom-error' : ''"
                 @selected="selectQuickClassroom"
               />
-              <span v-if="nestedError('classroom_id')" id="quick-classroom-error" class="mt-1 block text-xs text-red-600">{{ nestedError('classroom_id') }}</span>
-            </label>
-            <div v-else class="grid gap-4 md:grid-cols-2">
-              <label v-if="isSystemAdmin" class="md:col-span-2 text-sm font-medium text-gray-700">Organization *
+              <span v-if="nestedError('classroom_id')" id="quick-classroom-error" class="app-field-error">{{ nestedError('classroom_id') }}</span>
+            </div>
+            <div v-else class="grid gap-4 sm:grid-cols-2">
+              <div v-if="isSystemAdmin" class="app-dialog-field sm:col-span-2">
+                <label for="quick-organization">Organization *</label>
                 <SearchablePicker v-model="quickForm.organization" :loader="loadOrganizationOptions" required placeholder="Select organization" select-label="Quick Setup organization" search-label="Search Quick Setup organizations" search-placeholder="Search organization name or code…" control-id="quick-organization" :invalid="Boolean(nestedError('classroom', 'organization'))" :describedby="nestedError('classroom', 'organization') ? 'quick-organization-error' : ''" />
-                <span v-if="nestedError('classroom', 'organization')" id="quick-organization-error" class="mt-1 block text-xs text-red-600">{{ nestedError('classroom', 'organization') }}</span>
+                <span v-if="nestedError('classroom', 'organization')" id="quick-organization-error" class="app-field-error">{{ nestedError('classroom', 'organization') }}</span>
+              </div>
+              <label class="app-dialog-field">
+                <span>Room code *</span>
+                <input v-model.trim="quickForm.room_code" v-bind="errorAttributes(nestedError('classroom', 'room_code'), 'quick-room-code')" required maxlength="30" placeholder="e.g. ROOM-204" class="app-dialog-input">
+                <span v-if="nestedError('classroom', 'room_code')" id="quick-room-code-error" class="app-field-error">{{ nestedError('classroom', 'room_code') }}</span>
               </label>
-              <label class="text-sm font-medium text-gray-700">Room code *<input v-model.trim="quickForm.room_code" v-bind="errorAttributes(nestedError('classroom', 'room_code'), 'quick-room-code')" required maxlength="30" placeholder="e.g. ROOM-204" class="mt-1.5 w-full rounded-lg border border-gray-300 px-3 py-2.5"><span v-if="nestedError('classroom', 'room_code')" id="quick-room-code-error" class="mt-1 block text-xs text-red-600">{{ nestedError('classroom', 'room_code') }}</span></label>
-              <label class="text-sm font-medium text-gray-700">Building<input v-model.trim="quickForm.building" v-bind="errorAttributes(nestedError('classroom', 'building'), 'quick-building')" maxlength="100" placeholder="e.g. Main Building" class="mt-1.5 w-full rounded-lg border border-gray-300 px-3 py-2.5"><span v-if="nestedError('classroom', 'building')" id="quick-building-error" class="mt-1 block text-xs text-red-600">{{ nestedError('classroom', 'building') }}</span></label>
-              <label class="md:col-span-2 text-sm font-medium text-gray-700">Capacity<input v-model="quickForm.capacity" v-bind="errorAttributes(nestedError('classroom', 'capacity'), 'quick-capacity')" type="number" min="1" max="10000" placeholder="Optional" class="mt-1.5 w-full rounded-lg border border-gray-300 px-3 py-2.5"><span v-if="nestedError('classroom', 'capacity')" id="quick-capacity-error" class="mt-1 block text-xs text-red-600">{{ nestedError('classroom', 'capacity') }}</span></label>
+              <label class="app-dialog-field">
+                <span>Building</span>
+                <input v-model.trim="quickForm.building" v-bind="errorAttributes(nestedError('classroom', 'building'), 'quick-building')" maxlength="100" placeholder="e.g. Main Building" class="app-dialog-input">
+                <span v-if="nestedError('classroom', 'building')" id="quick-building-error" class="app-field-error">{{ nestedError('classroom', 'building') }}</span>
+              </label>
+              <label class="app-dialog-field sm:col-span-2">
+                <span>Capacity</span>
+                <input v-model="quickForm.capacity" v-bind="errorAttributes(nestedError('classroom', 'capacity'), 'quick-capacity')" type="number" min="1" max="10000" placeholder="Optional" class="app-dialog-input">
+                <span v-if="nestedError('classroom', 'capacity')" id="quick-capacity-error" class="app-field-error">{{ nestedError('classroom', 'capacity') }}</span>
+              </label>
             </div>
           </section>
 
-          <section class="border-t border-gray-200 pt-6">
-            <div class="mb-1 flex items-center gap-3"><span class="flex h-7 w-7 items-center justify-center rounded-full bg-teal-100 text-xs font-bold text-teal-700">2</span><h3 class="font-bold text-gray-900">Cameras</h3></div>
-            <p class="mb-4 ml-10 text-xs text-gray-500">Select every position you want to configure. Names are generated automatically unless you enter your own.</p>
-            <div class="grid gap-3 md:grid-cols-3">
-              <label v-for="camera in quickForm.cameras" :key="camera.position" class="rounded-xl border p-4" :class="camera.configured ? 'border-gray-200 bg-gray-50 opacity-60' : camera.selected ? 'border-teal-400 bg-teal-50/40' : 'border-gray-200'">
-                <span class="flex items-center gap-2 text-sm font-semibold text-gray-800"><input v-model="camera.selected" type="checkbox" :disabled="camera.configured" class="h-4 w-4 rounded border-gray-300 text-teal-600">{{ camera.label }}<span v-if="camera.configured" class="ml-auto text-xs font-normal text-gray-500">Configured</span></span>
-                <input v-if="camera.selected" v-model.trim="camera.camera_name" v-bind="errorAttributes(quickCameraError(camera, 'camera_name'), `quick-camera-${camera.position}-name`)" :placeholder="generatedCameraName(camera)" maxlength="50" class="mt-3 w-full rounded-lg border border-gray-300 bg-white px-3 py-2 text-sm">
-                <input v-if="camera.selected" v-model.trim="camera.ip_address" v-bind="errorAttributes(quickCameraError(camera, 'ip_address'), `quick-camera-${camera.position}-ip`)" inputmode="decimal" placeholder="Camera IP, e.g. 192.168.0.60" class="mt-2 w-full rounded-lg border border-gray-300 bg-white px-3 py-2 text-sm">
-                <span v-if="quickCameraError(camera, 'camera_name')" :id="`quick-camera-${camera.position}-name-error`" class="mt-1 block text-xs text-red-600">{{ quickCameraError(camera, 'camera_name') }}</span>
-                <span v-if="quickCameraError(camera, 'ip_address')" :id="`quick-camera-${camera.position}-ip-error`" class="mt-1 block text-xs text-red-600">{{ quickCameraError(camera, 'ip_address') }}</span>
-                <span v-if="quickCameraError(camera, 'position')" class="mt-1 block text-xs text-red-600">{{ quickCameraError(camera, 'position') }}</span>
-              </label>
+          <section class="app-dialog-section">
+            <div class="mb-1 flex items-center gap-3">
+              <span class="flex h-7 w-7 items-center justify-center rounded-full bg-teal-100 text-xs font-bold text-teal-700">2</span>
+              <h3 class="app-dialog-section-title">Cameras</h3>
             </div>
-            <span v-if="nestedError('cameras')" class="mt-2 block text-xs text-red-600">{{ nestedError('cameras') }}</span>
+            <p class="mb-3 ml-10 app-dialog-hint">Select every position you want to configure. Names are generated automatically unless you enter your own.</p>
+            <div class="divide-y divide-gray-200">
+              <div v-for="camera in quickForm.cameras" :key="camera.position" class="py-3" :class="camera.configured ? 'opacity-60' : ''">
+                <label class="flex min-h-10 cursor-pointer items-center gap-2.5 text-sm font-semibold text-gray-800">
+                  <input v-model="camera.selected" type="checkbox" :disabled="camera.configured" class="h-4 w-4 rounded border-gray-300">
+                  <span>{{ camera.label }}</span>
+                  <span v-if="camera.configured" class="ml-auto text-xs font-normal text-gray-500">Already configured</span>
+                </label>
+                <div v-if="camera.selected" class="mt-2.5 grid gap-3 pl-6 sm:grid-cols-2">
+                  <div>
+                    <input v-model.trim="camera.camera_name" v-bind="errorAttributes(quickCameraError(camera, 'camera_name'), `quick-camera-${camera.position}-name`)" :placeholder="generatedCameraName(camera)" maxlength="50" class="app-dialog-input">
+                    <span v-if="quickCameraError(camera, 'camera_name')" :id="`quick-camera-${camera.position}-name-error`" class="mt-1 app-field-error">{{ quickCameraError(camera, 'camera_name') }}</span>
+                  </div>
+                  <div>
+                    <input v-model.trim="camera.ip_address" v-bind="errorAttributes(quickCameraError(camera, 'ip_address'), `quick-camera-${camera.position}-ip`)" inputmode="decimal" placeholder="Camera IP, e.g. 192.168.0.60" class="app-dialog-input">
+                    <span v-if="quickCameraError(camera, 'ip_address')" :id="`quick-camera-${camera.position}-ip-error`" class="mt-1 app-field-error">{{ quickCameraError(camera, 'ip_address') }}</span>
+                  </div>
+                  <span v-if="quickCameraError(camera, 'position')" class="sm:col-span-2 app-field-error">{{ quickCameraError(camera, 'position') }}</span>
+                </div>
+              </div>
+            </div>
+            <span v-if="nestedError('cameras')" class="mt-2 app-field-error">{{ nestedError('cameras') }}</span>
           </section>
 
-          <section v-if="canManageSubjects" class="border-t border-gray-200 pt-6">
-            <div class="flex items-center justify-between gap-4">
-              <div><div class="flex items-center gap-3"><span class="flex h-7 w-7 items-center justify-center rounded-full bg-violet-100 text-xs font-bold text-violet-700">3</span><h3 class="font-bold text-gray-900">First subject</h3></div><p class="ml-10 mt-1 text-xs text-gray-500">Optional—you can add more subjects later.</p></div>
-              <label class="flex items-center gap-2 text-sm font-medium text-gray-700"><input v-model="quickForm.include_subject" type="checkbox" class="h-4 w-4 rounded border-gray-300 text-indigo-600">Add subject</label>
+          <section v-if="canManageSubjects" class="app-dialog-section">
+            <div class="flex flex-wrap items-center justify-between gap-4">
+              <div>
+                <div class="flex items-center gap-3">
+                  <span class="flex h-7 w-7 items-center justify-center rounded-full bg-violet-100 text-xs font-bold text-violet-700">3</span>
+                  <h3 class="app-dialog-section-title">First subject</h3>
+                </div>
+                <p class="ml-10 mt-1 app-dialog-hint">Optional: you can add more subjects later.</p>
+              </div>
+              <label class="flex min-h-11 cursor-pointer items-center gap-2 text-sm font-medium text-gray-700">
+                <input v-model="quickForm.include_subject" type="checkbox" class="h-4 w-4 rounded border-gray-300">
+                <span>Add subject</span>
+              </label>
             </div>
-            <div v-if="quickForm.include_subject" class="mt-4 grid gap-4 md:grid-cols-2">
-              <label class="text-sm font-medium text-gray-700">Subject code *<input v-model.trim="quickForm.subject_code" v-bind="errorAttributes(nestedError('subject', 'subject_code'), 'quick-subject-code')" required maxlength="30" placeholder="e.g. IT-301" class="mt-1.5 w-full rounded-lg border border-gray-300 px-3 py-2.5"><span v-if="nestedError('subject', 'subject_code')" id="quick-subject-code-error" class="mt-1 block text-xs text-red-600">{{ nestedError('subject', 'subject_code') }}</span></label>
-              <label class="text-sm font-medium text-gray-700">Subject name *<input v-model.trim="quickForm.subject_name" v-bind="errorAttributes(nestedError('subject', 'subject_name'), 'quick-subject-name')" required maxlength="150" placeholder="e.g. Data Structures" class="mt-1.5 w-full rounded-lg border border-gray-300 px-3 py-2.5"><span v-if="nestedError('subject', 'subject_name')" id="quick-subject-name-error" class="mt-1 block text-xs text-red-600">{{ nestedError('subject', 'subject_name') }}</span></label>
-              <label class="md:col-span-2 text-sm font-medium text-gray-700">Teacher *
+            <div v-if="quickForm.include_subject" class="mt-4 grid gap-4 sm:grid-cols-2">
+              <label class="app-dialog-field">
+                <span>Subject code *</span>
+                <input v-model.trim="quickForm.subject_code" v-bind="errorAttributes(nestedError('subject', 'subject_code'), 'quick-subject-code')" required maxlength="30" placeholder="e.g. IT-301" class="app-dialog-input">
+                <span v-if="nestedError('subject', 'subject_code')" id="quick-subject-code-error" class="app-field-error">{{ nestedError('subject', 'subject_code') }}</span>
+              </label>
+              <label class="app-dialog-field">
+                <span>Subject name *</span>
+                <input v-model.trim="quickForm.subject_name" v-bind="errorAttributes(nestedError('subject', 'subject_name'), 'quick-subject-name')" required maxlength="150" placeholder="e.g. Data Structures" class="app-dialog-input">
+                <span v-if="nestedError('subject', 'subject_name')" id="quick-subject-name-error" class="app-field-error">{{ nestedError('subject', 'subject_name') }}</span>
+              </label>
+              <div class="app-dialog-field sm:col-span-2">
+                <label for="quick-teacher">Teacher *</label>
                 <SearchablePicker v-model="quickForm.teacher" :loader="loadQuickTeacherOptions" :refresh-key="quickOrganizationId" required placeholder="Select teacher" select-label="Quick Setup teacher" search-label="Search Quick Setup teachers" search-placeholder="Search teacher name, username, or email…" control-id="quick-teacher" :invalid="Boolean(nestedError('subject', 'teacher'))" :describedby="nestedError('subject', 'teacher') ? 'quick-teacher-error' : ''" />
-                <span v-if="nestedError('subject', 'teacher')" id="quick-teacher-error" class="mt-1 block text-xs text-red-600">{{ nestedError('subject', 'teacher') }}</span>
-              </label>
+                <span v-if="nestedError('subject', 'teacher')" id="quick-teacher-error" class="app-field-error">{{ nestedError('subject', 'teacher') }}</span>
+              </div>
             </div>
           </section>
 
@@ -1458,49 +1514,139 @@ onUnmounted(() => clearTimeout(classroomSearchTimer))
           </div>
         </div>
 
-        <div class="sticky bottom-0 flex flex-wrap items-center justify-between gap-3 border-t bg-white px-6 py-4">
-          <p class="text-xs text-gray-500">
+        <div class="app-dialog-footer app-dialog-footer-split">
+          <p class="app-dialog-hint">
             {{ quickSelectedCameras.length ? `${quickSelectedCameras.length} camera(s) ready to save${canManageSubjects && quickForm.include_subject ? ' · 1 subject' : ''}` : 'Select at least one camera position to complete setup.' }}
           </p>
-          <div class="flex gap-3"><button type="button" class="rounded-xl border px-5 py-2.5 text-sm font-semibold" @click="closeModal">Cancel</button><button class="btn-primary" :disabled="saving || !quickSelectedCameras.length">{{ saving ? 'Saving everything…' : 'Complete Setup' }}</button></div>
+          <div class="app-dialog-footer-actions flex flex-wrap gap-2.5">
+            <button type="button" class="btn-secondary" :disabled="saving" @click="closeModal">Cancel</button>
+            <button type="submit" class="btn-primary" :disabled="saving || !quickSelectedCameras.length">{{ saving ? 'Saving everything…' : 'Complete Setup' }}</button>
+          </div>
         </div>
       </form>
 
-      <form v-else-if="modal === 'classroom'" @submit.prevent="saveClassroom">
-        <div class="flex items-center justify-between border-b px-6 py-4"><h2 id="classroom-form-title" class="text-lg font-bold">{{ isEditing ? 'Edit Classroom' : 'Add Classroom' }}</h2><button type="button" class="text-gray-400" aria-label="Close classroom form" @click="closeModal">✕</button></div>
-        <div class="grid gap-4 p-6 sm:grid-cols-2">
-          <div v-if="formError" class="sm:col-span-2 rounded-lg bg-red-50 p-3 text-sm text-red-700" role="alert">{{ formError }}</div>
-          <label v-if="isSystemAdmin" class="sm:col-span-2 text-sm font-medium text-gray-700">Organization *<SearchablePicker v-model="classroomForm.organization" :loader="loadOrganizationOptions" required placeholder="Select organization" select-label="Classroom organization" search-label="Search classroom organizations" search-placeholder="Search organization name or code…" control-id="classroom-organization" :invalid="Boolean(firstError('organization'))" :describedby="firstError('organization') ? 'classroom-organization-error' : ''" /><span v-if="firstError('organization')" id="classroom-organization-error" class="mt-1 block text-xs text-red-600">{{ firstError('organization') }}</span></label>
-          <label class="text-sm font-medium text-gray-700">Room code *<input v-model.trim="classroomForm.room_code" v-bind="errorAttributes(firstError('room_code'), 'classroom-room-code')" required maxlength="30" class="mt-1.5 w-full rounded-lg border border-gray-300 px-3 py-2.5"><span v-if="firstError('room_code')" id="classroom-room-code-error" class="mt-1 block text-xs text-red-600">{{ firstError('room_code') }}</span></label>
-          <label class="text-sm font-medium text-gray-700">Building<input v-model.trim="classroomForm.building" v-bind="errorAttributes(firstError('building'), 'classroom-building')" maxlength="100" class="mt-1.5 w-full rounded-lg border border-gray-300 px-3 py-2.5"><span v-if="firstError('building')" id="classroom-building-error" class="mt-1 block text-xs text-red-600">{{ firstError('building') }}</span></label>
-          <label class="sm:col-span-2 text-sm font-medium text-gray-700">Capacity<input v-model="classroomForm.capacity" v-bind="errorAttributes(firstError('capacity'), 'classroom-capacity')" type="number" min="1" max="10000" class="mt-1.5 w-full rounded-lg border border-gray-300 px-3 py-2.5"><span v-if="firstError('capacity')" id="classroom-capacity-error" class="mt-1 block text-xs text-red-600">{{ firstError('capacity') }}</span></label>
+      <form v-else-if="modal === 'classroom'" class="app-dialog-form" @submit.prevent="saveClassroom">
+        <div class="app-dialog-header">
+          <div class="app-dialog-heading">
+            <h2 id="classroom-form-title" class="app-dialog-title">{{ isEditing ? 'Edit Classroom' : 'Add Classroom' }}</h2>
+          </div>
+          <button type="button" data-dialog-close class="app-dialog-close" aria-label="Close classroom form" :disabled="saving" @click="closeModal">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M6 6 18 18M18 6 6 18" /></svg>
+          </button>
         </div>
-        <div class="flex justify-end gap-3 border-t px-6 py-4"><button type="button" class="rounded-xl border px-5 py-2.5 text-sm font-semibold" @click="closeModal">Cancel</button><button class="btn-primary" :disabled="saving">{{ saving ? 'Saving…' : 'Save Classroom' }}</button></div>
+        <div class="app-dialog-body grid gap-4 sm:grid-cols-2">
+          <div v-if="formError" class="app-dialog-error sm:col-span-2" role="alert">{{ formError }}</div>
+          <div v-if="isSystemAdmin" class="app-dialog-field sm:col-span-2">
+            <label for="classroom-organization">Organization *</label>
+            <SearchablePicker v-model="classroomForm.organization" :loader="loadOrganizationOptions" required placeholder="Select organization" select-label="Classroom organization" search-label="Search classroom organizations" search-placeholder="Search organization name or code…" control-id="classroom-organization" :invalid="Boolean(firstError('organization'))" :describedby="firstError('organization') ? 'classroom-organization-error' : ''" />
+            <span v-if="firstError('organization')" id="classroom-organization-error" class="app-field-error">{{ firstError('organization') }}</span>
+          </div>
+          <label class="app-dialog-field">
+            <span>Room code *</span>
+            <input v-model.trim="classroomForm.room_code" v-bind="errorAttributes(firstError('room_code'), 'classroom-room-code')" required maxlength="30" placeholder="e.g. ROOM-204" class="app-dialog-input">
+            <span v-if="firstError('room_code')" id="classroom-room-code-error" class="app-field-error">{{ firstError('room_code') }}</span>
+          </label>
+          <label class="app-dialog-field">
+            <span>Building</span>
+            <input v-model.trim="classroomForm.building" v-bind="errorAttributes(firstError('building'), 'classroom-building')" maxlength="100" placeholder="e.g. Main Building" class="app-dialog-input">
+            <span v-if="firstError('building')" id="classroom-building-error" class="app-field-error">{{ firstError('building') }}</span>
+          </label>
+          <label class="app-dialog-field sm:col-span-2">
+            <span>Capacity</span>
+            <input v-model="classroomForm.capacity" v-bind="errorAttributes(firstError('capacity'), 'classroom-capacity')" type="number" min="1" max="10000" placeholder="Optional" class="app-dialog-input">
+            <span v-if="firstError('capacity')" id="classroom-capacity-error" class="app-field-error">{{ firstError('capacity') }}</span>
+          </label>
+        </div>
+        <div class="app-dialog-footer">
+          <button type="button" class="btn-secondary" :disabled="saving" @click="closeModal">Cancel</button>
+          <button type="submit" class="btn-primary" :disabled="saving">{{ saving ? 'Saving…' : 'Save Classroom' }}</button>
+        </div>
       </form>
 
-      <form v-else-if="modal === 'subject'" @submit.prevent="saveSubject">
-        <div class="flex items-center justify-between border-b px-6 py-4"><h2 id="subject-form-title" class="text-lg font-bold">{{ isEditing ? 'Edit Subject' : 'Add Subject' }}</h2><button type="button" class="text-gray-400" aria-label="Close subject form" @click="closeModal">✕</button></div>
-        <div class="grid gap-4 p-6 sm:grid-cols-2">
-          <div v-if="formError" class="sm:col-span-2 rounded-lg bg-red-50 p-3 text-sm text-red-700" role="alert">{{ formError }}</div>
-          <label class="text-sm font-medium text-gray-700">Subject code *<input v-model.trim="subjectForm.subject_code" v-bind="errorAttributes(firstError('subject_code'), 'subject-code')" required maxlength="30" class="mt-1.5 w-full rounded-lg border border-gray-300 px-3 py-2.5"><span v-if="firstError('subject_code')" id="subject-code-error" class="mt-1 block text-xs text-red-600">{{ firstError('subject_code') }}</span></label>
-          <label class="text-sm font-medium text-gray-700">Subject name *<input v-model.trim="subjectForm.subject_name" v-bind="errorAttributes(firstError('subject_name'), 'subject-name')" required maxlength="150" class="mt-1.5 w-full rounded-lg border border-gray-300 px-3 py-2.5"><span v-if="firstError('subject_name')" id="subject-name-error" class="mt-1 block text-xs text-red-600">{{ firstError('subject_name') }}</span></label>
-          <label class="text-sm font-medium text-gray-700">Classroom *<SearchablePicker v-model="subjectForm.classroom" :loader="loadClassroomOptions" required placeholder="Select classroom" select-label="Subject classroom" search-label="Search subject classrooms" search-placeholder="Search room, building, or organization…" control-id="subject-classroom" :invalid="Boolean(firstError('classroom'))" :describedby="firstError('classroom') ? 'subject-classroom-error' : ''" @selected="selectSubjectClassroom" /><span v-if="firstError('classroom')" id="subject-classroom-error" class="mt-1 block text-xs text-red-600">{{ firstError('classroom') }}</span></label>
-          <label class="text-sm font-medium text-gray-700">Teacher *<SearchablePicker v-model="subjectForm.teacher" :loader="loadSubjectTeacherOptions" :refresh-key="subjectClassroomOrganization" required placeholder="Select teacher" select-label="Subject teacher" search-label="Search subject teachers" search-placeholder="Search teacher name, username, or email…" control-id="subject-teacher" :invalid="Boolean(firstError('teacher'))" :describedby="firstError('teacher') ? 'subject-teacher-error' : ''" /><span v-if="firstError('teacher')" id="subject-teacher-error" class="mt-1 block text-xs text-red-600">{{ firstError('teacher') }}</span></label>
+      <form v-else-if="modal === 'subject'" class="app-dialog-form" @submit.prevent="saveSubject">
+        <div class="app-dialog-header">
+          <div class="app-dialog-heading">
+            <h2 id="subject-form-title" class="app-dialog-title">{{ isEditing ? 'Edit Subject' : 'Add Subject' }}</h2>
+          </div>
+          <button type="button" data-dialog-close class="app-dialog-close" aria-label="Close subject form" :disabled="saving" @click="closeModal">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M6 6 18 18M18 6 6 18" /></svg>
+          </button>
         </div>
-        <div class="flex justify-end gap-3 border-t px-6 py-4"><button type="button" class="rounded-xl border px-5 py-2.5 text-sm font-semibold" @click="closeModal">Cancel</button><button class="btn-primary" :disabled="saving">{{ saving ? 'Saving…' : 'Save Subject' }}</button></div>
+        <div class="app-dialog-body grid gap-4 sm:grid-cols-2">
+          <div v-if="formError" class="app-dialog-error sm:col-span-2" role="alert">{{ formError }}</div>
+          <label class="app-dialog-field">
+            <span>Subject code *</span>
+            <input v-model.trim="subjectForm.subject_code" v-bind="errorAttributes(firstError('subject_code'), 'subject-code')" required maxlength="30" placeholder="e.g. IT-301" class="app-dialog-input">
+            <span v-if="firstError('subject_code')" id="subject-code-error" class="app-field-error">{{ firstError('subject_code') }}</span>
+          </label>
+          <label class="app-dialog-field">
+            <span>Subject name *</span>
+            <input v-model.trim="subjectForm.subject_name" v-bind="errorAttributes(firstError('subject_name'), 'subject-name')" required maxlength="150" placeholder="e.g. Data Structures" class="app-dialog-input">
+            <span v-if="firstError('subject_name')" id="subject-name-error" class="app-field-error">{{ firstError('subject_name') }}</span>
+          </label>
+          <div class="app-dialog-field">
+            <label for="subject-classroom">Classroom *</label>
+            <SearchablePicker v-model="subjectForm.classroom" :loader="loadClassroomOptions" required placeholder="Select classroom" select-label="Subject classroom" search-label="Search subject classrooms" search-placeholder="Search room, building, or organization…" control-id="subject-classroom" :invalid="Boolean(firstError('classroom'))" :describedby="firstError('classroom') ? 'subject-classroom-error' : ''" @selected="selectSubjectClassroom" />
+            <span v-if="firstError('classroom')" id="subject-classroom-error" class="app-field-error">{{ firstError('classroom') }}</span>
+          </div>
+          <div class="app-dialog-field">
+            <label for="subject-teacher">Teacher *</label>
+            <SearchablePicker v-model="subjectForm.teacher" :loader="loadSubjectTeacherOptions" :refresh-key="subjectClassroomOrganization" required placeholder="Select teacher" select-label="Subject teacher" search-label="Search subject teachers" search-placeholder="Search teacher name, username, or email…" control-id="subject-teacher" :invalid="Boolean(firstError('teacher'))" :describedby="firstError('teacher') ? 'subject-teacher-error' : ''" />
+            <span v-if="firstError('teacher')" id="subject-teacher-error" class="app-field-error">{{ firstError('teacher') }}</span>
+          </div>
+        </div>
+        <div class="app-dialog-footer">
+          <button type="button" class="btn-secondary" :disabled="saving" @click="closeModal">Cancel</button>
+          <button type="submit" class="btn-primary" :disabled="saving">{{ saving ? 'Saving…' : 'Save Subject' }}</button>
+        </div>
       </form>
 
-      <form v-else @submit.prevent="saveCamera">
-        <div class="flex items-center justify-between border-b px-6 py-4"><h2 id="camera-form-title" class="text-lg font-bold">{{ isEditing ? 'Edit Camera' : 'Add Camera' }}</h2><button type="button" class="text-gray-400" aria-label="Close camera form" @click="closeModal">✕</button></div>
-        <div class="grid gap-4 p-6 sm:grid-cols-2">
-          <div v-if="formError" class="sm:col-span-2 rounded-lg bg-red-50 p-3 text-sm text-red-700" role="alert">{{ formError }}</div>
-          <label class="sm:col-span-2 text-sm font-medium text-gray-700">Classroom *<SearchablePicker v-model="cameraForm.classroom" :loader="loadClassroomOptions" required placeholder="Select classroom" select-label="Camera classroom" search-label="Search camera classrooms" search-placeholder="Search room, building, or organization…" control-id="camera-classroom" :invalid="Boolean(firstError('classroom'))" :describedby="firstError('classroom') ? 'camera-classroom-error' : ''" /><span v-if="firstError('classroom')" id="camera-classroom-error" class="mt-1 block text-xs text-red-600">{{ firstError('classroom') }}</span></label>
-          <label class="sm:col-span-2 text-sm font-medium text-gray-700">Camera name *<input v-model.trim="cameraForm.camera_name" v-bind="errorAttributes(firstError('camera_name'), 'camera-name')" required maxlength="50" class="mt-1.5 w-full rounded-lg border border-gray-300 px-3 py-2.5"><span v-if="firstError('camera_name')" id="camera-name-error" class="mt-1 block text-xs text-red-600">{{ firstError('camera_name') }}</span></label>
-          <label class="sm:col-span-2 text-sm font-medium text-gray-700">Camera IP address<input v-model.trim="cameraForm.ip_address" id="camera-ip" inputmode="decimal" placeholder="e.g. 192.168.0.60" :aria-invalid="Boolean(firstError('ip_address'))" :aria-describedby="firstError('ip_address') ? 'camera-ip-help camera-ip-error' : 'camera-ip-help'" class="mt-1.5 w-full rounded-lg border border-gray-300 px-3 py-2.5"><span id="camera-ip-help" class="mt-1 block text-xs font-normal text-gray-500">Required for live availability checks and exact RTSP source mapping.</span><span v-if="firstError('ip_address')" id="camera-ip-error" class="mt-1 block text-xs text-red-600">{{ firstError('ip_address') }}</span></label>
-          <label class="text-sm font-medium text-gray-700">Position *<select v-model="cameraForm.position" v-bind="errorAttributes(firstError('position'), 'camera-position')" required class="mt-1.5 w-full rounded-lg border border-gray-300 bg-white px-3 py-2.5"><option v-for="position in options.camera_positions" :key="position.value" :value="position.value">{{ position.label }}</option></select><span v-if="firstError('position')" id="camera-position-error" class="mt-1 block text-xs text-red-600">{{ firstError('position') }}</span></label>
-          <label class="text-sm font-medium text-gray-700">Status *<select v-model="cameraForm.status" v-bind="errorAttributes(firstError('status'), 'camera-status')" required class="mt-1.5 w-full rounded-lg border border-gray-300 bg-white px-3 py-2.5"><option v-for="status in options.camera_statuses" :key="status.value" :value="status.value">{{ status.label }}</option></select><span v-if="firstError('status')" id="camera-status-error" class="mt-1 block text-xs text-red-600">{{ firstError('status') }}</span></label>
+      <form v-else class="app-dialog-form" @submit.prevent="saveCamera">
+        <div class="app-dialog-header">
+          <div class="app-dialog-heading">
+            <h2 id="camera-form-title" class="app-dialog-title">{{ isEditing ? 'Edit Camera' : 'Add Camera' }}</h2>
+          </div>
+          <button type="button" data-dialog-close class="app-dialog-close" aria-label="Close camera form" :disabled="saving" @click="closeModal">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M6 6 18 18M18 6 6 18" /></svg>
+          </button>
         </div>
-        <div class="flex justify-end gap-3 border-t px-6 py-4"><button type="button" class="rounded-xl border px-5 py-2.5 text-sm font-semibold" @click="closeModal">Cancel</button><button class="btn-primary" :disabled="saving">{{ saving ? 'Saving…' : 'Save Camera' }}</button></div>
+        <div class="app-dialog-body grid gap-4 sm:grid-cols-2">
+          <div v-if="formError" class="app-dialog-error sm:col-span-2" role="alert">{{ formError }}</div>
+          <div class="app-dialog-field sm:col-span-2">
+            <label for="camera-classroom">Classroom *</label>
+            <SearchablePicker v-model="cameraForm.classroom" :loader="loadClassroomOptions" required placeholder="Select classroom" select-label="Camera classroom" search-label="Search camera classrooms" search-placeholder="Search room, building, or organization…" control-id="camera-classroom" :invalid="Boolean(firstError('classroom'))" :describedby="firstError('classroom') ? 'camera-classroom-error' : ''" />
+            <span v-if="firstError('classroom')" id="camera-classroom-error" class="app-field-error">{{ firstError('classroom') }}</span>
+          </div>
+          <label class="app-dialog-field sm:col-span-2">
+            <span>Camera name *</span>
+            <input v-model.trim="cameraForm.camera_name" v-bind="errorAttributes(firstError('camera_name'), 'camera-name')" required maxlength="50" class="app-dialog-input">
+            <span v-if="firstError('camera_name')" id="camera-name-error" class="app-field-error">{{ firstError('camera_name') }}</span>
+          </label>
+          <label class="app-dialog-field sm:col-span-2">
+            <span>Camera IP address</span>
+            <input v-model.trim="cameraForm.ip_address" id="camera-ip" inputmode="decimal" placeholder="e.g. 192.168.0.60" :aria-invalid="Boolean(firstError('ip_address'))" :aria-describedby="firstError('ip_address') ? 'camera-ip-help camera-ip-error' : 'camera-ip-help'" class="app-dialog-input">
+            <span id="camera-ip-help" class="app-dialog-hint">Required for live availability checks and exact RTSP source mapping.</span>
+            <span v-if="firstError('ip_address')" id="camera-ip-error" class="app-field-error">{{ firstError('ip_address') }}</span>
+          </label>
+          <label class="app-dialog-field">
+            <span>Position *</span>
+            <select v-model="cameraForm.position" v-bind="errorAttributes(firstError('position'), 'camera-position')" required class="app-dialog-select">
+              <option v-for="position in options.camera_positions" :key="position.value" :value="position.value">{{ position.label }}</option>
+            </select>
+            <span v-if="firstError('position')" id="camera-position-error" class="app-field-error">{{ firstError('position') }}</span>
+          </label>
+          <label class="app-dialog-field">
+            <span>Status *</span>
+            <select v-model="cameraForm.status" v-bind="errorAttributes(firstError('status'), 'camera-status')" required class="app-dialog-select">
+              <option v-for="status in options.camera_statuses" :key="status.value" :value="status.value">{{ status.label }}</option>
+            </select>
+            <span v-if="firstError('status')" id="camera-status-error" class="app-field-error">{{ firstError('status') }}</span>
+          </label>
+        </div>
+        <div class="app-dialog-footer">
+          <button type="button" class="btn-secondary" :disabled="saving" @click="closeModal">Cancel</button>
+          <button type="submit" class="btn-primary" :disabled="saving">{{ saving ? 'Saving…' : 'Save Camera' }}</button>
+        </div>
       </form>
     </AppDialog>
     <AppConfirmDialog

@@ -1,6 +1,7 @@
 <script setup>
 import { computed, onMounted, onUnmounted, reactive, ref, watch } from 'vue'
 import AppLayout from '../layouts/AppLayout.vue'
+import DatePickerField from '../components/DatePickerField.vue'
 import PaginationControls from '../components/PaginationControls.vue'
 import { currentUser } from '../auth'
 import {
@@ -201,14 +202,14 @@ onUnmounted(() => clearTimeout(searchTimer))
                 </option>
               </select>
             </label>
-            <label class="logs-filter-field">
-              From
-              <input v-model="filters.date_from" type="date" @change="onCustomDateChange">
-            </label>
-            <label class="logs-filter-field">
-              To
-              <input v-model="filters.date_to" type="date" @change="onCustomDateChange">
-            </label>
+            <div class="logs-filter-field">
+              <label for="logs-date-from">From</label>
+              <DatePickerField id="logs-date-from" v-model="filters.date_from" :max="filters.date_to || undefined" placeholder="Any start date" aria-label="Logs from date" @change="onCustomDateChange" />
+            </div>
+            <div class="logs-filter-field">
+              <label for="logs-date-to">To</label>
+              <DatePickerField id="logs-date-to" v-model="filters.date_to" :min="filters.date_from || undefined" placeholder="Any end date" aria-label="Logs to date" @change="onCustomDateChange" />
+            </div>
             <div class="logs-filter-reset">
               <button type="button" class="btn-secondary w-full justify-center" :disabled="loading || !hasActiveFilters" @click="resetFilters">
                 Reset

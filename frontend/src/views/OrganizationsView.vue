@@ -1,9 +1,12 @@
 <script setup>
 import { nextTick, onMounted, onUnmounted, reactive, ref, watch } from 'vue'
+import AddressAutocompleteField from '../components/AddressAutocompleteField.vue'
 import AppConfirmDialog from '../components/AppConfirmDialog.vue'
 import AppDialog from '../components/AppDialog.vue'
+import PhoneInputField from '../components/PhoneInputField.vue'
 import AppLayout from '../layouts/AppLayout.vue'
 import PaginationControls from '../components/PaginationControls.vue'
+import { validateEmailAddress, validatePhoneNumber } from '../formControls'
 import { useConfirmation } from '../useConfirmation'
 import {
   archiveOrganization,
@@ -93,9 +96,24 @@ async function loadOrganizations(requestedPage = page.value) {
 
 async function saveOrganization() {
   if (saving.value) return
-  saving.value = true
   formError.value = ''
   fieldErrors.value = {}
+
+  const clientErrors = {}
+  if (!form.organization_name.trim()) clientErrors.organization_name = 'Organization name is required.'
+  if (!form.organization_code.trim()) clientErrors.organization_code = 'Organization code is required.'
+  const emailIssue = validateEmailAddress(form.contact_email)
+  if (emailIssue) clientErrors.contact_email = emailIssue
+  const phoneIssue = validatePhoneNumber(form.contact_no)
+  if (phoneIssue) clientErrors.contact_no = phoneIssue
+  if (Object.keys(clientErrors).length) {
+    fieldErrors.value = clientErrors
+    await nextTick()
+    document.querySelector('.app-dialog [aria-invalid="true"]')?.focus()
+    return
+  }
+
+  saving.value = true
   try {
     const editing = Boolean(editingId.value)
     const orgLabel = `${form.organization_name} (${form.organization_code})`
@@ -247,45 +265,98 @@ onUnmounted(() => clearTimeout(filterTimer))
       :open="showForm"
       labelledby="organization-form-title"
       describedby="organization-form-description"
-      panel-class="platform-management-dialog max-w-2xl"
+      size="lg"
+      panel-class="platform-management-dialog"
       :busy="saving"
       @close="closeForm"
     >
-      <form @submit.prevent="saveOrganization">
-        <div class="flex items-center justify-between border-b border-gray-200 px-6 py-4">
-          <div>
-            <h2 id="organization-form-title" class="text-lg font-bold text-gray-900">{{ editingId ? 'Edit Organization' : 'Add Organization' }}</h2>
-            <p id="organization-form-description" class="mt-1 text-xs text-gray-500">Fields marked with * are required.</p>
+      <form class="app-dialog-form" novalidate @submit.prevent="saveOrganization">
+        <div class="app-dialog-header">
+          <div class="app-dialog-heading">
+            <h2 id="organization-form-title" class="app-dialog-title">{{ editingId ? 'Edit Organization' : 'Add Organization' }}</h2>
+            <p id="organization-form-description" class="app-dialog-subtitle">Fields marked with * are required.</p>
           </div>
-          <button type="button" class="rounded-lg p-2 text-gray-400 hover:bg-gray-100" aria-label="Close" @click="closeForm">✕</button>
+          <button type="button" data-dialog-close class="app-dialog-close" aria-label="Close organization form" :disabled="saving" @click="closeForm">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M6 6 18 18M18 6 6 18" /></svg>
+          </button>
         </div>
 
-        <div class="grid gap-4 p-6 sm:grid-cols-2">
-          <div v-if="formError" class="rounded-lg border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700 sm:col-span-2" role="alert">{{ formError }}</div>
-          <label class="text-sm font-medium text-gray-700">Organization name *
-            <input id="organization-name" v-model.trim="form.organization_name" required maxlength="150" :aria-invalid="Boolean(firstError('organization_name'))" :aria-describedby="firstError('organization_name') ? 'organization-name-error' : undefined" class="mt-1.5 w-full rounded-lg border border-gray-300 px-3 py-2.5 outline-none focus:border-indigo-500" />
-            <span v-if="firstError('organization_name')" id="organization-name-error" class="mt-1 block text-xs text-red-600">{{ firstError('organization_name') }}</span>
+        <div class="app-dialog-body grid gap-4 sm:grid-cols-2">
+          <div v-if="formError" class="app-dialog-error sm:col-span-2" role="alert">{{ formError }}</div>
+          <label class="app-dialog-field">
+            <span>Organization name *</span>
+            <input
+              id="organization-name"
+              v-model.trim="form.organization_name"
+              required
+              maxlength="150"
+              placeholder="e.g. St. Claire Institute"
+              :aria-invalid="Boolean(firstError('organization_name'))"
+              :aria-describedby="firstError('organization_name') ? 'organization-name-error' : undefined"
+              class="app-dialog-input"
+              @input="delete fieldErrors.organization_name"
+            />
+            <span v-if="firstError('organization_name')" id="organization-name-error" class="app-field-error">{{ firstError('organization_name') }}</span>
           </label>
-          <label class="text-sm font-medium text-gray-700">Organization code *
-            <input id="organization-code" v-model.trim="form.organization_code" required maxlength="20" :aria-invalid="Boolean(firstError('organization_code'))" :aria-describedby="firstError('organization_code') ? 'organization-code-error' : undefined" class="mt-1.5 w-full rounded-lg border border-gray-300 px-3 py-2.5 uppercase outline-none focus:border-indigo-500" />
-            <span v-if="firstError('organization_code')" id="organization-code-error" class="mt-1 block text-xs text-red-600">{{ firstError('organization_code') }}</span>
+          <label class="app-dialog-field">
+            <span>Organization code *</span>
+            <input
+              id="organization-code"
+              v-model.trim="form.organization_code"
+              required
+              maxlength="20"
+              placeholder="e.g. SCI-MAIN"
+              :aria-invalid="Boolean(firstError('organization_code'))"
+              :aria-describedby="firstError('organization_code') ? 'organization-code-error' : undefined"
+              class="app-dialog-input uppercase"
+              @input="delete fieldErrors.organization_code"
+            />
+            <span v-if="firstError('organization_code')" id="organization-code-error" class="app-field-error">{{ firstError('organization_code') }}</span>
           </label>
-          <label class="text-sm font-medium text-gray-700 sm:col-span-2">Address
-            <input id="organization-address" v-model.trim="form.address" maxlength="255" :aria-invalid="Boolean(firstError('address'))" :aria-describedby="firstError('address') ? 'organization-address-error' : undefined" class="mt-1.5 w-full rounded-lg border border-gray-300 px-3 py-2.5 outline-none focus:border-indigo-500" />
-            <span v-if="firstError('address')" id="organization-address-error" class="mt-1 block text-xs text-red-600">{{ firstError('address') }}</span>
+          <div class="app-dialog-field sm:col-span-2">
+            <label for="organization-address">Address</label>
+            <AddressAutocompleteField
+              id="organization-address"
+              v-model="form.address"
+              :maxlength="255"
+              :disabled="saving"
+              :invalid="Boolean(firstError('address'))"
+              :describedby="firstError('address') ? 'organization-address-error' : undefined"
+            />
+            <span v-if="firstError('address')" id="organization-address-error" class="app-field-error">{{ firstError('address') }}</span>
+          </div>
+          <label class="app-dialog-field">
+            <span>Contact email</span>
+            <input
+              id="organization-contact-email"
+              v-model.trim="form.contact_email"
+              type="email"
+              maxlength="100"
+              placeholder="admin@school.edu.ph"
+              :aria-invalid="Boolean(firstError('contact_email'))"
+              :aria-describedby="firstError('contact_email') ? 'organization-contact-email-error' : undefined"
+              class="app-dialog-input"
+              @input="delete fieldErrors.contact_email"
+            />
+            <span v-if="firstError('contact_email')" id="organization-contact-email-error" class="app-field-error">{{ firstError('contact_email') }}</span>
           </label>
-          <label class="text-sm font-medium text-gray-700">Contact email
-            <input id="organization-contact-email" v-model.trim="form.contact_email" type="email" maxlength="100" :aria-invalid="Boolean(firstError('contact_email'))" :aria-describedby="firstError('contact_email') ? 'organization-contact-email-error' : undefined" class="mt-1.5 w-full rounded-lg border border-gray-300 px-3 py-2.5 outline-none focus:border-indigo-500" />
-            <span v-if="firstError('contact_email')" id="organization-contact-email-error" class="mt-1 block text-xs text-red-600">{{ firstError('contact_email') }}</span>
-          </label>
-          <label class="text-sm font-medium text-gray-700">Contact number
-            <input id="organization-contact-number" v-model.trim="form.contact_no" maxlength="20" inputmode="tel" :aria-invalid="Boolean(firstError('contact_no'))" :aria-describedby="firstError('contact_no') ? 'organization-contact-number-error' : undefined" class="mt-1.5 w-full rounded-lg border border-gray-300 px-3 py-2.5 outline-none focus:border-indigo-500" />
-            <span v-if="firstError('contact_no')" id="organization-contact-number-error" class="mt-1 block text-xs text-red-600">{{ firstError('contact_no') }}</span>
-          </label>
+          <div class="app-dialog-field">
+            <label for="organization-contact-number">Contact number</label>
+            <PhoneInputField
+              id="organization-contact-number"
+              v-model="form.contact_no"
+              inputmode="tel"
+              :disabled="saving"
+              :invalid="Boolean(firstError('contact_no'))"
+              :describedby="firstError('contact_no') ? 'organization-contact-number-error' : undefined"
+              @update:model-value="delete fieldErrors.contact_no"
+            />
+            <span v-if="firstError('contact_no')" id="organization-contact-number-error" class="app-field-error">{{ firstError('contact_no') }}</span>
+          </div>
         </div>
 
-        <div class="flex justify-end gap-3 border-t border-gray-200 px-6 py-4">
-          <button type="button" class="rounded-xl border border-gray-300 px-5 py-2.5 text-sm font-semibold text-gray-700 hover:bg-gray-50" :disabled="saving" @click="closeForm">Cancel</button>
+        <div class="app-dialog-footer">
+          <button type="button" class="btn-secondary" :disabled="saving" @click="closeForm">Cancel</button>
           <button type="submit" class="btn-primary" :disabled="saving">{{ saving ? 'Saving…' : (editingId ? 'Save Changes' : 'Create Organization') }}</button>
         </div>
       </form>

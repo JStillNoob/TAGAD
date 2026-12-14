@@ -38,6 +38,7 @@ import AppLayout from '../layouts/AppLayout.vue'
 import AppConfirmDialog from '../components/AppConfirmDialog.vue'
 import AppDialog from '../components/AppDialog.vue'
 import PaginationControls from '../components/PaginationControls.vue'
+import SearchableSelectField from '../components/SearchableSelectField.vue'
 import SessionCameraPreview from '../components/SessionCameraPreview.vue'
 import SessionEndDialog from '../components/SessionEndDialog.vue'
 import SessionTiming from '../components/SessionTiming.vue'
@@ -184,9 +185,34 @@ const engagementCategories = [
   { key: 'disengaged', label: 'Disengaged', color: 'var(--state-disengaged)', textColor: 'var(--text)' },
 ]
 
-const selectedSubject = computed(() => options.value.subjects.find(
-  (subject) => subject.id === Number(selectedSubjectId.value),
+const selectedSubjectRecord = ref(null)
+const selectedSubject = computed(() => (
+  options.value.subjects.find((subject) => subject.id === Number(selectedSubjectId.value))
+  || (selectedSubjectRecord.value?.id === Number(selectedSubjectId.value) ? selectedSubjectRecord.value : undefined)
 ))
+const subjectOptions = computed(() => options.value.subjects.map((subject) => ({
+  value: subject.id,
+  label: [subject.code, subject.name, subject.section, subject.academic_term_name, subject.classroom.room_code].filter(Boolean).join(' · '),
+})))
+const selectedSubjectLabel = computed(() => {
+  const subject = selectedSubject.value
+  if (!subject) return ''
+  return [subject.code, subject.name, subject.section, subject.academic_term_name, subject.classroom.room_code].filter(Boolean).join(' · ')
+})
+const presentationOptions = computed(() => options.value.presentations.map((presentation) => ({
+  value: presentation.id,
+  label: `${presentation.title} · ${presentation.processing_status === 'ready' ? `${presentation.total_slides} slides` : presentation.processing_status}`,
+  disabled: presentation.processing_status !== 'ready',
+})))
+watch(
+  () => [selectedSubjectId.value, options.value.subjects],
+  () => {
+    const match = options.value.subjects.find((subject) => subject.id === Number(selectedSubjectId.value))
+    if (match) selectedSubjectRecord.value = match
+    else if (!selectedSubjectId.value) selectedSubjectRecord.value = null
+  },
+  { immediate: true },
+)
 const selectedPresentation = computed(() => options.value.presentations.find(
   (presentation) => presentation.id === Number(selectedPresentationId.value),
 ))
@@ -313,8 +339,8 @@ async function focusSetupTarget(target) {
 
   const elementByTarget = {
     'todays-classes': todaysClassesSection.value,
-    subject: subjectSelect.value || setupHeading.value,
-    presentation: presentationSelect.value || setupHeading.value,
+    subject: subjectSelect.value?.triggerEl || subjectSelect.value || setupHeading.value,
+    presentation: presentationSelect.value?.triggerEl || presentationSelect.value || setupHeading.value,
     cameras: camerasSection.value || setupHeading.value,
     prepare: prepareButton.value || setupHeading.value,
     upload: uploadTitleInput.value,
@@ -956,13 +982,11 @@ async function changeSubjectPage(page) {
     const data = await fetchSessionSubjectPage({
       page,
       search: subjectSearch.value.trim(),
+      selected: subjectSearch.value.trim() ? '' : selectedSubjectId.value,
     })
     subjectPage.value = page
     subjectCount.value = data.count
     options.value.subjects = data.results
-    if (!data.results.some((item) => item.id === Number(selectedSubjectId.value))) {
-      selectedSubjectId.value = ''
-    }
   } catch (requestError) {
     error.value = messageFrom(requestError)
   } finally {
@@ -1628,52 +1652,73 @@ onUnmounted(() => {
               class="session-guided-field"
               :class="{ 'is-highlighted': guidedTarget === 'subject' }"
             >
-              <label class="block text-sm font-medium text-gray-600">
-                <span class="session-field-label-row">
+              <div class="block text-sm font-medium text-gray-600">
+                <label for="session-subject-combobox" class="session-field-label-row">
                   <span id="session-subject-title">Subject and classroom</span>
                   <span v-if="!setupGuide.steps[0].done && guidedTarget === 'subject'" class="session-required-pill">Required next</span>
-                </span>
-                <span v-if="!scheduleEnabled" class="teacher-session-subject-search">
-                  <svg v-if="isTeacher" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><circle cx="11" cy="11" r="7" /><path d="m16 16 4 4" /></svg>
-                  <input v-model="subjectSearch" type="search" :disabled="Boolean(selectedLesson) || actionBusy || Boolean(pendingAction)" placeholder="Search subjects…" class="mt-1.5 w-full rounded-xl border border-gray-200 bg-white px-4 py-2.5 text-navy">
-                </span>
-                <select ref="subjectSelect" v-model="selectedSubjectId" :disabled="scheduleEnabled || Boolean(selectedLesson) || actionBusy || Boolean(pendingAction)" class="mt-2 w-full rounded-xl border border-gray-200 bg-white px-4 py-3 text-navy">
-                  <option value="">Select a subject</option>
-                  <option v-for="subject in options.subjects" :key="subject.id" :value="subject.id">
-                    {{ [subject.code, subject.name, subject.section, subject.academic_term_name, subject.classroom.room_code].filter(Boolean).join(' · ') }}
-                  </option>
-                </select>
-              </label>
-              <PaginationControls v-if="!scheduleEnabled && subjectCount > subjectPageSize" class="mt-3 rounded-xl border border-gray-100" :page="subjectPage" :count="subjectCount" :page-size="subjectPageSize" :disabled="subjectPageLoading || actionBusy" @change="changeSubjectPage" />
+                </label>
+                <div class="mt-1.5">
+                  <SearchableSelectField
+                    id="session-subject-combobox"
+                    ref="subjectSelect"
+                    v-model="selectedSubjectId"
+                    v-model:search="subjectSearch"
+                    :options="subjectOptions"
+                    :selected-label-fallback="selectedSubjectLabel"
+                    :remote="!scheduleEnabled"
+                    :loading="subjectPageLoading"
+                    :clearable="!scheduleEnabled"
+                    :disabled="scheduleEnabled || Boolean(selectedLesson) || actionBusy || Boolean(pendingAction)"
+                    placeholder="Select a subject"
+                    search-placeholder="Search subjects…"
+                    empty-label="No matching subjects found."
+                    aria-label="Subject and classroom"
+                  >
+                    <template v-if="!scheduleEnabled && subjectCount > subjectPageSize" #footer>
+                      <PaginationControls
+                        class="border-t-0 p-0"
+                        :page="subjectPage"
+                        :count="subjectCount"
+                        :page-size="subjectPageSize"
+                        :disabled="subjectPageLoading || actionBusy"
+                        @change="changeSubjectPage"
+                      />
+                    </template>
+                  </SearchableSelectField>
+                </div>
+              </div>
             </div>
             <div
               class="session-guided-field"
               :class="{ 'is-highlighted': guidedTarget === 'presentation' }"
             >
-              <label class="block text-sm font-medium text-gray-600">
-                <span class="session-field-label-row">
+              <div class="block text-sm font-medium text-gray-600">
+                <label for="session-presentation-combobox" class="session-field-label-row">
                   <span>Presentation</span>
                   <span v-if="!setupGuide.steps[1].done && (guidedTarget === 'presentation' || setupGuide.steps[0].done)" class="session-required-pill">Required next</span>
-                </span>
-                <select ref="presentationSelect" v-model="selectedPresentationId" :disabled="Boolean(selectedLesson) || actionBusy || Boolean(pendingAction)" class="mt-1.5 w-full rounded-xl border border-gray-200 bg-white px-4 py-3 text-navy">
-                  <option value="">Select a ready presentation</option>
-                  <option
-                    v-for="presentation in options.presentations"
-                    :key="presentation.id"
-                    :value="presentation.id"
-                    :disabled="presentation.processing_status !== 'ready'"
-                  >
-                    {{ presentation.title }} · {{ presentation.processing_status === 'ready' ? `${presentation.total_slides} slides` : presentation.processing_status }}
-                  </option>
-                </select>
-              </label>
+                </label>
+                <div class="mt-1.5">
+                  <SearchableSelectField
+                    id="session-presentation-combobox"
+                    ref="presentationSelect"
+                    v-model="selectedPresentationId"
+                    :options="presentationOptions"
+                    clearable
+                    :disabled="Boolean(selectedLesson) || actionBusy || Boolean(pendingAction)"
+                    placeholder="Select a ready presentation"
+                    search-placeholder="Search presentations…"
+                    empty-label="No matching presentations found."
+                    aria-label="Presentation"
+                  />
+                </div>
+              </div>
               <button
                 v-if="!readyPresentationCount && !selectedLesson"
                 type="button"
                 class="mt-2 text-xs font-semibold text-brand hover:underline"
                 @click="focusSetupTarget('upload')"
               >
-                No ready decks yet — Upload a presentation →
+                No ready decks yet. Upload a presentation
               </button>
             </div>
           </div>
@@ -1681,7 +1726,7 @@ onUnmounted(() => {
           <div
             ref="camerasSection"
             tabindex="-1"
-            class="session-guided-field mt-5 rounded-xl border border-gray-200 p-4"
+            class="session-guided-field mt-6 border-t border-gray-200 pt-5"
             :class="[isTeacher ? 'teacher-session-cameras' : '', { 'is-highlighted': guidedTarget === 'cameras' }]"
           >
             <div class="flex items-center justify-between gap-3">
@@ -2178,7 +2223,7 @@ onUnmounted(() => {
       <p class="session-countdown-eyebrow">Starting Session</p>
       <h2 id="session-countdown-title">Your classroom session is about to begin</h2>
       <p class="session-countdown-value" aria-live="assertive">{{ countdownSeconds }}</p>
-      <p id="session-countdown-description" class="session-countdown-description">Do not close this tab — camera monitoring, slides, and session timing are starting.</p>
+      <p id="session-countdown-description" class="session-countdown-description">Do not close this tab: camera monitoring, slides, and session timing are starting.</p>
       <div class="session-countdown-actions">
         <button type="button" class="btn-primary session-countdown-start" data-countdown-start @click="startPreparedSessionNow">Start Now</button>
         <button

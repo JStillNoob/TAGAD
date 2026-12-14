@@ -3,6 +3,7 @@ import { computed, onMounted, reactive, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import AppConfirmDialog from '../components/AppConfirmDialog.vue'
 import AppDialog from '../components/AppDialog.vue'
+import SearchableSelectField from '../components/SearchableSelectField.vue'
 import AppLayout from '../layouts/AppLayout.vue'
 import PaginationControls from '../components/PaginationControls.vue'
 import { useConfirmation } from '../useConfirmation'
@@ -61,6 +62,11 @@ const selectedPayment = ref(null)
 const activeAndTrialCount = computed(() => (subSummary.value.active || 0) + (subSummary.value.trial || 0))
 const atRiskCount = computed(() => (subSummary.value.past_due || 0) + (subSummary.value.suspended || 0))
 const pendingInvoiceCount = computed(() => subSummary.value.pending_invoices || 0)
+const organizationSelectOptions = computed(() => subscriptions.value.map((sub) => ({
+  value: sub.organization_id,
+  label: sub.organization_name,
+  meta: sub.organization_code,
+})))
 
 function selectTab(tab, status = null) {
   activeTab.value = tab
@@ -706,30 +712,33 @@ onMounted(loadAll)
     <AppDialog
       :open="manageModalOpen"
       labelledby="manage-sub-title"
-      panel-class="max-w-lg"
+      size="md"
       :busy="saving"
       @close="closeManageSub"
     >
-      <form @submit.prevent="saveManageSub">
-        <div class="flex items-center justify-between border-b border-gray-200 px-6 py-4">
-          <h2 id="manage-sub-title" class="text-lg font-semibold text-gray-900">
-            Manage Subscription — {{ managingSub?.organization_name }}
-          </h2>
-          <button type="button" class="rounded-lg p-2 text-gray-400 hover:bg-gray-100" aria-label="Close" @click="closeManageSub">✕</button>
+      <form class="app-dialog-form" @submit.prevent="saveManageSub">
+        <div class="app-dialog-header">
+          <div class="app-dialog-heading">
+            <h2 id="manage-sub-title" class="app-dialog-title">Manage Subscription</h2>
+            <p v-if="managingSub?.organization_name" class="app-dialog-subtitle">{{ managingSub.organization_name }}</p>
+          </div>
+          <button type="button" data-dialog-close class="app-dialog-close" aria-label="Close subscription dialog" :disabled="saving" @click="closeManageSub">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M6 6 18 18M18 6 6 18" /></svg>
+          </button>
         </div>
-        <div class="space-y-4 p-6">
-          <div v-if="manageError" class="rounded-lg border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700" role="alert">{{ manageError }}</div>
-          <label class="block text-sm font-semibold text-gray-700">
-            Monthly Plan
-            <select v-model="manageForm.plan_id" class="mt-1.5 w-full rounded-xl border border-gray-300 px-3 py-2.5 text-sm font-normal">
+        <div class="app-dialog-body space-y-4">
+          <div v-if="manageError" class="app-dialog-error" role="alert">{{ manageError }}</div>
+          <label class="app-dialog-field">
+            <span>Monthly Plan</span>
+            <select v-model="manageForm.plan_id" class="app-dialog-select">
               <option v-for="plan in plans" :key="plan.id" :value="plan.id">
-                {{ plan.name }} — {{ formatPhp(plan.price_php) }}/mo ({{ plan.max_classrooms }} rooms / {{ plan.max_cameras }} cams / {{ plan.max_teachers }} teachers)
+                {{ plan.name }} · {{ formatPhp(plan.price_php) }}/mo ({{ plan.max_classrooms }} rooms / {{ plan.max_cameras }} cams / {{ plan.max_teachers }} teachers)
               </option>
             </select>
           </label>
-          <label class="block text-sm font-semibold text-gray-700">
-            Subscription Action
-            <select v-model="manageForm.action" class="mt-1.5 w-full rounded-xl border border-gray-300 px-3 py-2.5 text-sm font-normal">
+          <label class="app-dialog-field">
+            <span>Subscription Action</span>
+            <select v-model="manageForm.action" class="app-dialog-select">
               <option value="">Keep current status &amp; cycle</option>
               <option value="extend">Extend current cycle (+days)</option>
               <option value="activate">Activate fresh cycle from today</option>
@@ -737,20 +746,20 @@ onMounted(loadAll)
               <option value="suspend">Suspend subscription</option>
             </select>
           </label>
-          <label v-if="manageForm.action === 'extend' || manageForm.action === 'activate'" class="block text-sm font-semibold text-gray-700">
-            Days to add
-            <input v-model.number="manageForm.extend_days" type="number" min="1" max="365" class="mt-1.5 w-full rounded-xl border border-gray-300 px-3 py-2.5 text-sm font-normal" />
+          <label v-if="manageForm.action === 'extend' || manageForm.action === 'activate'" class="app-dialog-field">
+            <span>Days to add</span>
+            <input v-model.number="manageForm.extend_days" type="number" min="1" max="365" class="app-dialog-input" />
           </label>
-          <label v-if="manageForm.action === 'suspend'" class="block text-sm font-semibold text-gray-700">
-            Suspension reason
-            <input v-model.trim="manageForm.suspended_reason" maxlength="255" placeholder="e.g. Overdue monthly invoice" class="mt-1.5 w-full rounded-xl border border-gray-300 px-3 py-2.5 text-sm font-normal" />
+          <label v-if="manageForm.action === 'suspend'" class="app-dialog-field">
+            <span>Suspension reason</span>
+            <textarea v-model.trim="manageForm.suspended_reason" rows="2" maxlength="255" placeholder="e.g. Overdue monthly invoice" class="app-dialog-textarea"></textarea>
           </label>
-          <label class="block text-sm font-semibold text-gray-700">
-            Grace period (days)
-            <input v-model.number="manageForm.grace_period_days" type="number" min="0" max="30" class="mt-1.5 w-full rounded-xl border border-gray-300 px-3 py-2.5 text-sm font-normal" />
+          <label class="app-dialog-field">
+            <span>Grace period (days)</span>
+            <input v-model.number="manageForm.grace_period_days" type="number" min="0" max="30" class="app-dialog-input" />
           </label>
         </div>
-        <div class="flex justify-end gap-3 border-t border-gray-200 px-6 py-4">
+        <div class="app-dialog-footer">
           <button type="button" class="btn-secondary" :disabled="saving" @click="closeManageSub">Cancel</button>
           <button type="submit" class="btn-primary" :disabled="saving">{{ saving ? 'Saving…' : 'Save Changes' }}</button>
         </div>
@@ -761,43 +770,52 @@ onMounted(loadAll)
     <AppDialog
       :open="recordModalOpen"
       labelledby="record-payment-title"
-      panel-class="max-w-lg"
+      size="md"
       :busy="saving"
       @close="closeRecordPayment"
     >
-      <form @submit.prevent="submitRecordPayment">
-        <div class="flex items-center justify-between border-b border-gray-200 px-6 py-4">
-          <h2 id="record-payment-title" class="text-lg font-semibold text-gray-900">Record Institutional Payment</h2>
-          <button type="button" class="rounded-lg p-2 text-gray-400 hover:bg-gray-100" aria-label="Close" @click="closeRecordPayment">✕</button>
+      <form class="app-dialog-form" @submit.prevent="submitRecordPayment">
+        <div class="app-dialog-header">
+          <div class="app-dialog-heading">
+            <h2 id="record-payment-title" class="app-dialog-title">Record Institutional Payment</h2>
+          </div>
+          <button type="button" data-dialog-close class="app-dialog-close" aria-label="Close record payment dialog" :disabled="saving" @click="closeRecordPayment">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M6 6 18 18M18 6 6 18" /></svg>
+          </button>
         </div>
-        <div class="space-y-4 p-6">
-          <div v-if="recordError" class="rounded-lg border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700" role="alert">{{ recordError }}</div>
-          <label class="block text-sm font-semibold text-gray-700">
-            Organization *
-            <select v-model="recordForm.organization_id" required class="mt-1.5 w-full rounded-xl border border-gray-300 px-3 py-2.5 text-sm font-normal">
-              <option v-for="sub in subscriptions" :key="sub.organization_id" :value="sub.organization_id">
-                {{ sub.organization_name }} ({{ sub.organization_code }})
-              </option>
-            </select>
-          </label>
-          <label class="block text-sm font-semibold text-gray-700">
-            Monthly Plan *
-            <select v-model="recordForm.plan_id" required class="mt-1.5 w-full rounded-xl border border-gray-300 px-3 py-2.5 text-sm font-normal">
+        <div class="app-dialog-body space-y-4">
+          <div v-if="recordError" class="app-dialog-error" role="alert">{{ recordError }}</div>
+          <div class="app-dialog-field">
+            <label for="record-payment-org">Organization *</label>
+            <SearchableSelectField
+              id="record-payment-org"
+              v-model="recordForm.organization_id"
+              :options="organizationSelectOptions"
+              required
+              :disabled="saving"
+              placeholder="Select organization"
+              search-placeholder="Search organization name or code…"
+              aria-label="Organization"
+            />
+          </div>
+          <label class="app-dialog-field">
+            <span>Monthly Plan *</span>
+            <select v-model="recordForm.plan_id" required class="app-dialog-select">
               <option v-for="plan in plans" :key="plan.id" :value="plan.id">
-                {{ plan.name }} — {{ formatPhp(plan.price_php) }} / mo
+                {{ plan.name }} · {{ formatPhp(plan.price_php) }} / mo
               </option>
             </select>
           </label>
-          <label class="block text-sm font-semibold text-gray-700">
-            Reference / OR number
-            <input v-model.trim="recordForm.reference_number" maxlength="100" placeholder="e.g. OR-2026-0091" class="mt-1.5 w-full rounded-xl border border-gray-300 px-3 py-2.5 text-sm font-normal" />
+          <label class="app-dialog-field">
+            <span>Reference / OR number</span>
+            <input v-model.trim="recordForm.reference_number" maxlength="100" placeholder="e.g. OR-2026-0091" class="app-dialog-input" />
           </label>
-          <label class="block text-sm font-semibold text-gray-700">
-            Notes
-            <textarea v-model.trim="recordForm.notes" rows="2" maxlength="500" class="mt-1.5 w-full rounded-xl border border-gray-300 px-3 py-2.5 text-sm font-normal"></textarea>
+          <label class="app-dialog-field">
+            <span>Notes</span>
+            <textarea v-model.trim="recordForm.notes" rows="3" maxlength="500" class="app-dialog-textarea"></textarea>
           </label>
         </div>
-        <div class="flex justify-end gap-3 border-t border-gray-200 px-6 py-4">
+        <div class="app-dialog-footer">
           <button type="button" class="btn-secondary" :disabled="saving" @click="closeRecordPayment">Cancel</button>
           <button type="submit" class="btn-primary" :disabled="saving">{{ saving ? 'Recording…' : 'Record &amp; Activate' }}</button>
         </div>
@@ -808,58 +826,62 @@ onMounted(loadAll)
     <AppDialog
       :open="planModalOpen"
       labelledby="plan-form-title"
-      panel-class="max-w-xl"
+      size="lg"
       :busy="saving"
       @close="closePlanModal"
     >
-      <form @submit.prevent="savePlan">
-        <div class="flex items-center justify-between border-b border-gray-200 px-6 py-4">
-          <h2 id="plan-form-title" class="text-lg font-semibold text-gray-900">{{ editingPlanId ? 'Edit Monthly Plan' : 'Create Monthly Plan' }}</h2>
-          <button type="button" class="rounded-lg p-2 text-gray-400 hover:bg-gray-100" aria-label="Close" @click="closePlanModal">✕</button>
+      <form class="app-dialog-form" @submit.prevent="savePlan">
+        <div class="app-dialog-header">
+          <div class="app-dialog-heading">
+            <h2 id="plan-form-title" class="app-dialog-title">{{ editingPlanId ? 'Edit Monthly Plan' : 'Create Monthly Plan' }}</h2>
+          </div>
+          <button type="button" data-dialog-close class="app-dialog-close" aria-label="Close plan form" :disabled="saving" @click="closePlanModal">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M6 6 18 18M18 6 6 18" /></svg>
+          </button>
         </div>
-        <div class="grid gap-4 p-6 sm:grid-cols-2">
-          <div v-if="planError" class="rounded-lg border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700 sm:col-span-2" role="alert">{{ planError }}</div>
-          <label class="text-sm font-semibold text-gray-700">
-            Plan code *
-            <input v-model.trim="planForm.code" required maxlength="30" placeholder="e.g. starter" class="mt-1.5 w-full rounded-xl border border-gray-300 px-3 py-2.5 text-sm font-normal" />
+        <div class="app-dialog-body grid gap-4 sm:grid-cols-2">
+          <div v-if="planError" class="app-dialog-error sm:col-span-2" role="alert">{{ planError }}</div>
+          <label class="app-dialog-field">
+            <span>Plan code *</span>
+            <input v-model.trim="planForm.code" required maxlength="30" placeholder="e.g. starter" class="app-dialog-input" />
           </label>
-          <label class="text-sm font-semibold text-gray-700">
-            Plan name *
-            <input v-model.trim="planForm.name" required maxlength="80" placeholder="e.g. Starter" class="mt-1.5 w-full rounded-xl border border-gray-300 px-3 py-2.5 text-sm font-normal" />
+          <label class="app-dialog-field">
+            <span>Plan name *</span>
+            <input v-model.trim="planForm.name" required maxlength="80" placeholder="e.g. Starter" class="app-dialog-input" />
           </label>
-          <label class="text-sm font-semibold text-gray-700">
-            Monthly price (PHP) *
-            <input v-model="planForm.price_php" type="number" step="0.01" min="0" required class="mt-1.5 w-full rounded-xl border border-gray-300 px-3 py-2.5 text-sm font-normal" />
+          <label class="app-dialog-field">
+            <span>Monthly price (PHP) *</span>
+            <input v-model="planForm.price_php" type="number" step="0.01" min="0" required class="app-dialog-input" />
           </label>
-          <label class="text-sm font-semibold text-gray-700">
-            Cycle length (days) *
-            <input v-model.number="planForm.duration_days" type="number" min="1" max="365" required class="mt-1.5 w-full rounded-xl border border-gray-300 px-3 py-2.5 text-sm font-normal" />
+          <label class="app-dialog-field">
+            <span>Cycle length (days) *</span>
+            <input v-model.number="planForm.duration_days" type="number" min="1" max="365" required class="app-dialog-input" />
           </label>
-          <label class="text-sm font-semibold text-gray-700">
-            Max classrooms *
-            <input v-model.number="planForm.max_classrooms" type="number" min="1" required class="mt-1.5 w-full rounded-xl border border-gray-300 px-3 py-2.5 text-sm font-normal" />
+          <label class="app-dialog-field">
+            <span>Max classrooms *</span>
+            <input v-model.number="planForm.max_classrooms" type="number" min="1" required class="app-dialog-input" />
           </label>
-          <label class="text-sm font-semibold text-gray-700">
-            Max cameras *
-            <input v-model.number="planForm.max_cameras" type="number" min="1" required class="mt-1.5 w-full rounded-xl border border-gray-300 px-3 py-2.5 text-sm font-normal" />
+          <label class="app-dialog-field">
+            <span>Max cameras *</span>
+            <input v-model.number="planForm.max_cameras" type="number" min="1" required class="app-dialog-input" />
           </label>
-          <label class="text-sm font-semibold text-gray-700">
-            Max active teachers *
-            <input v-model.number="planForm.max_teachers" type="number" min="1" required class="mt-1.5 w-full rounded-xl border border-gray-300 px-3 py-2.5 text-sm font-normal" />
+          <label class="app-dialog-field">
+            <span>Max active teachers *</span>
+            <input v-model.number="planForm.max_teachers" type="number" min="1" required class="app-dialog-input" />
           </label>
-          <label class="text-sm font-semibold text-gray-700">
-            Display order
-            <input v-model.number="planForm.sort_order" type="number" min="0" max="999" class="mt-1.5 w-full rounded-xl border border-gray-300 px-3 py-2.5 text-sm font-normal" />
+          <label class="app-dialog-field">
+            <span>Display order</span>
+            <input v-model.number="planForm.sort_order" type="number" min="0" max="999" class="app-dialog-input" />
           </label>
-          <label class="text-sm font-semibold text-gray-700 sm:col-span-2">
-            Description
-            <textarea v-model.trim="planForm.description" rows="2" class="mt-1.5 w-full rounded-xl border border-gray-300 px-3 py-2.5 text-sm font-normal"></textarea>
+          <label class="app-dialog-field sm:col-span-2">
+            <span>Description</span>
+            <textarea v-model.trim="planForm.description" rows="2" class="app-dialog-textarea"></textarea>
           </label>
-          <label class="flex items-center gap-2 text-sm text-gray-700">
+          <label class="flex min-h-11 cursor-pointer items-center gap-2.5 text-sm text-gray-700">
             <input v-model="planForm.is_active" type="checkbox" class="h-4 w-4 rounded border-gray-300" />
-            Active plan
+            <span>Active plan</span>
           </label>
-          <label class="flex items-start gap-2 text-sm text-gray-700">
+          <label class="flex min-h-11 cursor-pointer items-start gap-2.5 text-sm text-gray-700">
             <input v-model="planForm.is_public" type="checkbox" class="mt-0.5 h-4 w-4 rounded border-gray-300" />
             <span>
               Visible to Organization Admins
@@ -867,7 +889,7 @@ onMounted(loadAll)
             </span>
           </label>
         </div>
-        <div class="flex justify-end gap-3 border-t border-gray-200 px-6 py-4">
+        <div class="app-dialog-footer">
           <button type="button" class="btn-secondary" :disabled="saving" @click="closePlanModal">Cancel</button>
           <button type="submit" class="btn-primary" :disabled="saving">{{ saving ? 'Saving…' : 'Save Plan' }}</button>
         </div>
@@ -878,17 +900,20 @@ onMounted(loadAll)
     <AppDialog
       :open="Boolean(selectedPayment)"
       labelledby="admin-payment-details-title"
-      panel-class="max-w-lg"
+      size="md"
       @close="selectedPayment = null"
     >
-      <div v-if="selectedPayment">
-        <div class="flex items-center justify-between border-b border-gray-200 px-6 py-4">
-          <h2 id="admin-payment-details-title" class="text-lg font-semibold text-navy">
-            Payment Details — {{ selectedPayment.invoice_number }}
-          </h2>
-          <button type="button" class="rounded-lg p-2 text-gray-400 hover:bg-gray-100" aria-label="Close" @click="selectedPayment = null">✕</button>
+      <div v-if="selectedPayment" class="app-dialog-shell">
+        <div class="app-dialog-header">
+          <div class="app-dialog-heading">
+            <h2 id="admin-payment-details-title" class="app-dialog-title">Payment Details</h2>
+            <p class="app-dialog-subtitle font-mono">{{ selectedPayment.invoice_number }}</p>
+          </div>
+          <button type="button" data-dialog-close class="app-dialog-close" aria-label="Close payment details" @click="selectedPayment = null">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M6 6 18 18M18 6 6 18" /></svg>
+          </button>
         </div>
-        <dl class="space-y-3 p-6 text-sm">
+        <dl class="app-dialog-body space-y-3 text-sm">
           <div class="flex justify-between gap-4"><dt class="text-gray-500">Organization</dt><dd class="font-semibold text-navy text-right">{{ selectedPayment.organization_name }}</dd></div>
           <div class="flex justify-between gap-4"><dt class="text-gray-500">Plan</dt><dd class="font-semibold text-navy text-right">{{ selectedPayment.plan_name }}</dd></div>
           <div class="flex justify-between gap-4"><dt class="text-gray-500">Amount</dt><dd class="font-semibold text-navy text-right">{{ formatPhp(selectedPayment.amount_php) }}</dd></div>
@@ -899,7 +924,7 @@ onMounted(loadAll)
           <div v-if="selectedPayment.approved_by_name" class="flex justify-between gap-4"><dt class="text-gray-500">Approved by</dt><dd class="text-right text-gray-700">{{ selectedPayment.approved_by_name }}</dd></div>
           <div v-if="selectedPayment.notes" class="border-t border-gray-200 pt-3"><dt class="text-xs font-semibold uppercase text-gray-500">Notes</dt><dd class="mt-1 text-gray-700">{{ selectedPayment.notes }}</dd></div>
         </dl>
-        <div class="flex justify-end gap-2 border-t border-gray-200 px-6 py-4">
+        <div class="app-dialog-footer">
           <button type="button" class="btn-secondary" @click="selectedPayment = null">Close</button>
         </div>
       </div>

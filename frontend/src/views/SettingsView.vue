@@ -1,7 +1,10 @@
 <script setup>
 import { computed, nextTick, onMounted, reactive, ref } from 'vue'
+import AddressAutocompleteField from '../components/AddressAutocompleteField.vue'
+import PhoneInputField from '../components/PhoneInputField.vue'
 import AppLayout from '../layouts/AppLayout.vue'
 import { fetchCurrentUser } from '../auth'
+import { validateEmailAddress, validatePhoneNumber } from '../formControls'
 import { changePassword, fetchSettings, updateOrganization, updateProfile } from '../settings'
 
 const loading = ref(true)
@@ -104,10 +107,22 @@ function cancelProfile() {
 
 async function saveProfile() {
   if (profilePending.value) return
-  profilePending.value = true
   profileErrors.value = {}
   profileError.value = ''
   profileMessage.value = ''
+
+  const clientErrors = {}
+  const emailIssue = validateEmailAddress(profileForm.email)
+  if (emailIssue) clientErrors.email = emailIssue
+  const phoneIssue = validatePhoneNumber(profileForm.contact_no)
+  if (phoneIssue) clientErrors.contact_no = phoneIssue
+  if (Object.keys(clientErrors).length) {
+    profileErrors.value = clientErrors
+    await focusFirstInvalid('profile')
+    return
+  }
+
+  profilePending.value = true
   try {
     user.value = await updateProfile(profileForm)
     await fetchCurrentUser({ force: true })
@@ -134,10 +149,22 @@ function cancelOrganization() {
 
 async function saveOrganization() {
   if (organizationPending.value) return
-  organizationPending.value = true
   organizationErrors.value = {}
   organizationError.value = ''
   organizationMessage.value = ''
+
+  const clientErrors = {}
+  const emailIssue = validateEmailAddress(organizationForm.contact_email)
+  if (emailIssue) clientErrors.contact_email = emailIssue
+  const phoneIssue = validatePhoneNumber(organizationForm.contact_no)
+  if (phoneIssue) clientErrors.contact_no = phoneIssue
+  if (Object.keys(clientErrors).length) {
+    organizationErrors.value = clientErrors
+    await focusFirstInvalid('organization')
+    return
+  }
+
+  organizationPending.value = true
   try {
     organization.value = await updateOrganization(organizationForm)
     organizationMessage.value = `Organization details saved for ${organization.value.organization_name}.`
@@ -243,15 +270,27 @@ onMounted(loadSettings)
               </div>
             </dl>
 
-            <form v-else data-settings-form="profile" class="grid grid-cols-1 sm:grid-cols-2 gap-4 max-w-3xl border-t border-gray-200 pt-5" @submit.prevent="saveProfile">
+            <form v-else data-settings-form="profile" novalidate class="grid grid-cols-1 sm:grid-cols-2 gap-4 max-w-3xl border-t border-gray-200 pt-5" @submit.prevent="saveProfile">
               <label v-for="field in [
                 ['first_name', 'First name'], ['middle_name', 'Middle name'], ['last_name', 'Last name'],
-                ['email', 'Email address'], ['contact_no', 'Contact number'],
-              ]" :key="field[0]" class="text-xs font-medium text-gray-600" :class="field[0] === 'email' ? 'sm:col-span-2' : ''">
-                {{ field[1] }}
-                <input v-model.trim="profileForm[field[0]]" :id="`profile-${field[0]}`" :type="field[0] === 'email' ? 'email' : 'text'" :maxlength="field[0] === 'middle_name' ? 50 : field[0] === 'contact_no' ? 20 : field[0] === 'email' ? 254 : 150" :inputmode="field[0] === 'contact_no' ? 'tel' : undefined" :aria-invalid="Boolean(firstError(profileErrors, field[0]))" :aria-describedby="firstError(profileErrors, field[0]) ? `profile-${field[0]}-error` : undefined" class="mt-1.5 w-full rounded-lg border border-gray-300 px-3 py-2.5 text-sm outline-none focus:border-brand">
-                <span v-if="firstError(profileErrors, field[0])" :id="`profile-${field[0]}-error`" class="block mt-1 text-xs text-red-600">{{ firstError(profileErrors, field[0]) }}</span>
+                ['email', 'Email address'],
+              ]" :key="field[0]" class="app-dialog-field" :class="field[0] === 'email' ? 'sm:col-span-2' : ''">
+                <span>{{ field[1] }}</span>
+                <input v-model.trim="profileForm[field[0]]" :id="`profile-${field[0]}`" :type="field[0] === 'email' ? 'email' : 'text'" :maxlength="field[0] === 'middle_name' ? 50 : field[0] === 'email' ? 254 : 150" :aria-invalid="Boolean(firstError(profileErrors, field[0]))" :aria-describedby="firstError(profileErrors, field[0]) ? `profile-${field[0]}-error` : undefined" class="app-dialog-input">
+                <span v-if="firstError(profileErrors, field[0])" :id="`profile-${field[0]}-error`" class="app-field-error">{{ firstError(profileErrors, field[0]) }}</span>
               </label>
+              <div class="app-dialog-field sm:col-span-2">
+                <label for="profile-contact_no">Contact number</label>
+                <PhoneInputField
+                  id="profile-contact_no"
+                  v-model="profileForm.contact_no"
+                  :disabled="profilePending"
+                  :invalid="Boolean(firstError(profileErrors, 'contact_no'))"
+                  :describedby="firstError(profileErrors, 'contact_no') ? 'profile-contact_no-error' : undefined"
+                  @update:model-value="delete profileErrors.contact_no"
+                />
+                <span v-if="firstError(profileErrors, 'contact_no')" id="profile-contact_no-error" class="app-field-error">{{ firstError(profileErrors, 'contact_no') }}</span>
+              </div>
               <div class="sm:col-span-2 flex justify-end gap-2 pt-2">
                 <button type="button" class="btn-secondary" :disabled="profilePending" @click="cancelProfile">Cancel</button>
                 <button type="submit" class="btn-primary disabled:opacity-50" :disabled="profilePending">{{ profilePending ? 'Saving…' : 'Save profile' }}</button>
@@ -296,12 +335,36 @@ onMounted(loadSettings)
               <p v-if="!canEditOrganization" class="mt-5 text-xs text-gray-400">Managed by your organization administrator.</p>
             </div>
 
-            <form v-else data-settings-form="organization" class="space-y-4 max-w-2xl border-t border-gray-200 pt-5" @submit.prevent="saveOrganization">
-              <label v-for="field in [['address', 'Address'], ['contact_email', 'Contact email'], ['contact_no', 'Contact number']]" :key="field[0]" class="block text-xs font-medium text-gray-600">
-                {{ field[1] }}
-                <input v-model.trim="organizationForm[field[0]]" :id="`organization-${field[0]}`" :type="field[0] === 'contact_email' ? 'email' : 'text'" :maxlength="field[0] === 'address' ? 255 : field[0] === 'contact_email' ? 100 : 20" :inputmode="field[0] === 'contact_no' ? 'tel' : undefined" :aria-invalid="Boolean(firstError(organizationErrors, field[0]))" :aria-describedby="firstError(organizationErrors, field[0]) ? `organization-${field[0]}-error` : undefined" class="mt-1.5 w-full rounded-lg border border-gray-300 px-3 py-2.5 text-sm outline-none focus:border-brand">
-                <span v-if="firstError(organizationErrors, field[0])" :id="`organization-${field[0]}-error`" class="block mt-1 text-xs text-red-600">{{ firstError(organizationErrors, field[0]) }}</span>
+            <form v-else data-settings-form="organization" novalidate class="space-y-4 max-w-2xl border-t border-gray-200 pt-5" @submit.prevent="saveOrganization">
+              <div class="app-dialog-field">
+                <label for="organization-address">Address</label>
+                <AddressAutocompleteField
+                  id="organization-address"
+                  v-model="organizationForm.address"
+                  :maxlength="255"
+                  :disabled="organizationPending"
+                  :invalid="Boolean(firstError(organizationErrors, 'address'))"
+                  :describedby="firstError(organizationErrors, 'address') ? 'organization-address-error' : undefined"
+                />
+                <span v-if="firstError(organizationErrors, 'address')" id="organization-address-error" class="app-field-error">{{ firstError(organizationErrors, 'address') }}</span>
+              </div>
+              <label class="app-dialog-field">
+                <span>Contact email</span>
+                <input id="organization-contact_email" v-model.trim="organizationForm.contact_email" type="email" maxlength="100" placeholder="admin@school.edu.ph" :aria-invalid="Boolean(firstError(organizationErrors, 'contact_email'))" :aria-describedby="firstError(organizationErrors, 'contact_email') ? 'organization-contact_email-error' : undefined" class="app-dialog-input" @input="delete organizationErrors.contact_email">
+                <span v-if="firstError(organizationErrors, 'contact_email')" id="organization-contact_email-error" class="app-field-error">{{ firstError(organizationErrors, 'contact_email') }}</span>
               </label>
+              <div class="app-dialog-field">
+                <label for="organization-contact_no">Contact number</label>
+                <PhoneInputField
+                  id="organization-contact_no"
+                  v-model="organizationForm.contact_no"
+                  :disabled="organizationPending"
+                  :invalid="Boolean(firstError(organizationErrors, 'contact_no'))"
+                  :describedby="firstError(organizationErrors, 'contact_no') ? 'organization-contact_no-error' : undefined"
+                  @update:model-value="delete organizationErrors.contact_no"
+                />
+                <span v-if="firstError(organizationErrors, 'contact_no')" id="organization-contact_no-error" class="app-field-error">{{ firstError(organizationErrors, 'contact_no') }}</span>
+              </div>
               <div class="flex justify-end gap-2 pt-2">
                 <button type="button" class="btn-secondary" :disabled="organizationPending" @click="cancelOrganization">Cancel</button>
                 <button type="submit" class="btn-primary disabled:opacity-50" :disabled="organizationPending">{{ organizationPending ? 'Saving…' : 'Save organization' }}</button>
@@ -376,7 +439,7 @@ onMounted(loadSettings)
               <RouterLink to="/terms" class="btn-secondary min-h-11 px-4 py-2 text-xs">Terms &amp; Refund Policy</RouterLink>
             </div>
           </div>
-          <div class="mt-4 rounded-xl border border-[var(--border)] bg-[var(--bg)]/60 p-4 text-xs text-gray-600 space-y-1.5">
+          <div class="mt-4 border-t border-gray-200 pt-4 text-xs text-gray-600 space-y-1.5">
             <p class="font-semibold text-gray-900">Account deactivation &amp; data erasure requests</p>
             <p v-if="user?.role === 'teacher' || user?.role === 'it_admin'">
               To deactivate your account or request deletion of your personal profile under RA 10173, contact your Organization Administrator. Completed classroom analytics remain anonymized and contain no student identities.

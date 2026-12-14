@@ -243,7 +243,7 @@ onBeforeUnmount(destroyChart)
         <img src="/illustrations/teacher-hero.webp" width="960" height="640" alt="" aria-hidden="true" class="platform-management-hero-art">
       </section>
 
-      <div v-if="isOrgAdmin" class="page-card px-4 py-3">
+      <div v-if="isOrgAdmin" class="border-b border-gray-200 pb-2">
         <div class="classes-section-tabs" role="tablist" aria-label="Analytics sections">
           <button
             type="button"
